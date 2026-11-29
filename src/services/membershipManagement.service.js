@@ -5,10 +5,18 @@
 import crypto from "node:crypto";
 import mongoose from "mongoose";
 import ApiError from "../utils/ApiError.js";
-import Booking from "../models/booking.model.js";
 import Customer from "../models/customer.model.js";
 import Membership from "../models/membership.model.js";
 import User from "../models/user.model.js";
+import {
+  isValidMembershipDate as isDate,
+  membershipLifecycle,
+  membershipLifecycleStatus,
+  membershipStatusExpression,
+  membershipExpiringSoonDays,
+  membershipExpiringSoonMatch,
+} from "./membershipLifecycle.js";
+export { membershipLifecycleStatus, membershipStatusExpression } from "./membershipLifecycle.js";
 import { currentIndiaDate, parseIndiaDate } from "../utils/indiaDateRange.js";
 import {
   MEMBERSHIP_AMBIGUITY_MESSAGE,
@@ -16,7 +24,6 @@ import {
   normalizeMobileNumber,
 } from "./membershipLookup.js";
 import {
-  MEMBERSHIP_EXPIRING_SOON_DAYS,
   MEMBERSHIP_PLAN_CATALOG,
   MEMBERSHIP_PLAN_KEYS,
   MEMBERSHIP_STATUSES,
@@ -33,6 +40,9 @@ export const MEMBERSHIP_PAGE_LIMIT = 100;
 
 const STATUS_FILTERS = Object.freeze(["all", ...MEMBERSHIP_STATUSES, "expiring"]);
 const SOURCE_FILTERS = Object.freeze(["all", "customer_app", "operation_app"]);
+const PAYMENT_STATUS_FILTERS = Object.freeze(["all", "completed", "pending", "failed"]);
+const PAYMENT_COMPONENT_FIELDS = Object.freeze({ ...PAYMENT_BREAKDOWN_FIELD, razorpay: "razorpay" });
+const PAYMENT_METHOD_FILTERS = Object.freeze(["all", ...Object.keys(PAYMENT_COMPONENT_FIELDS), "mixed"]);
 const DATE_FIELDS = Object.freeze({
   activatedAt: "activatedAt",
   expiresAt: "expiresAt",
@@ -46,69 +56,33 @@ const SORT_FIELDS = Object.freeze({
   paidAt: "_paidAt",
   amount: "payment.amount",
   totalSaved: "totalSaved",
-  customerName: "customerName",
+  customerName: "_sortCustomerName",
+  membershipId: "membershipId",
+  plan: "plan",
+  paymentStatus: "payment.status",
+  status: "_status",
 });
 
-const isDate = (value) => value instanceof Date && !Number.isNaN(value.getTime());
+const FILTER_QUERY_KEYS = ["q", "status", "plan", "source", "paymentStatus", "paymentMethod", "dateField", "from", "to", "sort", "membershipId", "customerId"];
+const LIST_FIELDS = ["id", "membershipId", "status", "statusReason", "expiringSoon", "daysLeft", "revocable", "plan", "planLabel", "customer", "createdBy", "createdByName", "createdByUser", "activatedAt", "expiresAt", "createdAt", "updatedAt", "totalSaved", "annualCap", "remainingAnnualCap", "payment", "revocation"];
+const DETAIL_FIELDS = [...LIST_FIELDS, "terms", "bookingsAssociation", "bookings", "bookingsDiscountTotal", "bookingsLimited"];
+
+// Inclusion-only projection: unknown fields on shared/historical documents never
+// leave MongoDB. Customer and User lookups have separate display projections.
+const MEMBERSHIP_READ_PROJECTION = Object.freeze(Object.fromEntries([
+  "membershipId", "customerId", "customerName", "createdBy", "createdByUser", "createdByName", "plan",
+  "activatedAt", "expiresAt", "totalSaved", "createdAt", "updatedAt", "revokedAt", "revokedBy", "revokedByName", "revokeReason",
+  "payment.amount", "payment.paymentMethod", "payment.paymentBreakdown.cash", "payment.paymentBreakdown.phonePe", "payment.paymentBreakdown.gpay", "payment.paymentBreakdown.razorpay",
+  "payment.upiLastFour", "payment.paymentId", "payment.transactionId", "payment.status", "payment.paidAt",
+  "_customer", "_creator", "_revoker",
+].map((field) => [field, 1])));
+
+const isDateExpression = (path) => ({ $eq: [{ $type: path }, "date"] });
 const iso = (value) => (isDate(value) ? value.toISOString() : null);
 const roundMoney = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
 const money = (value) => (typeof value === "number" && Number.isFinite(value) ? roundMoney(value) : null);
+const storedText = (value) => typeof value === "string" && value.trim() ? value.trim() : null;
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-// ---------- Status ----------
-// One rule set for the table, filters, KPIs and write guards. "active" matches
-// services/membershipLookup.js exactly, which decides booking discounts.
-export function membershipLifecycleStatus(membership, now = new Date()) {
-  const { activatedAt, expiresAt, revokedAt } = membership || {};
-  if (isDate(revokedAt) && isDate(expiresAt) && expiresAt <= revokedAt && expiresAt <= now) return "revoked";
-  if (isDate(expiresAt) && expiresAt <= now) return "expired";
-  if (membership?.payment?.status !== "completed" || !isDate(activatedAt) || !isDate(expiresAt)) return "inactive";
-  if (activatedAt > now) return "scheduled";
-  return "active";
-}
-
-const isDateExpression = (path) => ({ $eq: [{ $type: path }, "date"] });
-
-// Aggregation twin of membershipLifecycleStatus (kept in step by tests).
-export function membershipStatusExpression(now) {
-  return {
-    $switch: {
-      branches: [
-        {
-          case: { $and: [
-            isDateExpression("$revokedAt"),
-            isDateExpression("$expiresAt"),
-            { $lte: ["$expiresAt", "$revokedAt"] },
-            { $lte: ["$expiresAt", now] },
-          ] },
-          then: "revoked",
-        },
-        {
-          case: { $and: [isDateExpression("$expiresAt"), { $lte: ["$expiresAt", now] }] },
-          then: "expired",
-        },
-        {
-          case: { $or: [
-            { $ne: ["$payment.status", "completed"] },
-            { $not: [isDateExpression("$activatedAt")] },
-            { $not: [isDateExpression("$expiresAt")] },
-          ] },
-          then: "inactive",
-        },
-        { case: { $gt: ["$activatedAt", now] }, then: "scheduled" },
-      ],
-      default: "active",
-    },
-  };
-}
-
-function inactiveReason(membership) {
-  const paymentStatus = membership?.payment?.status;
-  if (paymentStatus === "pending") return "payment_pending";
-  if (paymentStatus === "failed") return "payment_failed";
-  if (paymentStatus !== "completed") return "payment_unverified";
-  return "incomplete_dates";
-}
 
 // A new term may replace the customer's single membership document only when
 // it no longer gives benefits and no payment is still settling.
@@ -150,6 +124,37 @@ function formatIndiaDay(value) {
 
 // ---------- Filters ----------
 
+export function validateMembershipQuery(query = {}, allowed = []) {
+  const whitelist = new Set(allowed);
+  if (!query || typeof query !== "object" || Array.isArray(query) || Object.keys(query).some((key) => !whitelist.has(key))) {
+    throw new ApiError(400, "Unsupported query parameter.");
+  }
+}
+
+export function parseMembershipFields(query = {}, { detail = false } = {}) {
+  const value = query.fields;
+  if (value === undefined) return null;
+  if (typeof value !== "string" || !value.trim() || value.length > 1000) throw new ApiError(400, "Invalid fields selection.");
+  const fields = value.split(",").map((field) => field.trim());
+  const allowed = detail ? DETAIL_FIELDS : LIST_FIELDS;
+  if (new Set(fields).size !== fields.length || fields.some((field) => !allowed.includes(field))) throw new ApiError(400, "Invalid fields selection.");
+  return [...new Set(["id", ...fields])];
+}
+
+export function selectMembershipFields(record, fields) {
+  return fields ? Object.fromEntries(fields.filter((field) => Object.hasOwn(record, field)).map((field) => [field, record[field]])) : record;
+}
+
+export function parseMembershipDetailQuery(query = {}) {
+  validateMembershipQuery(query, ["fields"]);
+  return parseMembershipFields(query, { detail: true });
+}
+
+export function parseMembershipBookingsQuery(query = {}) {
+  validateMembershipQuery(query, ["page", "limit"]);
+  return { page: integerParam(query, "page", 1, 1, 100000), limit: integerParam(query, "limit", 25, 1, MEMBERSHIP_PAGE_LIMIT) };
+}
+
 function textParam(query, name, maxLength) {
   const value = query[name];
   if (value === undefined || value === "") return "";
@@ -171,10 +176,17 @@ function integerParam(query, name, fallback, min, max) {
 }
 
 export function parseMembershipFilters(query = {}, { paginate = true } = {}) {
+  validateMembershipQuery(query, [...FILTER_QUERY_KEYS, "fields", ...(paginate ? ["page", "limit"] : [])]);
+  const fields = parseMembershipFields(query);
   const q = textParam(query, "q", 100);
+  const membershipId = textParam(query, "membershipId", 100);
+  const customerId = textParam(query, "customerId", 24);
+  if (customerId && !OBJECT_ID.test(customerId)) throw new ApiError(400, "Invalid customerId filter.");
   const status = textParam(query, "status", 20) || "all";
   const plan = textParam(query, "plan", 20) || "all";
   const source = textParam(query, "source", 20) || "all";
+  const paymentStatus = textParam(query, "paymentStatus", 20) || "all";
+  const paymentMethod = textParam(query, "paymentMethod", 20) || "all";
   const dateField = textParam(query, "dateField", 20) || "activatedAt";
   const from = textParam(query, "from", 10);
   const to = textParam(query, "to", 10);
@@ -183,6 +195,8 @@ export function parseMembershipFilters(query = {}, { paginate = true } = {}) {
   if (!STATUS_FILTERS.includes(status)) throw new ApiError(400, "Invalid status filter.");
   if (plan !== "all" && !MEMBERSHIP_PLAN_KEYS.includes(plan)) throw new ApiError(400, "Invalid plan filter.");
   if (!SOURCE_FILTERS.includes(source)) throw new ApiError(400, "Invalid source filter.");
+  if (!PAYMENT_STATUS_FILTERS.includes(paymentStatus)) throw new ApiError(400, "Invalid payment status filter.");
+  if (!PAYMENT_METHOD_FILTERS.includes(paymentMethod)) throw new ApiError(400, "Invalid payment method filter.");
   if (!Object.hasOwn(DATE_FIELDS, dateField)) throw new ApiError(400, "Invalid date filter.");
   if (!Object.hasOwn(SORT_FIELDS, sortField) || !["asc", "desc"].includes(sortDirection) || extra !== undefined) {
     throw new ApiError(400, "Invalid sort order.");
@@ -198,10 +212,15 @@ export function parseMembershipFilters(query = {}, { paginate = true } = {}) {
   }
 
   return {
+    fields,
+    membershipId,
+    customerId,
     q,
     status,
     plan,
     source,
+    paymentStatus,
+    paymentMethod,
     dateField,
     from,
     to,
@@ -209,52 +228,82 @@ export function parseMembershipFilters(query = {}, { paginate = true } = {}) {
     sortField,
     sortDirection,
     page: paginate ? integerParam(query, "page", 1, 1, 100000) : 1,
-    limit: paginate ? integerParam(query, "limit", 20, 1, MEMBERSHIP_PAGE_LIMIT) : MEMBERSHIP_EXPORT_LIMIT,
+    limit: paginate ? integerParam(query, "limit", 25, 1, MEMBERSHIP_PAGE_LIMIT) : MEMBERSHIP_EXPORT_LIMIT,
   };
 }
 
-// Mobile numbers live on the customer, so a search resolves matching
-// customers first. Names are matched on both copies (membership + customer).
-async function searchMatch(q) {
+// Search runs before pagination and never caps matching Customer IDs. The
+// management routes' View permission authorizes the same fields in detail.
+function searchMatch(q) {
   if (!q) return null;
   const pattern = new RegExp(escapeRegex(q), "i");
-  const conditions = [{ membershipId: pattern }, { customerName: pattern }, { createdByName: pattern }];
+  const conditions = [
+    { membershipId: pattern }, { customerName: pattern }, { createdByName: pattern },
+    { "_searchCustomer.customerName": pattern }, { "_searchCustomer.email": pattern },
+    { "payment.paymentId": pattern }, { "payment.transactionId": pattern },
+  ];
   let digits = q.replace(/[\s()+-]/g, "");
-  let customerFilter;
   if (/^\d{3,}$/.test(digits)) {
     if (digits.length === 12 && digits.startsWith("91")) digits = digits.slice(2);
     if (digits.length === 11 && digits.startsWith("0")) digits = digits.slice(1);
-    customerFilter = { mobileNumber: new RegExp(escapeRegex(digits)) };
-  } else {
-    customerFilter = { $or: [{ customerName: pattern }, { email: pattern }] };
+    conditions.push({ "_searchCustomer.mobileNumber": new RegExp(escapeRegex(digits)) });
   }
-  const customers = await Customer.find(customerFilter).select("_id").limit(2000).lean();
-  if (customers.length) conditions.push({ customerId: { $in: customers.map(({ _id }) => _id) } });
   return { $or: conditions };
 }
 
-async function filterStages(filters, now) {
+function paymentMethodMatch(method) {
+  const components = {
+    $filter: {
+      input: Object.entries(PAYMENT_COMPONENT_FIELDS).map(([key, field]) => ({ key, amount: `$payment.paymentBreakdown.${field}` })),
+      as: "component",
+      cond: { $and: [{ $isNumber: "$$component.amount" }, { $gt: ["$$component.amount", 0] }] },
+    },
+  };
+  const storedMethod = { $toLower: { $cond: [{ $eq: [{ $type: "$payment.paymentMethod" }, "string"] }, "$payment.paymentMethod", ""] } };
+  return { $expr: { $let: { vars: { components }, in: {
+    $cond: [
+      { $gt: [{ $size: "$$components" }, 0] },
+      method === "mixed"
+        ? { $gt: [{ $size: "$$components" }, 1] }
+        : { $in: [method, { $map: { input: "$$components", as: "component", in: "$$component.key" } }] },
+      method === "mixed" ? { $in: [storedMethod, ["mixed", "split"]] } : { $eq: [storedMethod, method] },
+    ],
+  } } } };
+}
+
+function filterStages(filters, now) {
   const firstMatch = {};
+  if (filters.membershipId) firstMatch.membershipId = filters.membershipId;
+  if (filters.customerId) firstMatch.customerId = { $in: [new mongoose.Types.ObjectId(filters.customerId), filters.customerId] };
   if (filters.plan !== "all") firstMatch.plan = filters.plan;
   if (filters.source !== "all") firstMatch.createdBy = filters.source;
-  const search = await searchMatch(filters.q);
-  if (search) Object.assign(firstMatch, search);
+  if (filters.paymentStatus && filters.paymentStatus !== "all") firstMatch["payment.status"] = filters.paymentStatus;
+  if (filters.paymentMethod && filters.paymentMethod !== "all") Object.assign(firstMatch, paymentMethodMatch(filters.paymentMethod));
+  const search = searchMatch(filters.q);
 
   const secondMatch = {};
   if (filters.status === "expiring") {
-    secondMatch._status = "active";
-    secondMatch.expiresAt = { $lte: new Date(now.getTime() + MEMBERSHIP_EXPIRING_SOON_DAYS * DAY_MS) };
+    Object.assign(secondMatch, membershipExpiringSoonMatch(now));
   } else if (filters.status !== "all") {
     secondMatch._status = filters.status;
   }
   if (filters.range) {
-    const field = DATE_FIELDS[filters.dateField];
-    const existing = secondMatch[field] || {};
-    secondMatch[field] = { ...existing, $gte: filters.range.start, $lt: filters.range.endExclusive };
+    // Keep BSON Date comparisons before joins/computed fields to expose the
+    // existing createdAt/expiresAt indexes. Missing/string dates do not match.
+    const field = filters.dateField === "paidAt" ? "payment.paidAt" : DATE_FIELDS[filters.dateField];
+    firstMatch[field] = { $gte: filters.range.start, $lt: filters.range.endExclusive };
+    secondMatch.$expr = isDateExpression(`$${field}`);
   }
 
   return [
     ...(Object.keys(firstMatch).length ? [{ $match: firstMatch }] : []),
+    ...(search || filters.sortField === "customerName" ? [
+      lookupOne(Customer.collection.collectionName, "customerId", { customerName: 1, mobileNumber: 1, email: 1 }, "_searchCustomer"),
+    ] : []),
+    ...(search ? [{ $match: search }] : []),
+    ...(filters.sortField === "customerName" ? [{ $addFields: {
+      _sortCustomerName: { $ifNull: [{ $arrayElemAt: ["$_searchCustomer.customerName", 0] }, "$customerName"] },
+    } }] : []),
     { $addFields: computedFields(now) },
     ...(Object.keys(secondMatch).length ? [{ $match: secondMatch }] : []),
   ];
@@ -263,18 +312,19 @@ async function filterStages(filters, now) {
 function computedFields(now) {
   return {
     _status: membershipStatusExpression(now),
-    // Older records may lack paidAt; activation is when they were paid for.
-    _paidAt: { $cond: [isDateExpression("$payment.paidAt"), "$payment.paidAt", "$activatedAt"] },
+    // An activation date is not evidence of when a payment settled.
+    _paidAt: { $cond: [isDateExpression("$payment.paidAt"), "$payment.paidAt", null] },
   };
 }
 
 // Only display fields ever leave the users/customers collections.
-function lookupOne(from, localField, projection, as) {
+function lookupOne(from, localField, projection, as, scopeMatch = null) {
   return { $lookup: {
     from,
-    let: { id: `$${localField}` },
+    let: { id: { $convert: { input: `$${localField}`, to: "objectId", onError: null, onNull: null } } },
     pipeline: [
       { $match: { $expr: { $eq: ["$_id", "$$id"] } } },
+      ...(scopeMatch ? [{ $match: scopeMatch }] : []),
       { $limit: 1 },
       { $project: projection },
     ],
@@ -282,14 +332,15 @@ function lookupOne(from, localField, projection, as) {
   } };
 }
 
-function relatedLookups({ includeRevoker = false } = {}) {
+function relatedLookups({ includeRevoker = false, businessName = null } = {}) {
   const userFields = { fullName: 1, role: 1 };
+  const userScope = businessName ? { businessName } : { $expr: { $eq: [1, 0] } };
   return [
     lookupOne(Customer.collection.collectionName, "customerId", {
       customerName: 1, mobileNumber: 1, email: 1, status: 1, createdAt: 1,
     }, "_customer"),
-    lookupOne(User.collection.collectionName, "createdByUser", userFields, "_creator"),
-    ...(includeRevoker ? [lookupOne(User.collection.collectionName, "revokedBy", userFields, "_revoker")] : []),
+    lookupOne(User.collection.collectionName, "createdByUser", userFields, "_creator", userScope),
+    ...(includeRevoker ? [lookupOne(User.collection.collectionName, "revokedBy", userFields, "_revoker", userScope)] : []),
     { $addFields: {
       _customer: { $arrayElemAt: ["$_customer", 0] },
       _creator: { $arrayElemAt: ["$_creator", 0] },
@@ -300,51 +351,62 @@ function relatedLookups({ includeRevoker = false } = {}) {
 
 // ---------- Serialisation ----------
 
+export function membershipSavings(totalSaved, annualCap) {
+  // The cap comes from the verified catalogue. Keep actual savings intact,
+  // including values above the cap; unavailable values stay unavailable.
+  const saved = typeof totalSaved === "number" && Number.isFinite(totalSaved) ? totalSaved : null;
+  const cap = typeof annualCap === "number" && Number.isFinite(annualCap) && annualCap >= 0 ? annualCap : null;
+  return {
+    totalSaved: saved,
+    annualCap: cap,
+    remainingAnnualCap: cap !== null && saved !== null ? Math.max(0, roundMoney(cap - saved)) : null,
+  };
+}
+
 export function serializeMembership(doc, now = new Date()) {
   const plan = membershipPlan(doc.plan);
-  const status = doc._status || membershipLifecycleStatus(doc, now);
-  const totalSaved = money(doc.totalSaved) ?? 0;
+  const lifecycle = membershipLifecycle(doc, now);
+  const { status } = lifecycle;
+  const savings = membershipSavings(doc.totalSaved, plan?.annualCap);
   const customer = doc._customer;
   const expiresAt = isDate(doc.expiresAt) ? doc.expiresAt : null;
-  const open = ["active", "scheduled"].includes(status) && expiresAt;
-  const paidAt = isDate(doc.payment?.paidAt) ? doc.payment.paidAt : isDate(doc.activatedAt) ? doc.activatedAt : null;
+  const paidAt = isDate(doc.payment?.paidAt) ? doc.payment.paidAt : null;
+  const components = Object.entries(PAYMENT_COMPONENT_FIELDS)
+    .filter(([, field]) => typeof doc.payment?.paymentBreakdown?.[field] === "number" && doc.payment.paymentBreakdown[field] > 0)
+    .map(([key]) => key);
+  const storedMethod = storedText(doc.payment?.paymentMethod)?.toLowerCase() || null;
 
   return {
     id: String(doc._id),
-    membershipId: doc.membershipId || null,
-    status,
-    statusReason: status === "inactive" ? inactiveReason(doc) : null,
-    expiringSoon: status === "active" && expiresAt.getTime() - now.getTime() <= MEMBERSHIP_EXPIRING_SOON_DAYS * DAY_MS,
-    daysLeft: open ? Math.max(0, Math.ceil((expiresAt.getTime() - now.getTime()) / DAY_MS)) : 0,
-    plan: doc.plan || null,
+    membershipId: storedText(doc.membershipId),
+    ...lifecycle,
+    plan: storedText(doc.plan),
     planLabel: plan?.label || null,
     customer: {
       id: doc.customerId ? String(doc.customerId) : null,
-      name: customer?.customerName || doc.customerName || null,
-      mobileNumber: customer?.mobileNumber || null,
-      email: customer?.email || null,
+      name: storedText(customer?.customerName) || storedText(doc.customerName),
+      mobileNumber: storedText(customer?.mobileNumber),
+      email: storedText(customer?.email),
       found: Boolean(customer),
     },
-    createdBy: doc.createdBy || null,
-    createdByName: doc.createdByName || doc._creator?.fullName || null,
+    createdBy: storedText(doc.createdBy),
+    createdByName: storedText(doc.createdByName) || storedText(doc._creator?.fullName),
     createdByUser: doc.createdByUser
       ? {
           id: String(doc.createdByUser),
-          name: doc._creator?.fullName || null,
-          role: doc._creator?.role || null,
+          name: storedText(doc._creator?.fullName),
+          role: storedText(doc._creator?.role),
         }
       : null,
     activatedAt: iso(doc.activatedAt),
     expiresAt: iso(expiresAt),
     createdAt: iso(doc.createdAt),
     updatedAt: iso(doc.updatedAt),
-    totalSaved,
-    annualCap: plan?.annualCap ?? null,
-    remainingAnnualCap: plan ? Math.max(0, roundMoney(plan.annualCap - totalSaved)) : null,
+    ...savings,
     payment: {
       amount: money(doc.payment?.amount),
-      method: typeof doc.payment?.paymentMethod === "string" ? doc.payment.paymentMethod.toLowerCase() : null,
-      status: doc.payment?.status || null,
+      method: components.length > 1 ? "mixed" : components[0] || (storedMethod === "split" ? "mixed" : storedMethod),
+      status: storedText(doc.payment?.status),
       paidAt: iso(paidAt),
     },
     revocation: status === "revoked"
@@ -362,23 +424,27 @@ function serializeBreakdown(breakdown) {
   return Object.fromEntries(
     Object.entries(breakdown)
       .map(([key, value]) => [key, money(value)])
-      .filter(([, value]) => value !== null && value > 0),
+      .filter(([key, value]) => ["cash", "phonePe", "gpay", "razorpay"].includes(key) && value !== null && value >= 0),
   );
 }
 
 // ---------- Reads ----------
 
-export async function listMemberships(filters, now = new Date()) {
+export function buildMembershipListPipeline(filters, now = new Date(), scope = {}) {
   const direction = filters.sortDirection === "asc" ? 1 : -1;
   const sort = { [SORT_FIELDS[filters.sortField]]: direction, _id: direction };
   const skip = (filters.page - 1) * filters.limit;
-  const [result] = await Membership.aggregate([
-    ...(await filterStages(filters, now)),
+  return [
+    ...filterStages(filters, now),
     { $facet: {
-      rows: [{ $sort: sort }, { $skip: skip }, { $limit: filters.limit }, ...relatedLookups()],
+      rows: [{ $sort: sort }, { $skip: skip }, { $limit: filters.limit }, ...relatedLookups(scope), { $project: MEMBERSHIP_READ_PROJECTION }],
       total: [{ $count: "value" }],
     } },
-  ]);
+  ];
+}
+
+export async function listMemberships(filters, now = new Date(), scope = {}) {
+  const [result] = await Membership.aggregate(buildMembershipListPipeline(filters, now, scope));
   const total = result?.total?.[0]?.value || 0;
   return {
     rows: (result?.rows || []).map((doc) => serializeMembership(doc, now)),
@@ -391,13 +457,14 @@ export async function listMemberships(filters, now = new Date()) {
   };
 }
 
-export async function exportMemberships(filters, now = new Date()) {
+export async function exportMemberships(filters, now = new Date(), scope = {}) {
   const direction = filters.sortDirection === "asc" ? 1 : -1;
   const docs = await Membership.aggregate([
-    ...(await filterStages(filters, now)),
+    ...filterStages(filters, now),
     { $sort: { [SORT_FIELDS[filters.sortField]]: direction, _id: direction } },
     { $limit: MEMBERSHIP_EXPORT_LIMIT + 1 },
-    ...relatedLookups({ includeRevoker: true }),
+    ...relatedLookups({ ...scope, includeRevoker: true }),
+    { $project: MEMBERSHIP_READ_PROJECTION },
   ]);
   if (docs.length > MEMBERSHIP_EXPORT_LIMIT) {
     throw new ApiError(
@@ -419,7 +486,7 @@ export async function membershipSummary(now = new Date()) {
   const thisMonth = indiaMonthStart(year, month);
   const nextMonth = indiaMonthStart(year, month + 1);
   const months = Array.from({ length: 12 }, (_, index) => indiaMonthStart(year, month - 11 + index));
-  const expiringBy = new Date(now.getTime() + MEMBERSHIP_EXPIRING_SOON_DAYS * DAY_MS);
+  const expiringSoonDays = membershipExpiringSoonDays();
   const isPaid = { $eq: ["$payment.status", "completed"] };
   const amount = { $cond: [{ $isNumber: "$payment.amount" }, "$payment.amount", 0] };
 
@@ -429,11 +496,11 @@ export async function membershipSummary(now = new Date()) {
       _paid: isPaid,
       _amount: amount,
       _saved: { $cond: [{ $isNumber: "$totalSaved" }, "$totalSaved", 0] },
-      _method: { $toLower: { $ifNull: ["$payment.paymentMethod", "unknown"] } },
+      _method: { $toLower: { $cond: [{ $eq: [{ $type: "$payment.paymentMethod" }, "string"] }, "$payment.paymentMethod", "unknown"] } },
     } },
     { $facet: {
       statuses: [{ $group: { _id: "$_status", count: { $sum: 1 } } }],
-      expiring: [{ $match: { _status: "active", expiresAt: { $lte: expiringBy } } }, { $count: "value" }],
+      expiring: [{ $match: membershipExpiringSoonMatch(now, expiringSoonDays) }, { $count: "value" }],
       revenue: [
         { $match: { _paid: true } },
         { $group: { _id: null, amount: { $sum: "$_amount" }, count: { $sum: 1 } } },
@@ -484,8 +551,10 @@ export async function membershipSummary(now = new Date()) {
 
   return {
     generatedAt: now.toISOString(),
+    // Renewals overwrite this document: these totals are a snapshot, not a ledger.
+    recordScope: "current_membership_documents",
     month: thisMonth.key,
-    expiringSoonDays: MEMBERSHIP_EXPIRING_SOON_DAYS,
+    expiringSoonDays,
     totals: {
       all: Object.values(statusCounts).reduce((sum, count) => sum + count, 0),
       ...statusCounts,
@@ -538,50 +607,35 @@ function parseMembershipObjectId(id) {
   return new mongoose.Types.ObjectId(id);
 }
 
-function mobileVariants(mobileNumber) {
-  return [mobileNumber, `91${mobileNumber}`, `+91${mobileNumber}`, `+91 ${mobileNumber}`, `0${mobileNumber}`];
+export async function getMembershipBookings(id) {
+  // exists() projects only _id and returns a lean result using the primary key.
+  if (!await Membership.exists({ _id: parseMembershipObjectId(id) })) throw new ApiError(404, "Membership not found.");
+  const message = "Membership bookings are unavailable because booking records do not identify the membership or renewal used.";
+  const error = new ApiError(409, message);
+  error.responseBody = {
+    success: false,
+    code: "MEMBERSHIP_BOOKINGS_UNAVAILABLE",
+    message,
+    details: { status: "unavailable", reason: "membership_link_not_recorded" },
+  };
+  throw error;
 }
 
-export async function getMembershipDetail(id, now = new Date()) {
+export async function getMembershipDetail(id, now = new Date(), scope = {}) {
   const _id = parseMembershipObjectId(id);
   const [doc] = await Membership.aggregate([
     { $match: { _id } },
     { $addFields: computedFields(now) },
-    ...relatedLookups({ includeRevoker: true }),
+    ...relatedLookups({ ...scope, includeRevoker: true }),
+    { $project: MEMBERSHIP_READ_PROJECTION },
   ]);
   if (!doc) throw new ApiError(404, "Membership not found.");
 
   const membership = serializeMembership(doc, now);
-  const mobileNumber = normalizeMobileNumber(doc._customer?.mobileNumber || "");
-  // Bookings from every app store the discount in payment.membershipDiscount;
-  // customer and Operation App bookings may also copy it to the top level.
-  const bookings = mobileNumber
-    ? await Booking.aggregate([
-        { $match: {
-          mobileNumber: { $in: mobileVariants(mobileNumber) },
-          isDeleted: { $ne: true },
-          $or: [{ "payment.membershipDiscount": { $gt: 0 } }, { membershipDiscount: { $gt: 0 } }],
-        } },
-        { $sort: { createdAt: -1, _id: -1 } },
-        { $limit: 100 },
-        { $project: {
-          bookingCode: 1,
-          vehicleName: 1,
-          vehicleNumber: 1,
-          fromDate: 1,
-          toDate: 1,
-          status: 1,
-          bookingSource: 1,
-          createdAt: 1,
-          discount: { $max: [
-            { $cond: [{ $isNumber: "$payment.membershipDiscount" }, "$payment.membershipDiscount", 0] },
-            { $cond: [{ $isNumber: "$membershipDiscount" }, "$membershipDiscount", 0] },
-          ] },
-          amount: { $ifNull: ["$payment.totalAmount", "$totalAmount"] },
-        } },
-      ])
-    : [];
-
+  // Booking writers persist a discount amount, but no membership/term reference.
+  // A phone match cannot attribute benefits to this record: numbers can change
+  // or be shared, and renewals overwrite the customer's membership in place.
+  // Do not query customer bookings or infer membership history from dates.
   const plan = membershipPlan(doc.plan);
   return {
     ...membership,
@@ -594,9 +648,9 @@ export async function getMembershipDetail(id, now = new Date()) {
       ...membership.payment,
       recordedPaidAt: iso(doc.payment?.paidAt),
       breakdown: serializeBreakdown(doc.payment?.paymentBreakdown),
-      upiLastFour: doc.payment?.upiLastFour || null,
-      paymentId: doc.payment?.paymentId || null,
-      transactionId: doc.payment?.transactionId || null,
+      upiLastFour: storedText(doc.payment?.upiLastFour),
+      paymentId: storedText(doc.payment?.paymentId),
+      transactionId: storedText(doc.payment?.transactionId),
     },
     revocation: membership.revocation && {
       ...membership.revocation,
@@ -612,21 +666,15 @@ export async function getMembershipDetail(id, now = new Date()) {
           annualCap: plan.annualCap,
         }
       : null,
-    bookings: bookings.map((booking) => ({
-      id: String(booking._id),
-      bookingCode: booking.bookingCode || null,
-      vehicleName: booking.vehicleName || null,
-      vehicleNumber: booking.vehicleNumber || null,
-      fromDate: iso(booking.fromDate),
-      toDate: iso(booking.toDate),
-      status: booking.status || null,
-      bookingSource: booking.bookingSource || null,
-      createdAt: iso(booking.createdAt),
-      discount: money(booking.discount) ?? 0,
-      amount: money(booking.amount),
-    })),
-    bookingsDiscountTotal: roundMoney(bookings.reduce((sum, booking) => sum + (money(booking.discount) || 0), 0)),
-    bookingsLimited: bookings.length === 100,
+    bookingsAssociation: {
+      status: "unavailable",
+      reason: "membership_link_not_recorded",
+    },
+    // Retain the response shape for existing clients without asserting a zero
+    // booking count or savings total for an unresolvable relationship.
+    bookings: [],
+    bookingsDiscountTotal: null,
+    bookingsLimited: false,
   };
 }
 

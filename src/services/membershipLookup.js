@@ -1,5 +1,7 @@
 import Customer from "../models/customer.model.js";
 import Membership from "../models/membership.model.js";
+import { membershipEligibilityStatus } from "./membershipLifecycle.js";
+export { isValidMembershipDate } from "./membershipLifecycle.js";
 
 export const MEMBERSHIP_AMBIGUITY_MESSAGE = "More than one customer matches this mobile number. Please resolve the duplicate customer records before checking membership.";
 
@@ -11,15 +13,7 @@ export function normalizeMobileNumber(value) {
   return /^\d{10}$/.test(digits) ? digits : "";
 }
 
-export const isValidMembershipDate = (value) => value instanceof Date && !Number.isNaN(value.getTime());
-
-export function membershipStatus(membership, now = new Date()) {
-  if (!membership) return "none";
-  if (membership.payment?.status !== "completed") return "inactive";
-  if (!isValidMembershipDate(membership.activatedAt) || !isValidMembershipDate(membership.expiresAt)) return "inactive";
-  if (membership.activatedAt > now) return "inactive";
-  return membership.expiresAt > now ? "active" : "expired";
-}
+export const membershipStatus = membershipEligibilityStatus;
 
 // The one customer for a mobile number: same normalization everywhere, and
 // never a guess when the shared collection holds two records for a number.
@@ -38,7 +32,7 @@ export async function lookupMembershipByMobile(value, { session = null } = {}) {
   const { status, customer } = await findCustomerByMobile(value, { session });
   if (status !== "found") return { status, membership: null };
   const membership = await Membership.findOne({ customerId: customer._id })
-    .select("membershipId plan activatedAt expiresAt totalSaved payment.status")
+    .select("membershipId plan activatedAt expiresAt totalSaved payment.status revokedAt")
     .session(session)
     .lean();
   return { status: membershipStatus(membership), membership };

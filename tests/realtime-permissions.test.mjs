@@ -43,7 +43,7 @@ test("user access changes publish permission invalidations without exposing upda
         updatedFields: ["permissionOverrides.page.revenue.view", "role"],
       },
     }),
-    ["users", "permissions"],
+    ["users", "permissions", "memberships"],
   );
   assert.deepEqual(
     topicsFor({
@@ -61,4 +61,15 @@ test("user access changes publish permission invalidations without exposing upda
     }),
     ["users", "permissions"],
   );
+});
+
+test("membership and related profile changes invalidate membership reads without record contents", () => {
+  for (const coll of ["memberships", "customers"]) {
+    for (const operationType of ["insert", "update", "replace", "delete"]) {
+      assert.deepEqual(topicsFor({ ns: { coll }, operationType }), ["memberships"]);
+    }
+  }
+  assert.deepEqual(topicsFor({ ns: { coll: "users" }, operationType: "update",
+    updateDescription: { updatedFields: { fullName: "private name" } } }), ["users", "memberships"]);
+  assert.deepEqual(topicsFor({ ns: { coll: "users" }, operationType: "delete" }), ["users", "permissions", "memberships"]);
 });

@@ -332,6 +332,29 @@ test("change events are delivered only to sockets in the affected company room",
   assert.equal(adminEvents.length, 0);
 });
 
+test("membership records and customer and creator changes invalidate shared membership reads", async () => {
+  const db = User.db;
+  const other = await createUserAndLogin(ctx.base);
+  const { s: otherSocket } = await open(other.token);
+  const customerId = new db.base.Types.ObjectId();
+  const membershipId = new db.base.Types.ObjectId();
+  const verify = async (action) => {
+    const pending = [nextChange(socket, "memberships"), nextChange(otherSocket, "memberships")];
+    await action();
+    for (const payload of await Promise.all(pending)) {
+      assert.deepEqual(Object.keys(payload).sort(), ["at", "companyId", "seq", "topics"]);
+      assert.equal(JSON.stringify(payload).includes("private"), false);
+      assert.equal(payload.topics.includes("users"), false);
+    }
+  };
+  await verify(() => db.collection("memberships").insertOne({ _id: membershipId, customerId, customerName: "private customer" }));
+  await verify(() => db.collection("customers").insertOne({ _id: customerId, customerName: "private customer" }));
+  await verify(() => db.collection("customers").updateOne({ _id: customerId }, { $set: { email: "private@example.test" } }));
+  await verify(() => User.updateOne({ _id: other.user.id }, { $set: { fullName: "private creator" } }));
+  await verify(() => db.collection("customers").deleteOne({ _id: customerId }));
+  await verify(() => db.collection("memberships").deleteOne({ _id: membershipId }));
+});
+
 test("client events cannot join rooms or trigger broadcasts", async () => {
   const other = await createUserAndLogin(ctx.base);
   const { s } = await open(other.token);

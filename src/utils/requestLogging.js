@@ -1,0 +1,31 @@
+function requestPath(req) {
+  return String(req.originalUrl || req.url || req.path || "").split("?")[0];
+}
+
+export function isMembershipRequest(req) {
+  return /^\/api\/v1\/memberships(?:\/|$)/i.test(requestPath(req));
+}
+
+export function safeRequestLogPath(req) {
+  const path = requestPath(req);
+  if (!isMembershipRequest(req)) return path;
+  const suffix = path.replace(/^\/api\/v1\/memberships\/?/i, "").replace(/\/$/, "").toLowerCase();
+  if (!suffix) return "/api/v1/memberships";
+  if (["summary", "export", "check", "discount", "customer-lookup"].includes(suffix)) return `/api/v1/memberships/${suffix}`;
+  if (/^[^/]+\/(bookings|revoke)$/.test(suffix)) return `/api/v1/memberships/:id/${suffix.split("/")[1]}`;
+  return "/api/v1/memberships/:id";
+}
+
+export function trustedBrowserOrigin(origin) {
+  // Native/server clients do not send Origin. Browser credentials are limited
+  // to configured CLIENT_URL origins, including refresh-token requests.
+  if (origin === undefined) return true;
+  if (typeof origin !== "string" || origin === "null") return false;
+  const configured = String(process.env.CLIENT_URL || "").split(",");
+  return configured.some((value) => {
+    try {
+      const url = new URL(value.trim());
+      return ["http:", "https:"].includes(url.protocol) && url.origin === origin;
+    } catch { return false; }
+  });
+}

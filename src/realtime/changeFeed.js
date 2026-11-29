@@ -46,6 +46,7 @@ const TOPIC_BY_COLLECTION = {
   // Shared with the customer app and Operation App; not company-scoped, so
   // changes reach every dashboard (the event carries no membership data).
   memberships: "memberships",
+  customers: "memberships",
   // Server-side only (never sent to browsers): names in cached lists
   // ("created by") and re-checking connected accounts.
   users: "users",
@@ -227,7 +228,7 @@ const STRUCTURAL_EVENTS = ["drop", "rename", "dropDatabase", "invalidate"];
 export function topicsFor(change) {
   const topic = TOPIC_BY_COLLECTION[change?.ns?.coll];
   if (topic === "users") {
-    if (change.operationType !== "update") return ["users", "permissions"];
+    if (change.operationType !== "update") return ["users", "permissions", ...(change.operationType === "insert" ? [] : ["memberships"])];
     const updatedFields = change.updateDescription?.updatedFields || {};
     const changedFields = [
       ...(Array.isArray(updatedFields)
@@ -238,7 +239,10 @@ export function topicsFor(change) {
     const changesAccess = changedFields.some((field) =>
       PERMISSION_USER_FIELDS.has(field.split(".")[0]),
     );
-    return changesAccess ? ["users", "permissions"] : ["users"];
+    const changesCreator = changedFields.some((field) =>
+      ["fullName", "role", "accountStatus", "deletedAt"].includes(field.split(".")[0]),
+    );
+    return ["users", ...(changesAccess ? ["permissions"] : []), ...(changesCreator ? ["memberships"] : [])];
   }
   if (topic) return [topic];
   return STRUCTURAL_EVENTS.includes(change?.operationType) ? ALL_TOPICS : [];
@@ -342,14 +346,21 @@ async function runChangeStream() {
   // Anything written while the stream was down was not seen: refresh all.
   if (wasInactive) markChanged(RESYNC_TOPICS);
   if (first) {
-    const topics = topicsFor(first);
-    if (topics.length) markChanged(topics, await companyIdForChange(first));
+    await publishChange(first);
   }
 
   for await (const change of stream) {
-    const topics = topicsFor(change);
-    if (topics.length) markChanged(topics, await companyIdForChange(change));
+    await publishChange(change);
   }
+}
+
+async function publishChange(change) {
+  const topics = topicsFor(change);
+  // Memberships and their customer/creator references are shared across apps.
+  // Broadcast only an invalidation; each browser re-fetches through its permissions.
+  if (topics.includes("memberships")) markChanged(["memberships"]);
+  const scopedTopics = topics.filter((topic) => topic !== "memberships");
+  if (scopedTopics.length) markChanged(scopedTopics, await companyIdForChange(change));
 }
 
 async function superviseChangeStream() {

@@ -8,6 +8,8 @@ import cookieParser from "cookie-parser";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import hpp from "hpp";
 import path from "path";
+import ApiError from "./utils/ApiError.js";
+import { isMembershipRequest, safeRequestLogPath, trustedBrowserOrigin } from "./utils/requestLogging.js";
 
 import authRoutes from "./routes/auth.routes.js";
 import notFound from "./middlewares/notFound.middleware.js";
@@ -36,7 +38,7 @@ app.set("trust proxy", 1);
 // cors
 app.use(
   cors({
-    origin: true,
+    origin: (origin, callback) => callback(trustedBrowserOrigin(origin) ? null : new ApiError(403, "Browser origin is not allowed."), true),
     credentials: true,
   }),
 );
@@ -45,7 +47,8 @@ app.use(
 app.use(helmet());
 
 // logging
-app.use(morgan("dev"));
+morgan.token("privacy-url", safeRequestLogPath);
+app.use(morgan(":method :privacy-url :status :response-time ms - :res[content-length]"));
 
 // compression
 app.use(compression());
@@ -133,41 +136,17 @@ app.use((req, res, next) => {
 });
 
 app.use((req, res, next) => {
-  console.log("REQUEST:", req.method, req.originalUrl);
+  console.log("REQUEST:", req.method, safeRequestLogPath(req));
   next();
 });
-// Request bodies carry passwords, tokens and customer ID numbers: never log
-// them in production, and mask those fields everywhere else.
-const SENSITIVE_BODY_KEYS = new Set([
-  "mobileNumber",
-  "alternateMobileNumber",
-  "password",
-  "confirmPassword",
-  "refreshToken",
-  "accessToken",
-  "token",
-  "aadhaarNumber",
-  "drivingLicenseNumber",
-  "upiLast4",
-]);
-
-const redactBody = (value) => {
-  if (Array.isArray(value)) return value.map(redactBody);
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value).map(([key, v]) => [
-      key,
-      SENSITIVE_BODY_KEYS.has(key) ? "[REDACTED]" : redactBody(v),
-    ]),
-  );
-};
-
+// Never put request body values or keys into logs: they can contain customer,
+// payment or authentication data even on otherwise unrelated routes.
 // Membership checks are a mobile-number lookup: the body is only the number.
-const isMembershipLookup = (req) => req.path.startsWith("/api/v1/memberships");
+const isMembershipLookup = isMembershipRequest;
 
 app.use((req, res, next) => {
   if (process.env.NODE_ENV !== "production" && !isMembershipLookup(req)) {
-    console.log("BODY:", redactBody(req.body));
+    console.log("BODY:", "[REDACTED]");
   }
   next();
 });

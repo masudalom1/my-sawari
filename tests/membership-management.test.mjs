@@ -143,8 +143,8 @@ before(async () => {
   await customer("9000000016", "Twin One");
   await customer("9000000016", "Twin Two");
 
-  // Membership bookings for Amit: an Operations booking (payment.*) and a
-  // customer-app booking that copies the discount to the top level.
+  // Customer bookings with recorded discounts, but no saved membership/term
+  // relationship. Neither the phone match nor a discount verifies attribution.
   await Booking.collection.insertMany([
     {
       company: adminUser._id, createdBy: adminUser._id, bookingCode: "BK-MEM-1", customerName: "Amit Raj",
@@ -179,11 +179,13 @@ const list = (api, params = {}) => api("GET", `/memberships?${new URLSearchParam
 
 test("membership pages require authentication and their own permissions", async () => {
   assert.equal((await anon("GET", "/memberships")).status, 401);
+  assert.equal((await anon("GET", `/memberships/${seeded.active._id}/bookings`)).status, 401);
   const { api: outsider } = await staff("SALES_EXECUTIVE", { "page.bookings.create": true });
   for (const [method, path, body] of [
     ["GET", "/memberships"],
     ["GET", "/memberships/summary"],
     ["GET", `/memberships/${seeded.active._id}`],
+    ["GET", `/memberships/${seeded.active._id}/bookings`],
     ["POST", "/memberships", { mobileNumber: "9000000015", plan: "plus", amount: 1999, paymentMethod: "cash" }],
     ["POST", `/memberships/${seeded.active._id}/revoke`, { reason: "Not allowed here" }],
   ]) {
@@ -258,6 +260,10 @@ test("filters, search, sorting and pagination run in the database", async () => 
   assert.deepEqual(await ids({ q: "tafazul" }), ["MEM-SOON"]);
   assert.deepEqual(await ids({ q: "mem-exp" }), ["MEM-EXPIRED"]);
   assert.deepEqual(await ids({ q: "(.*)" }), []);
+  assert.deepEqual(await ids({ q: "7091132080@example.test" }), ["MEM-ACTIVE"]);
+  assert.deepEqual(await ids({ paymentStatus: "pending" }), ["MEM-PENDING"]);
+  assert.deepEqual(await ids({ paymentStatus: "failed" }), ["MEM-FAILED"]);
+  assert.deepEqual(await ids({ paymentMethod: "cash" }), ["MEM-ACTIVE"]);
 
   const sorted = await list(admin, { sort: "expiresAt:asc", limit: "3" });
   assert.deepEqual(sorted.json.data.map((row) => row.membershipId), ["MEM-EXPIRED", "MEM-REVOKED", "MEM-SOON"]);
@@ -267,6 +273,7 @@ test("filters, search, sorting and pagination run in the database", async () => 
 
   for (const params of [
     { status: "lapsed" }, { plan: "gold" }, { source: "website" }, { sort: "password:asc" },
+    { paymentStatus: "refunded" }, { paymentMethod: "bitcoin" },
     { limit: "500" }, { page: "0" }, { from: "2026-01-01" }, { from: "2026-02-10", to: "2026-02-01" },
     { dateField: "updatedAt", from: "2026-01-01", to: "2026-01-02" },
   ]) {
@@ -309,21 +316,39 @@ test("summary KPIs are aggregated from the collection", async () => {
   assert.deepEqual(summary.paymentMethods.find((row) => row.method === "cash"), { method: "cash", count: 1, amount: 1999 });
 });
 
-test("detail shows the customer profile, payment record, creator and membership bookings", async () => {
+test("detail shows recorded facts and reports that membership booking attribution is unavailable", async () => {
   const res = await viewer("GET", `/memberships/${seeded.active._id}`);
   assert.equal(res.status, 200);
   const detail = res.json.data;
   assert.equal(detail.membershipId, "MEM-ACTIVE");
   assert.equal(detail.customer.name, "Amit Raj");
   assert.equal(detail.customer.email, "7091132080@example.test");
-  assert.deepEqual(detail.payment.breakdown, { cash: 1999 });
+  assert.deepEqual(detail.payment.breakdown, { cash: 1999, phonePe: 0, gpay: 0, razorpay: 0 });
   assert.deepEqual(detail.terms, { price: 1999, discountRate: 0.1, tripCap: 799, annualCap: 15000 });
-  assert.deepEqual(detail.bookings.map((booking) => [booking.bookingCode, booking.discount]), [["BK-MEM-2", 320], ["BK-MEM-1", 400]]);
-  assert.equal(detail.bookingsDiscountTotal, 720);
+  assert.deepEqual(detail.bookings, []);
+  assert.equal(detail.bookingsDiscountTotal, null);
+  assert.deepEqual(detail.bookingsAssociation, { status: "unavailable", reason: "membership_link_not_recorded" });
+  assert.equal(detail.totalSaved, 720);
   assert.equal(JSON.stringify(detail).includes("password"), false);
 
   assert.equal((await viewer("GET", "/memberships/not-an-id")).status, 400);
   assert.equal((await viewer("GET", "/memberships/0123456789abcdef01234567")).status, 404);
+});
+
+test("membership details never attribute customer discount bookings or query an unverified relationship", async (t) => {
+  // Discounted, undiscounted and deleted same-phone bookings were seeded above.
+  // Even the genuine benefit amounts cannot identify this membership's term.
+  t.mock.method(Booking, "aggregate", () => { throw new Error("Do not query bookings through a phone-number match."); });
+  for (const doc of [seeded.active, seeded.expired, seeded.pending, seeded.scheduled]) {
+    const response = await viewer("GET", `/memberships/${doc._id}`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.json.data.bookingsAssociation, { status: "unavailable", reason: "membership_link_not_recorded" });
+    assert.deepEqual(response.json.data.bookings, []);
+    assert.equal(response.json.data.bookingsDiscountTotal, null);
+    assert.equal(response.json.data.bookingsLimited, false);
+    assert.equal(JSON.stringify(response.json).includes("BK-MEM-"), false);
+  }
+  assert.equal(Booking.aggregate.mock.callCount(), 0);
 });
 
 test("customer lookup explains whether a membership can be sold", async () => {
@@ -488,4 +513,307 @@ test("export returns every matching row and needs the export permission", async 
   assert.ok(pro.json.data.length > 0);
   assert.ok(pro.json.data.every((row) => row.plan === "pro"));
   assert.equal((await exporter("GET", "/memberships/export?status=nope")).status, 400);
+});
+
+test("reads resolve Customer and User references and preserve stored payment and creator facts", async () => {
+  const owner = await customer("9000000081", "Current customer name", { walletBalance: 555 });
+  const now = new Date();
+  const doc = await membership(owner, {
+    membershipId: "MEM-READ-FACTS", customerName: "Stored customer name",
+    createdBy: "operation_app", createdByUser: adminUser._id, createdByName: "Creator at sale time",
+    plan: "plus", activatedAt: now, expiresAt: new Date(now.getTime() + DAY),
+    payment: PAID(1999, { paymentMethod: "PhonePe", paymentBreakdown: { cash: 0, phonePe: 1999, gpay: 0, razorpay: 0 },
+      upiLastFour: "0042", paymentId: "pay_actual", transactionId: "txn_actual", paidAt: now }),
+  });
+  try {
+    const res = await viewer("GET", `/memberships/${doc._id}`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    const record = res.json.data;
+    assert.equal(record.customer.name, "Current customer name");
+    assert.equal(record.customer.mobileNumber, "9000000081");
+    assert.equal(record.customer.email, "9000000081@example.test");
+    assert.equal(record.createdByName, "Creator at sale time");
+    assert.deepEqual(record.createdByUser, { id: String(adminUser._id), name: adminUser.fullName, role: adminUser.role });
+    assert.deepEqual(record.payment, { amount: 1999, method: "phonepe", status: "completed", paidAt: now.toISOString(),
+      recordedPaidAt: now.toISOString(), breakdown: { cash: 0, phonePe: 1999, gpay: 0, razorpay: 0 },
+      upiLastFour: "0042", paymentId: "pay_actual", transactionId: "txn_actual" });
+    assert.equal("walletBalance" in record.customer, false);
+    assert.equal("email" in record.createdByUser, false);
+    assert.equal("password" in record.createdByUser, false);
+    // Reads are fresh; a profile update is visible on the next request.
+    await Customer.updateOne({ _id: owner._id }, { $set: { email: "updated@example.test" } });
+    const refreshed = await viewer("GET", `/memberships/${doc._id}`);
+    assert.equal(refreshed.json.data.customer.email, "updated@example.test");
+    await Customer.deleteOne({ _id: owner._id });
+    const deleted = await viewer("GET", `/memberships/${doc._id}`);
+    assert.deepEqual(deleted.json.data.customer, { id: String(owner._id), name: "Stored customer name", mobileNumber: null,
+      email: null, found: false, status: null, since: null });
+  } finally {
+    await Membership.deleteOne({ _id: doc._id });
+    await Customer.deleteOne({ _id: owner._id });
+  }
+});
+
+test("historical and deleted references remain readable without inventing dates or purchase history", async () => {
+  const ObjectId = ctx.mongoose.Types.ObjectId;
+  const orphanId = new ObjectId();
+  const legacyId = new ObjectId();
+  const creatorId = new ObjectId();
+  const owner = await customer("9000000082", "Legacy customer");
+  const now = new Date();
+  await Membership.collection.insertMany([
+    { _id: orphanId, membershipId: "MEM-ORPHAN", customerId: new ObjectId(), customerName: "Deleted customer",
+      createdBy: "operation_app", createdByUser: creatorId, createdByName: "Former staff", payment: null },
+    { _id: legacyId, membershipId: "MEM-LEGACY-READ", customerId: String(owner._id), createdByUser: String(adminUser._id),
+      plan: "starter", activatedAt: now, expiresAt: new Date(now.getTime() + DAY),
+      payment: { status: "completed", amount: 999, paymentMethod: { legacy: true }, paymentBreakdown: { cash: 999, unexpected: 100, gpay: "bad" } } },
+  ]);
+  try {
+    const deleted = await viewer("GET", `/memberships/${orphanId}`);
+    assert.equal(deleted.status, 200);
+    const record = deleted.json.data;
+    assert.equal(record.customer.name, "Deleted customer");
+    assert.equal(record.customer.found, false);
+    assert.equal(record.customer.mobileNumber, null);
+    assert.equal(record.createdByName, "Former staff");
+    assert.deepEqual(record.createdByUser, { id: String(creatorId), name: null, role: null });
+    assert.equal(record.plan, null);
+    assert.equal(record.payment.amount, null);
+    assert.equal(record.payment.status, null);
+    assert.equal(record.payment.paidAt, null);
+    assert.deepEqual(record.bookings, []);
+
+    const legacy = await viewer("GET", `/memberships/${legacyId}`);
+    assert.equal(legacy.status, 200);
+    assert.equal(legacy.json.data.customer.found, true);
+    assert.equal(legacy.json.data.createdByUser.role, adminUser.role);
+    assert.equal(legacy.json.data.payment.method, "cash");
+    assert.equal(legacy.json.data.payment.paidAt, null);
+    assert.deepEqual(legacy.json.data.payment.breakdown, { cash: 999 });
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now);
+    const dated = await list(viewer, { dateField: "paidAt", from: day, to: day });
+    assert.equal(dated.status, 200);
+    assert.equal(dated.json.data.some((row) => row.id === String(legacyId)), false);
+    const summary = await viewer("GET", "/memberships/summary");
+    assert.equal(summary.status, 200);
+    assert.equal(summary.json.data.recordScope, "current_membership_documents");
+    assert.ok(summary.json.data.paymentMethods.some(({ method }) => method === "unknown"));
+    const all = await list(viewer, { limit: "100" });
+    assert.equal(all.status, 200);
+    assert.ok(all.json.data.some((row) => row.id === String(orphanId)));
+  } finally {
+    await Membership.deleteMany({ _id: { $in: [orphanId, legacyId] } });
+    await Customer.deleteOne({ _id: owner._id });
+  }
+});
+
+test("payment filters match actual split components and compose with search, dates, sorting and pagination", async () => {
+  const ObjectId = ctx.mongoose.Types.ObjectId;
+  const now = new Date();
+  const owners = await Customer.insertMany(Array.from({ length: 4 }, (_, index) => ({
+    customerName: `Phase5 customer ${index}`, mobileNumber: `900000009${index}`, email: `phase5-${index}@example.test`,
+  })));
+  const payments = [
+    { status: "completed", paymentMethod: "cash", amount: 1111, paymentBreakdown: { cash: 100, phonePe: 400, gpay: 611, razorpay: 0 } },
+    { status: "pending", paymentMethod: "GPay", amount: 2222 },
+    { status: "failed", paymentMethod: "split", amount: 999, paymentBreakdown: { cash: 0, gpay: 0, razorpay: 999 } },
+    { status: "completed", paymentMethod: "split", amount: 3333, paymentBreakdown: { cash: 0, phonePe: "bad", gpay: -1, razorpay: 0 } },
+  ];
+  const records = owners.map((owner, index) => ({
+    _id: new ObjectId(), customerId: owner._id, customerName: "Stored name", membershipId: `MEM-PHASE5-${index}`,
+    createdBy: "operation_app", plan: "plus", activatedAt: now, expiresAt: new Date(now.getTime() + (4 - index) * DAY),
+    createdAt: new Date(now.getTime() - index * 1000), totalSaved: index * 17,
+    payment: { ...payments[index], paidAt: now, paymentId: `pay_phase5_${index}`, transactionId: `txn_phase5_${index}` },
+  }));
+  await Membership.collection.insertMany(records);
+  try {
+    const read = async (params = {}) => {
+      const res = await list(viewer, { q: "MEM-PHASE5-", limit: "100", ...params });
+      assert.equal(res.status, 200, JSON.stringify(params));
+      return res.json;
+    };
+    const ids = async (params) => (await read(params)).data.map(({ membershipId }) => membershipId);
+    assert.deepEqual(await ids({ paymentMethod: "cash" }), ["MEM-PHASE5-0"]);
+    assert.deepEqual(await ids({ paymentMethod: "phonepe" }), ["MEM-PHASE5-0"]);
+    assert.deepEqual(await ids({ paymentMethod: "gpay" }), ["MEM-PHASE5-0", "MEM-PHASE5-1"]);
+    assert.deepEqual(await ids({ paymentMethod: "razorpay" }), ["MEM-PHASE5-2"]);
+    assert.deepEqual(await ids({ paymentMethod: "mixed" }), ["MEM-PHASE5-0", "MEM-PHASE5-3"]);
+    assert.deepEqual(await ids({ paymentStatus: "pending", paymentMethod: "gpay" }), ["MEM-PHASE5-1"]);
+    assert.deepEqual(await ids({ paymentStatus: "failed", paymentMethod: "mixed" }), []);
+    assert.equal((await read({ paymentMethod: "mixed" })).data[0].payment.method, "mixed");
+    for (const q of ["pay_phase5_2", "TXN_PHASE5_2", "phase5-2@example.test", "Phase5 customer 2", "+91 90000 00092"]) {
+      assert.deepEqual(await ids({ q }), ["MEM-PHASE5-2"], q);
+    }
+    const normal = records.map(({ membershipId }) => membershipId);
+    assert.deepEqual(await ids({}), normal);
+    assert.deepEqual(await ids({ sort: "createdAt:asc" }), [...normal].reverse());
+    assert.deepEqual(await ids({ sort: "expiresAt:asc" }), [...normal].reverse());
+    assert.deepEqual(await ids({ sort: "totalSaved:desc" }), [...normal].reverse());
+    assert.deepEqual(await ids({ sort: "amount:asc" }), ["MEM-PHASE5-2", "MEM-PHASE5-0", "MEM-PHASE5-1", "MEM-PHASE5-3"]);
+    const page = await read({ paymentMethod: "gpay", limit: "1", page: "2" });
+    assert.deepEqual(page.pagination, { total: 2, pages: 2, page: 2, limit: 1 });
+    assert.deepEqual(page.data.map(({ membershipId }) => membershipId), ["MEM-PHASE5-1"]);
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now);
+    assert.deepEqual(await ids({ paymentStatus: "completed", plan: "plus", source: "operation_app", paymentMethod: "phonepe",
+      dateField: "paidAt", from: day, to: day }), ["MEM-PHASE5-0"]);
+    const exported = await admin("GET", "/memberships/export?paymentMethod=phonepe&paymentStatus=completed&q=MEM-PHASE5-");
+    assert.equal(exported.status, 200);
+    assert.deepEqual(exported.json.data.map(({ membershipId }) => membershipId), ["MEM-PHASE5-0"]);
+    assert.equal((await anon("GET", "/memberships?q=pay_phase5_0")).status, 401);
+    assert.deepEqual(await ids({ sort: "membershipId:desc" }), [...normal].reverse());
+    assert.deepEqual(await ids({ sort: "paymentStatus:asc" }), ["MEM-PHASE5-0", "MEM-PHASE5-3", "MEM-PHASE5-2", "MEM-PHASE5-1"]);
+    assert.deepEqual(await ids({ sort: "status:asc" }), ["MEM-PHASE5-0", "MEM-PHASE5-3", "MEM-PHASE5-1", "MEM-PHASE5-2"]);
+    await Customer.updateOne({ _id: owners[2]._id }, { $set: { customerName: "A current customer name" } });
+    assert.deepEqual(await ids({ sort: "customerName:asc" }), ["MEM-PHASE5-2", "MEM-PHASE5-0", "MEM-PHASE5-1", "MEM-PHASE5-3"]);
+    for (const limit of [10, 25, 50, 100]) {
+      const page = await read({ limit: String(limit) });
+      assert.equal(page.pagination.limit, limit);
+      assert.ok(page.data.length <= limit);
+    }
+  } finally {
+    await Membership.deleteMany({ _id: { $in: records.map(({ _id }) => _id) } });
+    await Customer.deleteMany({ _id: { $in: owners.map(({ _id }) => _id) } });
+  }
+});
+
+test("customer search reaches matching memberships beyond 2000 customers", async () => {
+  const owners = await Customer.insertMany(Array.from({ length: 2001 }, (_, index) => ({
+    customerName: "Search cap fixture", mobileNumber: `91000${String(index).padStart(5, "0")}`,
+  })));
+  const doc = await membership(owners.at(-1), { membershipId: "MEM-SEARCH-CAP", plan: "starter" });
+  try {
+    const res = await list(viewer, { q: "Search cap fixture", limit: "1" });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.pagination.total, 1);
+    assert.equal(res.json.data[0].membershipId, "MEM-SEARCH-CAP");
+  } finally {
+    await Membership.deleteOne({ _id: doc._id });
+    await Customer.deleteMany({ _id: { $in: owners.map(({ _id }) => _id) } });
+  }
+});
+
+test("membership savings use each verified plan cap without clamping actual savings", () => {
+  for (const [plan, cap] of [["starter", 10000], ["plus", 15000], ["pro", 20000]]) {
+    for (const totalSaved of [0, 720, cap, cap + 500.125]) {
+      const record = service.serializeMembership({ _id: seeded.active._id, plan, totalSaved, annualCap: 999999 });
+      assert.equal(record.totalSaved, totalSaved);
+      assert.equal(record.annualCap, cap);
+      assert.equal(record.remainingAnnualCap, Math.max(0, cap - totalSaved));
+    }
+  }
+  assert.deepEqual(service.membershipSavings(720, 0), { totalSaved: 720, annualCap: 0, remainingAnnualCap: 0 });
+  for (const cap of [undefined, null, -1, NaN, Infinity, "15000"]) {
+    assert.deepEqual(service.membershipSavings(720, cap), { totalSaved: 720, annualCap: null, remainingAnnualCap: null });
+  }
+  for (const saved of [undefined, null, NaN, Infinity, "720"]) {
+    assert.deepEqual(service.membershipSavings(saved, 15000), { totalSaved: null, annualCap: 15000, remainingAnnualCap: null });
+  }
+  const unknown = service.serializeMembership({ _id: seeded.active._id, plan: "unknown", totalSaved: 720, annualCap: 15000 });
+  assert.deepEqual([unknown.totalSaved, unknown.annualCap, unknown.remainingAnnualCap], [720, null, null]);
+});
+
+test("list and detail agree on plan caps, remaining amounts and savings above the cap", async () => {
+  const ObjectId = ctx.mongoose.Types.ObjectId;
+  const fixtures = [
+    { plan: "starter", totalSaved: 720, annualCap: 10000, remaining: 9280 },
+    { plan: "plus", totalSaved: 720, annualCap: 15000, remaining: 14280 },
+    { plan: "pro", totalSaved: 20720, annualCap: 20000, remaining: 0 },
+    { plan: "historical-plan", totalSaved: 720, annualCap: null, remaining: null },
+    { plan: "plus", annualCap: 15000, remaining: null },
+  ];
+  const docs = fixtures.map(({ plan, totalSaved }, index) => ({ _id: new ObjectId(), customerId: new ObjectId(),
+    membershipId: `MEM-SAVINGS-CAP-${index}`, plan, ...(totalSaved !== undefined ? { totalSaved } : {}),
+  }));
+  await Membership.collection.insertMany(docs);
+  try {
+    const response = await list(viewer, { q: "MEM-SAVINGS-CAP-", limit: "10" });
+    assert.equal(response.status, 200);
+    assert.equal(response.json.pagination.total, docs.length);
+    for (const [index, doc] of docs.entries()) {
+      const row = response.json.data.find(({ id }) => id === String(doc._id));
+      const detail = await viewer("GET", `/memberships/${doc._id}`);
+      assert.equal(detail.status, 200);
+      for (const value of [row, detail.json.data]) {
+        assert.equal(value.totalSaved, fixtures[index].totalSaved ?? null);
+        assert.equal(value.annualCap, fixtures[index].annualCap);
+        assert.equal(value.remainingAnnualCap, fixtures[index].remaining);
+      }
+    }
+    // The read path does not rewrite over-cap or historical stored values.
+    assert.equal((await Membership.collection.findOne({ _id: docs[2]._id })).totalSaved, 20720);
+    assert.equal((await Membership.collection.findOne({ _id: docs[4]._id })).totalSaved, undefined);
+  } finally {
+    await Membership.deleteMany({ _id: { $in: docs.map(({ _id }) => _id) } });
+  }
+});
+
+
+test("query parameters are whitelisted and reject duplicates, operators and invalid field selections", async () => {
+  for (const query of [
+    "unknown=value", "q=one&q=two", "q[$ne]=x", "$where=true", "__proto__=value",
+    "fields=payment.password", "fields=-customer", "fields=*", "fields=id,id", "fields=", "fields=customer,",
+    "fields=customer&fields=payment", "customerId=not-an-id", "membershipId=a&membershipId=b",
+    "limit=0", "page=1.5", "sort=createdAt:desc:extra", "from=2026-02-30&to=2026-03-01",
+  ]) {
+    const response = await viewer("GET", `/memberships?${query}`);
+    assert.equal(response.status, 400, query);
+    assert.equal(response.json.success, false, query);
+    assert.equal(typeof response.json.message, "string");
+  }
+  for (const query of ["q=x", "page=1", "fields=id", "plan=starter"]) assert.equal((await viewer("GET", `/memberships/summary?${query}`)).status, 400);
+  assert.equal((await viewer("GET", `/memberships/${seeded.active._id}?page=1`)).status, 400);
+  assert.equal((await admin("GET", "/memberships/export?limit=1")).status, 400);
+});
+
+test("safe field projection and exact indexed filters preserve relationship and privacy boundaries", async () => {
+  const id = String(seeded.active._id);
+  const response = await list(viewer, { membershipId: "MEM-ACTIVE", fields: "membershipId,customer,createdByUser,payment" });
+  assert.equal(response.status, 200);
+  assert.equal(response.json.pagination.total, 1);
+  const row = response.json.data[0];
+  assert.deepEqual(Object.keys(row).sort(), ["id", "membershipId", "customer", "createdByUser", "payment"].sort());
+  assert.equal(row.id, id);
+  assert.equal(row.customer.id, String(seeded.active.customerId));
+  assert.equal(row.createdByUser.id, String(adminUser._id));
+  assert.equal("password" in row.createdByUser, false);
+  assert.equal("paymentId" in row.payment, false, "list projection cannot expand detail-only payment fields");
+  const byCustomer = await list(viewer, { customerId: String(seeded.active.customerId), fields: "membershipId" });
+  assert.deepEqual(byCustomer.json.data, [{ id, membershipId: "MEM-ACTIVE" }]);
+  const detail = await viewer("GET", `/memberships/${id}?fields=membershipId,payment,bookingsAssociation`);
+  assert.equal(detail.status, 200);
+  assert.deepEqual(Object.keys(detail.json.data).sort(), ["id", "membershipId", "payment", "bookingsAssociation"].sort());
+  assert.equal(detail.json.data.payment.amount, 1999);
+  assert.equal(detail.json.data.bookingsAssociation.status, "unavailable");
+  const missing = await list(viewer, { membershipId: "MEM-NOT-STORED" });
+  assert.equal(missing.json.pagination.total, 0);
+  assert.deepEqual(missing.json.data, []);
+});
+
+test("global summary scope remains independent of filtered pages and static routes precede record routes", async () => {
+  const filtered = await list(viewer, { membershipId: "MEM-ACTIVE", limit: "1" });
+  assert.equal(filtered.json.pagination.total, 1);
+  assert.deepEqual(filtered.json.meta, { scope: "filtered" });
+  const summary = await viewer("GET", "/memberships/summary");
+  assert.equal(summary.status, 200);
+  assert.deepEqual(summary.json.meta, { scope: "global" });
+  assert.equal(summary.json.data.totals.all, await Membership.countDocuments());
+  assert.ok(summary.json.data.totals.all > filtered.json.data.length);
+  const detail = await viewer("GET", `/memberships/${seeded.active._id}`);
+  assert.deepEqual(detail.json.meta, { scope: "record" });
+});
+
+test("bookings endpoint reports the verified limitation with standard errors and validates request scope", async (t) => {
+  t.mock.method(Booking, "aggregate", () => { throw new Error("Unverified booking lookup"); });
+  const response = await viewer("GET", `/memberships/${seeded.active._id}/bookings?page=2&limit=10`);
+  assert.equal(response.status, 409);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.json.success, false);
+  assert.equal(response.json.code, "MEMBERSHIP_BOOKINGS_UNAVAILABLE");
+  assert.deepEqual(response.json.details, { status: "unavailable", reason: "membership_link_not_recorded" });
+  assert.equal("pagination" in response.json, false, "unknown booking counts are not zero");
+  assert.equal(Booking.aggregate.mock.callCount(), 0);
+  assert.equal((await viewer("GET", "/memberships/not-an-id/bookings")).status, 400);
+  assert.equal((await viewer("GET", "/memberships/0123456789abcdef01234567/bookings")).status, 404);
+  for (const query of ["page=0", "limit=101", "page=1&page=2", "q=customer", "fields=payment"]) assert.equal((await viewer("GET", `/memberships/${seeded.active._id}/bookings?${query}`)).status, 400, query);
 });

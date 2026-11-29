@@ -47,7 +47,8 @@ function bodyFor(mobileNumber, extra = {}) {
   return {
     customerName: "Isolated pricing customer", mobileNumber, vehicleId,
     fromDate: dayFromToday(dateSequence), toDate: dayFromToday(dateSequence + 2),
-    flexibleTime: true, pickupTime: "10:00 AM", dropTime: "10:00 AM", paymentMethod: "cash", tripType: "local", ...extra,
+    flexibleTime: true, pickupTime: "10:00 AM", dropTime: "10:00 AM", paymentMethod: "cash", tripType: "local",
+    paymentDate: dayFromToday(-1), paymentTime: "10:00", ...extra,
   };
 }
 
@@ -189,6 +190,7 @@ test("concurrent identical same-day requests credit savings only once", async ()
   const fixture = await member();
   const body = bodyFor(fixture.mobileNumber, { bookingAmount: 100 });
   body.toDate = body.fromDate;
+  body.dropTime = "11:00 AM";
   const key = "isolated-identical-retry-0001";
   const results = await Promise.all([createWithKey(body, key), createWithKey(body, key)]);
   assert.ok(results.some((r) => r.status === 201));

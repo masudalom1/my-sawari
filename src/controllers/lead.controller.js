@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import ApiError from "../utils/ApiError.js";
 import Membership from "../models/membership.model.js";
 import { lookupMembershipDiscount } from "../services/membershipPricing.js";
+import { membershipStatusExpression } from "../services/membershipLifecycle.js";
 import { bookingDuration, bookingTimeMinutes, bookingTimestamp, extraRentalDayChange } from "../../shared/bookingDuration.mjs";
 import { formatBookingPaymentTime, validateBookingPaymentTime } from "../../shared/bookingPaymentTime.mjs";
 import { validateNewBookingFields } from "../../shared/newBookingValidation.mjs";
@@ -3700,12 +3701,12 @@ export const createBookings = async (req, res, next) => {
       const credited = await Membership.updateOne({
         _id: membershipPricing.membership._id,
         plan: membershipPricing.membership.plan,
-        "payment.status": "completed",
-        activatedAt: { $lte: now },
-        expiresAt: { $gt: now },
-        $expr: { $lte: [
-          { $add: [{ $ifNull: ["$totalSaved", 0] }, membershipDiscountAmount] },
-          membershipPricing.discount.annualCap,
+        $expr: { $and: [
+          { $eq: [membershipStatusExpression(now), "active"] },
+          { $lte: [
+            { $add: [{ $ifNull: ["$totalSaved", 0] }, membershipDiscountAmount] },
+            membershipPricing.discount.annualCap,
+          ] },
         ] },
       }, { $inc: { totalSaved: membershipDiscountAmount } }, { session });
       if (credited.modifiedCount !== 1) throw new ApiError(409, "Membership savings changed. Check membership and try again.");

@@ -18,7 +18,7 @@ dns.setServers(["8.8.8.8", "1.1.1.1"]);
 
 const connectDB = async () => {
   try {
-    const conn = await mongoose.connect(process.env.MONGO_URI, {
+    await mongoose.connect(process.env.MONGO_URI, {
       autoIndex: false,
       maxPoolSize: 50,
       minPoolSize: 2,
@@ -28,9 +28,9 @@ const connectDB = async () => {
 
     mongoose.connection.on('disconnected', () => console.warn('⚠️  MongoDB disconnected — the driver will reconnect automatically.'));
     mongoose.connection.on('reconnected', () => console.log('🟢 MongoDB reconnected'));
-    mongoose.connection.on('error', (err) => console.error('MongoDB error:', err.message));
+    mongoose.connection.on('error', () => console.error('MongoDB connection error.'));
 
-    console.log(`MongoDB Connected: ${conn.connection.host}`);
+    console.log("MongoDB connected.");
 
     const mongoDnsServers = process.env.MONGO_DNS_SERVERS
     ?.split(",")
@@ -42,7 +42,7 @@ const connectDB = async () => {
   }
 
   } catch (error) {
-    console.error("MongoDB connection failed:", error.message);
+    console.error("MongoDB connection failed.");
     process.exit(1);
   }
 };

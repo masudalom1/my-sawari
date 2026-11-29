@@ -8,6 +8,7 @@ import {
   createMembershipSale,
   exportMembershipRecords,
   getMembershipRecord,
+  getMembershipBookingRecords,
   getMembershipSummary,
   listMembershipRecords,
   lookupMembershipSaleCustomer,
@@ -111,6 +112,7 @@ router.post(
   trackWriteRequests,
   revokeMembershipRecord,
 );
+router.get("/:id/bookings", protect, canViewMemberships, getMembershipBookingRecords);
 router.get("/:id", protect, canViewMemberships, getMembershipRecord);
 
 export default router;
