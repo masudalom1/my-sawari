@@ -43,6 +43,9 @@ const TOPIC_BY_COLLECTION = {
   maintenances: "maintenances",
   paymenthistories: "payments",
   vehiclereturns: "returns",
+  // Shared with the customer app and Operation App; not company-scoped, so
+  // changes reach every dashboard (the event carries no membership data).
+  memberships: "memberships",
   // Server-side only (never sent to browsers): names in cached lists
   // ("created by") and re-checking connected accounts.
   users: "users",

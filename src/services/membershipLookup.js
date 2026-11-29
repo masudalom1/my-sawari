@@ -21,15 +21,23 @@ export function membershipStatus(membership, now = new Date()) {
   return membership.expiresAt > now ? "active" : "expired";
 }
 
+// The one customer for a mobile number: same normalization everywhere, and
+// never a guess when the shared collection holds two records for a number.
+export async function findCustomerByMobile(value, { session = null, select = "_id" } = {}) {
+  const mobileNumber = normalizeMobileNumber(value);
+  if (!mobileNumber) return { mobileNumber: "", status: "customer_not_found", customer: null };
+  const customers = await Customer.find({ mobileNumber }).select(select).limit(2).session(session).lean();
+  if (!customers.length) return { mobileNumber, status: "customer_not_found", customer: null };
+  if (customers.length > 1) return { mobileNumber, status: "ambiguous", customer: null };
+  return { mobileNumber, status: "found", customer: customers[0] };
+}
+
 // Shared by the read-only lookup and booking creation. Always resolves the
 // actual Customer ObjectId first, with the same normalization/ambiguity guard.
 export async function lookupMembershipByMobile(value, { session = null } = {}) {
-  const mobileNumber = normalizeMobileNumber(value);
-  if (!mobileNumber) return { status: "customer_not_found", membership: null };
-  const customers = await Customer.find({ mobileNumber }).select("_id").limit(2).session(session).lean();
-  if (!customers.length) return { status: "customer_not_found", membership: null };
-  if (customers.length > 1) return { status: "ambiguous", membership: null };
-  const membership = await Membership.findOne({ customerId: customers[0]._id })
+  const { status, customer } = await findCustomerByMobile(value, { session });
+  if (status !== "found") return { status, membership: null };
+  const membership = await Membership.findOne({ customerId: customer._id })
     .select("membershipId plan activatedAt expiresAt totalSaved payment.status")
     .session(session)
     .lean();

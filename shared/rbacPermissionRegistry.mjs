@@ -58,6 +58,15 @@ export const PERMISSION_MODULES = Object.freeze([
     actions: ["view", "verify"],
   },
   {
+    key: "memberships",
+    label: "Memberships",
+    href: "/memberships",
+    group: "Payments",
+    navigation: true,
+    // Sell (create) and revoke memberships, and export the filtered list.
+    actions: ["view", "create", "revoke", "export"],
+  },
+  {
     key: "customers",
     label: "Customers",
     href: null,
@@ -151,6 +160,11 @@ export const PERMISSION_ACTIONS = Object.freeze({
   export: { key: "export", label: "Export", description: "Export payment history" },
   collect: { key: "collect", label: "Collect", description: "Record a cash collection" },
   verify: { key: "verify", label: "Verify", description: "Verify a UPI payment" },
+  revoke: {
+    key: "revoke",
+    label: "Revoke",
+    description: "End an active membership early",
+  },
   manageAccess: {
     key: "manageAccess",
     label: "Manage access",

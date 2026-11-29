@@ -174,7 +174,8 @@ app.use((req, res, next) => {
 
 // Read-only lookup sent as POST (keeps the mobile number out of URL logs).
 // Mounted before write tracking so a check never invalidates caches or
-// pushes dashboard refreshes.
+// pushes dashboard refreshes. The Memberships page's sell and revoke routes
+// add trackWriteRequests themselves.
 app.use("/api/v1/memberships", membershipRoutes);
 
 // Real-time dashboard updates + cache invalidation on writes

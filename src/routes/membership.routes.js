@@ -4,6 +4,16 @@ import protect from "../middlewares/auth.middleware.js";
 import requirePermission from "../middlewares/requirePermission.middleware.js";
 import { PERMISSIONS } from "../config/rbacPermissions.js";
 import { checkMembership, quoteMembershipDiscount } from "../controllers/membership.controller.js";
+import {
+  createMembershipSale,
+  exportMembershipRecords,
+  getMembershipRecord,
+  getMembershipSummary,
+  listMembershipRecords,
+  lookupMembershipSaleCustomer,
+  revokeMembershipRecord,
+} from "../controllers/membershipManagement.controller.js";
+import { trackWriteRequests } from "../realtime/changeFeed.js";
 
 const router = express.Router();
 
@@ -27,6 +37,25 @@ const membershipCheckLimiter = rateLimit({
   },
 });
 
+const staffLimiter = (max, windowMs, message) => rateLimit({
+  windowMs,
+  max,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.user?._id?.toString() || ipKeyGenerator(req.ip),
+  message: { success: false, message },
+});
+const saleCustomerLookupLimiter = staffLimiter(
+  30,
+  5 * 60 * 1000,
+  "Too many customer lookups. Please wait a few minutes and try again.",
+);
+const membershipWriteLimiter = staffLimiter(
+  30,
+  15 * 60 * 1000,
+  "Too many membership changes. Please wait a few minutes and try again.",
+);
+
 router.post(
   "/check",
   protect,
@@ -41,5 +70,47 @@ router.post(
   membershipCheckLimiter,
   quoteMembershipDiscount,
 );
+
+// ---------- Memberships page (Payments) ----------
+// Reads stay out of write tracking (this router is mounted before it in
+// app.js). Sales and revokes opt in per route, so other dashboards refresh.
+const canViewMemberships = requirePermission(PERMISSIONS.memberships.view);
+
+router.get("/summary", protect, canViewMemberships, getMembershipSummary);
+router.get(
+  "/export",
+  protect,
+  canViewMemberships,
+  requirePermission(PERMISSIONS.memberships.export),
+  exportMembershipRecords,
+);
+router.get("/", protect, canViewMemberships, listMembershipRecords);
+router.post(
+  "/customer-lookup",
+  protect,
+  canViewMemberships,
+  requirePermission(PERMISSIONS.memberships.create),
+  saleCustomerLookupLimiter,
+  lookupMembershipSaleCustomer,
+);
+router.post(
+  "/",
+  protect,
+  canViewMemberships,
+  requirePermission(PERMISSIONS.memberships.create),
+  membershipWriteLimiter,
+  trackWriteRequests,
+  createMembershipSale,
+);
+router.post(
+  "/:id/revoke",
+  protect,
+  canViewMemberships,
+  requirePermission(PERMISSIONS.memberships.revoke),
+  membershipWriteLimiter,
+  trackWriteRequests,
+  revokeMembershipRecord,
+);
+router.get("/:id", protect, canViewMemberships, getMembershipRecord);
 
 export default router;
