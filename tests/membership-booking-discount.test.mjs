@@ -227,3 +227,29 @@ test("a stale preview is rejected before booking, payment or savings changes", a
   assert.equal(await Booking.countDocuments({ mobileNumber: fixture.mobileNumber }), 0);
   assert.equal((await Membership.findById(fixture.membership._id)).totalSaved, 0);
 });
+
+test("the existing dashboard writer supports ID-linked history at its server creation timestamp", async () => {
+  const fixture = await member();
+  const Lead = (await import("../src/models/lead.model.js")).default;
+  const User = (await import("../src/models/user.model.js")).default;
+  const staff = await User.findOne({ role: "SUPER_ADMIN" }).lean();
+  await Lead.create({ customerId: fixture.customer._id, company: staff.company || staff.createdBy || staff._id,
+    createdBy: staff._id, customerName: "Isolated pricing customer", mobileNumber: fixture.mobileNumber,
+    vehicleType: "car", source: "other", status: "Booking confirmed" });
+  const started = new Date();
+  const response = await api("POST", "/leads/create", bodyFor(fixture.mobileNumber));
+  assert.equal(response.status, 201);
+  const saved = await Booking.findById(response.json.booking._id).lean();
+  assert.ok(saved.createdAt >= started && saved.createdAt <= new Date());
+  assert.equal(saved.bookingSource, "dashboard");
+  assert.ok(saved.payment.membershipDiscount > 0);
+  assert.equal(saved.membershipDiscount, undefined);
+  // Contact snapshots do not control this read-only relationship.
+  await Booking.collection.updateOne({ _id: saved._id }, { $set: { mobileNumber: "changed-phone", customerName: "Changed snapshot" } });
+  const history = await api("GET", `/memberships/${fixture.membership._id}/bookings`);
+  assert.equal(history.status, 200);
+  assert.equal(history.json.data.bookings.length, 1);
+  assert.equal(history.json.data.bookings[0].id, String(saved._id));
+  assert.equal(history.json.data.bookings[0].benefitAppliedAt, saved.createdAt.toISOString());
+  assert.equal(history.json.data.bookingsAssociation.status, "inferred");
+});

@@ -301,6 +301,8 @@ test("summary KPIs are aggregated from the collection", async () => {
   // Completed payments only: 1999 + 999 + 2999 + 1999 + 2999.
   assert.equal(summary.revenue.total, 10995);
   assert.equal(summary.revenue.count, 5);
+  assert.equal(summary.totalMembershipBookingRevenue, summary.bookings.revenue.total);
+  assert.equal(summary.totalMembershipBookings, summary.bookings.count);
   assert.equal(summary.savings.total, 3320);
   assert.equal(summary.savings.active, 820);
   const plus = summary.plans.find((plan) => plan.key === "plus");
@@ -335,10 +337,14 @@ test("detail shows recorded facts and reports that membership booking attributio
   assert.equal((await viewer("GET", "/memberships/0123456789abcdef01234567")).status, 404);
 });
 
-test("membership details never attribute customer discount bookings or query an unverified relationship", async (t) => {
+test("membership details reject phone-only discount bookings and query only verified ID relationships", async (t) => {
   // Discounted, undiscounted and deleted same-phone bookings were seeded above.
   // Even the genuine benefit amounts cannot identify this membership's term.
-  t.mock.method(Booking, "aggregate", () => { throw new Error("Do not query bookings through a phone-number match."); });
+  const aggregate = Booking.aggregate;
+  t.mock.method(Booking, "aggregate", function (pipeline) {
+    assert.doesNotMatch(JSON.stringify(pipeline), /mobileNumber|customerName|email/);
+    return aggregate.call(this, pipeline);
+  });
   for (const doc of [seeded.active, seeded.expired, seeded.pending, seeded.scheduled]) {
     const response = await viewer("GET", `/memberships/${doc._id}`);
     assert.equal(response.status, 200);
@@ -348,7 +354,7 @@ test("membership details never attribute customer discount bookings or query an 
     assert.equal(response.json.data.bookingsLimited, false);
     assert.equal(JSON.stringify(response.json).includes("BK-MEM-"), false);
   }
-  assert.equal(Booking.aggregate.mock.callCount(), 0);
+  assert.ok(Booking.aggregate.mock.callCount() > 0);
 });
 
 test("customer lookup explains whether a membership can be sold", async () => {
@@ -804,7 +810,11 @@ test("global summary scope remains independent of filtered pages and static rout
 });
 
 test("bookings endpoint reports the verified limitation with standard errors and validates request scope", async (t) => {
-  t.mock.method(Booking, "aggregate", () => { throw new Error("Unverified booking lookup"); });
+  const aggregate = Booking.aggregate;
+  t.mock.method(Booking, "aggregate", function (pipeline) {
+    assert.doesNotMatch(JSON.stringify(pipeline), /mobileNumber|customerName|email/);
+    return aggregate.call(this, pipeline);
+  });
   const response = await viewer("GET", `/memberships/${seeded.active._id}/bookings?page=2&limit=10`);
   assert.equal(response.status, 409);
   assert.equal(response.headers.get("cache-control"), "no-store");
@@ -812,7 +822,7 @@ test("bookings endpoint reports the verified limitation with standard errors and
   assert.equal(response.json.code, "MEMBERSHIP_BOOKINGS_UNAVAILABLE");
   assert.deepEqual(response.json.details, { status: "unavailable", reason: "membership_link_not_recorded" });
   assert.equal("pagination" in response.json, false, "unknown booking counts are not zero");
-  assert.equal(Booking.aggregate.mock.callCount(), 0);
+  assert.equal(Booking.aggregate.mock.callCount(), 1);
   assert.equal((await viewer("GET", "/memberships/not-an-id/bookings")).status, 400);
   assert.equal((await viewer("GET", "/memberships/0123456789abcdef01234567/bookings")).status, 404);
   for (const query of ["page=0", "limit=101", "page=1&page=2", "q=customer", "fields=payment"]) assert.equal((await viewer("GET", `/memberships/${seeded.active._id}/bookings?${query}`)).status, 400, query);

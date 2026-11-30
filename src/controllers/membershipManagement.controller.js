@@ -47,8 +47,8 @@ export const getMembershipRecord = asyncHandler(async (req, res) => {
 
 // GET /api/v1/memberships/:id/bookings
 export const getMembershipBookingRecords = asyncHandler(async (req, res) => {
-  parseMembershipBookingsQuery(req.query);
-  res.json({ success: true, data: await getMembershipBookings(req.params.id) });
+  const pagination = parseMembershipBookingsQuery(req.query);
+  res.json({ success: true, data: await getMembershipBookings(req.params.id, pagination) });
 });
 
 // POST /api/v1/memberships/customer-lookup  { mobileNumber }

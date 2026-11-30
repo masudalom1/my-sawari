@@ -8,6 +8,8 @@ import ApiError from "../utils/ApiError.js";
 import Customer from "../models/customer.model.js";
 import Membership from "../models/membership.model.js";
 import User from "../models/user.model.js";
+import { membershipBookingSummary } from "./membershipBookingSummary.js";
+import { membershipBookingHistory } from "./membershipBookingHistory.js";
 import {
   isValidMembershipDate as isDate,
   membershipLifecycle,
@@ -65,7 +67,7 @@ const SORT_FIELDS = Object.freeze({
 
 const FILTER_QUERY_KEYS = ["q", "status", "plan", "source", "paymentStatus", "paymentMethod", "dateField", "from", "to", "sort", "membershipId", "customerId"];
 const LIST_FIELDS = ["id", "membershipId", "status", "statusReason", "expiringSoon", "daysLeft", "revocable", "plan", "planLabel", "customer", "createdBy", "createdByName", "createdByUser", "activatedAt", "expiresAt", "createdAt", "updatedAt", "totalSaved", "annualCap", "remainingAnnualCap", "payment", "revocation"];
-const DETAIL_FIELDS = [...LIST_FIELDS, "terms", "bookingsAssociation", "bookings", "bookingsDiscountTotal", "bookingsLimited"];
+const DETAIL_FIELDS = [...LIST_FIELDS, "terms", "bookingsAssociation", "bookings", "bookingsDiscountTotal", "bookingsSummary", "bookingsLimited", "bookingsPagination", "bookingsMembershipId"];
 
 // Inclusion-only projection: unknown fields on shared/historical documents never
 // leave MongoDB. Customer and User lookups have separate display projections.
@@ -490,7 +492,7 @@ export async function membershipSummary(now = new Date()) {
   const isPaid = { $eq: ["$payment.status", "completed"] };
   const amount = { $cond: [{ $isNumber: "$payment.amount" }, "$payment.amount", 0] };
 
-  const [result] = await Membership.aggregate([
+  const [[result], bookings] = await Promise.all([Membership.aggregate([
     { $addFields: {
       ...computedFields(now),
       _paid: isPaid,
@@ -540,7 +542,7 @@ export async function membershipSummary(now = new Date()) {
         } },
       ],
     } },
-  ]);
+  ]), membershipBookingSummary()]);
 
   const statusCounts = Object.fromEntries(MEMBERSHIP_STATUSES.map((status) => [status, 0]));
   for (const { _id, count } of result.statuses) if (Object.hasOwn(statusCounts, _id)) statusCounts[_id] = count;
@@ -553,6 +555,9 @@ export async function membershipSummary(now = new Date()) {
     generatedAt: now.toISOString(),
     // Renewals overwrite this document: these totals are a snapshot, not a ledger.
     recordScope: "current_membership_documents",
+    bookings,
+    totalMembershipBookingRevenue: bookings.revenue.total,
+    totalMembershipBookings: bookings.count,
     month: thisMonth.key,
     expiringSoonDays,
     totals: {
@@ -607,16 +612,19 @@ function parseMembershipObjectId(id) {
   return new mongoose.Types.ObjectId(id);
 }
 
-export async function getMembershipBookings(id) {
-  // exists() projects only _id and returns a lean result using the primary key.
-  if (!await Membership.exists({ _id: parseMembershipObjectId(id) })) throw new ApiError(404, "Membership not found.");
-  const message = "Membership bookings are unavailable because booking records do not identify the membership or renewal used.";
+export async function getMembershipBookings(id, pagination = {}) {
+  const membership = await Membership.findOne({ _id: parseMembershipObjectId(id) })
+    .select("customerId activatedAt expiresAt").lean();
+  if (!membership) throw new ApiError(404, "Membership not found.");
+  const history = await membershipBookingHistory(membership, pagination);
+  if (history.bookingsAssociation.status !== "unavailable") return history;
+  const message = "Membership bookings are unavailable because the customer relationship, benefit usage and application time within this validity period could not all be verified.";
   const error = new ApiError(409, message);
   error.responseBody = {
     success: false,
     code: "MEMBERSHIP_BOOKINGS_UNAVAILABLE",
     message,
-    details: { status: "unavailable", reason: "membership_link_not_recorded" },
+    details: history.bookingsAssociation,
   };
   throw error;
 }
@@ -632,10 +640,7 @@ export async function getMembershipDetail(id, now = new Date(), scope = {}) {
   if (!doc) throw new ApiError(404, "Membership not found.");
 
   const membership = serializeMembership(doc, now);
-  // Booking writers persist a discount amount, but no membership/term reference.
-  // A phone match cannot attribute benefits to this record: numbers can change
-  // or be shared, and renewals overwrite the customer's membership in place.
-  // Do not query customer bookings or infer membership history from dates.
+  const history = await membershipBookingHistory(doc);
   const plan = membershipPlan(doc.plan);
   return {
     ...membership,
@@ -666,15 +671,7 @@ export async function getMembershipDetail(id, now = new Date(), scope = {}) {
           annualCap: plan.annualCap,
         }
       : null,
-    bookingsAssociation: {
-      status: "unavailable",
-      reason: "membership_link_not_recorded",
-    },
-    // Retain the response shape for existing clients without asserting a zero
-    // booking count or savings total for an unresolvable relationship.
-    bookings: [],
-    bookingsDiscountTotal: null,
-    bookingsLimited: false,
+    ...history,
   };
 }
 
