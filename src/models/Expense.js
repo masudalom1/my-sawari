@@ -1,0 +1,432 @@
+// models/Expense.js
+// Daily company expense / payment request
+//
+// Flow:  requested ──approve──▶ approved ──transfer──▶ transferred
+//            └────────reject──▶ rejected
+//
+// Pay to:  "self"  → reimburse the employee
+//          "other" → pay a vendor (petrol pump, garage, car care, servicing center…)
+//
+// Category:  employee picks a SUB category (e.g. "puncture_repair") → mainCategory is set automatically
+//            (fuel | toll | maintenance | compliance | gps | others) – used for totals / graphs
+//
+// Vehicle:   required for Maintenance (which car the work was done on) – id + number/name snapshot
+//
+// Source:    "request" → finance pays later (payout details needed)
+//            "wallet"  → employee already paid from their company wallet (no payout, amount deducted at once)
+//            "cash"    → employee already paid from the customer cash they collected
+//                        (no payout, amount deducted at once from user.collectionStats.cash)
+//
+// Website integration: the supplied Expense schema is reused for reads.
+// Wallet models and money movement remain in the mobile backend.
+//
+// Payout (where the money goes): UPI QR photo (Cloudinary) | UPI mobile no. | bank details | cash
+// Receipt: optional bill / receipt photo (Cloudinary)
+//   + holderName is required for every method (finance confirms it before paying)
+//   + bank account number is stored ENCRYPTED (AES-256-GCM), only finance can read it
+
+import mongoose from "mongoose";
+import crypto from "crypto";
+
+// ─────────────────────────────────────────────────────────────
+// CONSTANTS (shared with controller / frontend)
+// ─────────────────────────────────────────────────────────────
+// Main categories (for graphs / reports)
+export const MAIN_CATEGORIES = [
+  { key: "fuel", label: "Fuel" },
+  { key: "toll", label: "Toll & Fastag" },
+  { key: "maintenance", label: "Maintenance" },
+  { key: "compliance", label: "Fines & Compliance" },
+  { key: "gps", label: "GPS & Device" },
+  { key: "others", label: "Others" },
+];
+
+// Sub categories (what the employee picks) → main.  SAME keys as the app (Expense.jsx / TeamExpense.jsx)
+// Maintenance = small jobs / parts usually under ₹1,000
+export const CATEGORY_LIST = [
+  // fuel
+  { key: "petrol_commercial", label: "Petrol - Commercial", main: "fuel" },
+  { key: "cng_commercial", label: "CNG - Commercial", main: "fuel" },
+  { key: "petrol_cab_service", label: "Petrol Cab Service", main: "fuel" },
+  { key: "def_urea", label: "DEF / Urea", main: "fuel" },
+  // toll & fastag
+  { key: "fastag", label: "Fastag", main: "toll" },
+  { key: "fastag_annual_pass", label: "Fastag Annual Pass", main: "toll" },
+  // maintenance
+  { key: "puncture_repair", label: "Puncture Repair", main: "maintenance" },
+  { key: "tube_fitting", label: "Tube / Tube Fitting", main: "maintenance" },
+  { key: "tyre_fitting", label: "Tyre Fitting Charge", main: "maintenance" },
+  { key: "wheel_alignment", label: "Wheel Alignment / Balancing", main: "maintenance" },
+  { key: "tyre_rotation", label: "Tyre Rotation", main: "maintenance" },
+  { key: "brake_oil", label: "Brake Oil (DOT 4)", main: "maintenance" },
+  { key: "brake_adjustment", label: "Brake Shoe Clean / Adjust", main: "maintenance" },
+  { key: "headlight_bulb", label: "Headlight / Bulb", main: "maintenance" },
+  { key: "horn", label: "Horn", main: "maintenance" },
+  { key: "fuse_wiring", label: "Fuse / Wiring Repair", main: "maintenance" },
+  { key: "spark_plug", label: "Spark Plug", main: "maintenance" },
+  { key: "coolant", label: "Coolant", main: "maintenance" },
+  { key: "distilled_water", label: "Distilled Water", main: "maintenance" },
+  { key: "gear_oil", label: "Gear Oil", main: "maintenance" },
+  { key: "filter_change", label: "Oil / Air / AC Filter", main: "maintenance" },
+  { key: "fan_belt", label: "Fan Belt", main: "maintenance" },
+  { key: "radiator_cap", label: "Radiator Cap / Water Tank", main: "maintenance" },
+  { key: "wiper_blade", label: "Wiper Blade", main: "maintenance" },
+  { key: "number_plate", label: "Number Plate Fitting", main: "maintenance" },
+  { key: "bumper_repair", label: "Bumper Repair / Clip", main: "maintenance" },
+  { key: "mirror_repair", label: "Mirror / ORVM Repair", main: "maintenance" },
+  { key: "glass_fitting", label: "Glass Fitting", main: "maintenance" },
+  { key: "door_lock_handle", label: "Door Lock / Handle", main: "maintenance" },
+  { key: "seat_repair", label: "Seat Repair / Welding", main: "maintenance" },
+  { key: "computer_scanning", label: "Computer Scanning", main: "maintenance" },
+  { key: "jump_start", label: "Jump Start", main: "maintenance" },
+  { key: "mechanic_charge", label: "Mechanic / Making Charge", main: "maintenance" },
+  { key: "tools", label: "Tools (Jack, Spanner…)", main: "maintenance" },
+  { key: "mobile_stand", label: "Mobile Stand", main: "maintenance" },
+  // fines & compliance
+  { key: "fine", label: "Fine / Challan", main: "compliance" },
+  { key: "pollution", label: "Pollution (PUC)", main: "compliance" },
+  // gps & device
+  { key: "gps_sim_recharge", label: "GPS Sim Recharge", main: "gps" },
+  { key: "gps_fitting", label: "GPS Fitting", main: "gps" },
+  // others
+  { key: "miscellaneous", label: "Miscellaneous", main: "others" },
+  { key: "other", label: "Other", main: "others" }, // needs subCategory text
+];
+
+const CATEGORY_LABEL_BY_KEY = Object.fromEntries(CATEGORY_LIST.map((c) => [c.key, c.label]));
+const MAIN_LABEL_BY_KEY = Object.fromEntries(MAIN_CATEGORIES.map((m) => [m.key, m.label]));
+export const CATEGORIES = CATEGORY_LIST.map((c) => c.key); // valid sub keys
+export const MAIN_CATEGORY_KEYS = MAIN_CATEGORIES.map((m) => m.key);
+export const CATEGORY_TO_MAIN = Object.fromEntries(CATEGORY_LIST.map((c) => [c.key, c.main]));
+/** main key of a sub key (old / unknown keys → "others") */
+export const mainOf = (category) => CATEGORY_TO_MAIN[category] ?? "others";
+
+// "Permission taken from" quick options (anyone else = typed name in the app)
+export const PERMISSION_GIVERS = ["Ashadul Hussain", "Sazzat"];
+
+export const PAY_TO = ["self", "other"];
+
+export const PAYEE_TYPES = [
+  "petrol_pump",
+  "cng_station",
+  "garage",
+  "car_care",
+  "service_center",
+  "tyre_shop",
+  "spare_parts",
+  "person",
+  "other",
+];
+
+export const PAYOUT_METHODS = ["upi_qr", "upi_number", "bank", "cash"]; // what the employee asked for
+export const TRANSFER_METHODS = ["upi", "bank", "cash"]; // what finance actually used
+export const STATUSES = ["requested", "approved", "rejected", "transferred"];
+export const EXPENSE_SOURCES = ["request", "wallet", "cash"]; // wallet / cash: approve → "transferred" (settled)
+// already paid by the employee (no payout details, money taken at once)
+export const PREPAID_SOURCES = ["wallet", "cash"];
+export const WALLET_TX_TYPES = ["topup", "deduct", "expense", "refund"]; // topup/refund = money in · deduct/expense = money out
+export const WALLET_METHODS = ["upi", "bank", "cash"];
+
+// ─────────────────────────────────────────────────────────────
+// ENCRYPTION (bank account number)
+// Set EXPENSE_ENC_KEY in .env (any long random string). Never change it after going live.
+// ─────────────────────────────────────────────────────────────
+if (!process.env.EXPENSE_ENC_KEY && process.env.NODE_ENV === "production") {
+  // eslint-disable-next-line no-console
+  console.warn("⚠️  EXPENSE_ENC_KEY is not set – bank account numbers are not safely encrypted!");
+}
+const ENC_KEY = crypto
+  .createHash("sha256")
+  .update(process.env.EXPENSE_ENC_KEY || "dev-only-expense-key-change-me")
+  .digest();
+
+function encrypt(plain) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", ENC_KEY, iv);
+  const enc = Buffer.concat([cipher.update(String(plain), "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return [iv, tag, enc].map((b) => b.toString("base64")).join(".");
+}
+
+function decrypt(payload) {
+  if (!payload) return null;
+  try {
+    const [iv, tag, enc] = payload.split(".").map((p) => Buffer.from(p, "base64"));
+    const decipher = crypto.createDecipheriv("aes-256-gcm", ENC_KEY, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(enc), decipher.final()]).toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// REF NO. COUNTER  → EXP-00001, EXP-00002 …
+// ─────────────────────────────────────────────────────────────
+const counterSchema = new mongoose.Schema({ _id: String, seq: { type: Number, default: 0 } }, { versionKey: false, autoCreate: false, autoIndex: false });
+const ExpenseCounter = mongoose.models.ExpenseCounter || mongoose.model("ExpenseCounter", counterSchema);
+
+// ─────────────────────────────────────────────────────────────
+// SUB SCHEMAS
+// ─────────────────────────────────────────────────────────────
+const personSchema = new mongoose.Schema(
+  {
+    user: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    name: { type: String, trim: true, maxlength: 60 },
+  },
+  { _id: false },
+);
+
+const payeeSchema = new mongoose.Schema(
+  {
+    type: { type: String, enum: PAYEE_TYPES, required: true },
+    name: { type: String, trim: true, required: true, maxlength: 80 },
+  },
+  { _id: false },
+);
+
+const payoutSchema = new mongoose.Schema(
+  {
+    method: { type: String, enum: PAYOUT_METHODS, required: true },
+    holderName: { type: String, trim: true, required: true, maxlength: 80 }, // required for every method
+    qrUrl: { type: String }, // upi_qr – Cloudinary secure URL
+    qrPublicId: { type: String }, // upi_qr – Cloudinary public_id (to delete / replace)
+    mobile: { type: String, match: /^[6-9]\d{9}$/ }, // upi_number
+    accountNumberEnc: { type: String, select: false }, // bank – encrypted
+    accountLast4: { type: String }, // bank – for masked display
+    ifsc: { type: String, uppercase: true, match: /^[A-Z]{4}0[A-Z0-9]{6}$/ }, // bank
+    bankName: { type: String, trim: true, maxlength: 80 }, // bank (optional)
+  },
+  { _id: false },
+);
+
+// snapshot so lists / reports still show the car even if it is renamed or deleted later
+const vehicleRefSchema = new mongoose.Schema(
+  {
+    id: { type: mongoose.Schema.Types.ObjectId, ref: "Vehicle", required: true },
+    number: { type: String, trim: true, uppercase: true, maxlength: 20 },
+    name: { type: String, trim: true, maxlength: 80 },
+  },
+  { _id: false },
+);
+
+const receiptSchema = new mongoose.Schema(
+  {
+    url: { type: String, trim: true }, // Cloudinary secure URL
+    publicId: { type: String, trim: true }, // Cloudinary public_id (to delete / replace)
+  },
+  { _id: false },
+);
+
+// ─────────────────────────────────────────────────────────────
+// EXPENSE
+// ─────────────────────────────────────────────────────────────
+const expenseSchema = new mongoose.Schema(
+  {
+    refNo: { type: String, unique: true, index: true },
+    clientRequestId: { type: String, trim: true }, // idempotency – stops double submit
+
+    requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+    requestedByName: { type: String, trim: true }, // snapshot for lists / reports
+
+    category: { type: String, required: true, index: true }, // predefined or reusable custom sub category key
+    categoryLabel: { type: String, trim: true, maxlength: 60 },
+    mainCategory: { type: String, index: true }, // predefined or custom main category key
+    mainCategoryLabel: { type: String, trim: true, maxlength: 60 },
+    subCategory: {
+      type: String,
+      trim: true,
+      maxlength: 40,
+      required: [
+        function () {
+          return this.category === "other";
+        },
+        "Sub category is required when category is Other",
+      ],
+    },
+    vehicle: { type: vehicleRefSchema, default: undefined }, // Maintenance → required (see pre validate)
+    // when the money was actually spent (employee picks it, default = time of request)
+    expenseAt: { type: Date, index: true },
+    amount: { type: Number, required: true, min: [1, "Amount must be at least ₹1"], max: [500000, "Amount too high"] },
+    note: { type: String, trim: true, required: true, maxlength: 200 },
+    permissionFrom: { type: personSchema, required: true },
+    permissionFromCustom: { type: Boolean, default: false }, // true = typed name ("Other"), not from the list
+
+    payTo: { type: String, enum: PAY_TO, required: true, index: true },
+    payee: {
+      type: payeeSchema,
+      required: [
+        function () {
+          return this.payTo === "other";
+        },
+        "Payee is required when paying someone else",
+      ],
+    },
+    source: { type: String, enum: EXPENSE_SOURCES, default: "request", index: true },
+    walletTx: { type: mongoose.Schema.Types.ObjectId, ref: "WalletTransaction" }, // the wallet debit (source = wallet)
+    payout: {
+      type: payoutSchema,
+      required: [
+        function () {
+          return !PREPAID_SOURCES.includes(this.source);
+        },
+        "Payment details are required",
+      ],
+    },
+    receipt: { type: receiptSchema, default: undefined }, // optional bill / receipt photo
+
+    status: { type: String, enum: STATUSES, default: "requested", index: true },
+
+    // approve
+    approvedAmount: { type: Number, min: 0 },
+    approveNote: { type: String, trim: true, maxlength: 200 },
+    approvedBy: personSchema,
+    approvedAt: Date,
+
+    // reject
+    rejectReason: { type: String, trim: true, maxlength: 200 },
+    rejectedBy: personSchema,
+    rejectedAt: Date,
+
+    // transfer
+    transferredAmount: { type: Number, min: 0 },
+    // "wallet" = settled from wallet · "collected_cash" = settled from the employee's collected cash
+    transferMethod: { type: String, enum: [...TRANSFER_METHODS, "wallet", "collected_cash"] },
+    transferRef: { type: String, trim: true, maxlength: 60 },
+    transferNote: { type: String, trim: true, maxlength: 200 },
+    transferredBy: personSchema,
+    transferredAt: Date,
+  },
+  { timestamps: true, autoCreate: false, autoIndex: false }, // Read-only website integration; preserve existing indexes.
+);
+
+// Lists are filtered by date + status + payTo
+expenseSchema.index({ createdAt: -1 });
+expenseSchema.index({ requestedBy: 1, createdAt: -1 });
+expenseSchema.index({ status: 1, createdAt: -1 });
+expenseSchema.index({ mainCategory: 1, createdAt: -1 }); // graphs
+expenseSchema.index({ "vehicle.id": 1, createdAt: -1 }); // spend per vehicle
+expenseSchema.index(
+  { requestedBy: 1, clientRequestId: 1 },
+  { unique: true, partialFilterExpression: { clientRequestId: { $type: "string" } } },
+);
+
+// Payout fields must match the chosen method
+expenseSchema.pre("validate", function () {
+  if (PREPAID_SOURCES.includes(this.source)) {
+    this.payTo = "other"; // wallet / collected cash always went to a shop / person
+    this.payout = undefined;
+  }
+  const p = this.payout;
+  if (p) {
+    if (p.method === "upi_qr" && !p.qrUrl) this.invalidate("payout.qrUrl", "QR photo is required for UPI QR");
+    if (p.method === "upi_number" && !p.mobile) this.invalidate("payout.mobile", "Mobile number is required");
+    if (p.method === "bank") {
+      if (!p.accountLast4) this.invalidate("payout.accountNumber", "Account number is required");
+      if (!p.ifsc) this.invalidate("payout.ifsc", "IFSC is required");
+    }
+  }
+  if (this.payTo === "self") this.payee = undefined;
+  if (this.category !== "other") this.subCategory = undefined;
+  if (CATEGORY_TO_MAIN[this.category]) this.mainCategory = mainOf(this.category);
+  else if (this.category && !this.mainCategory) this.invalidate("mainCategory", "Main category is required for a custom category");
+  // vehicle only for Maintenance (required there for new requests)
+  if (this.mainCategory !== "maintenance") this.vehicle = undefined;
+  else if (this.isNew && !this.vehicle?.id) this.invalidate("vehicleId", "Select the vehicle");
+  if (!this.expenseAt) this.expenseAt = this.createdAt ?? new Date();
+});
+
+// Auto ref no.
+expenseSchema.pre("save", async function () {
+  if (this.refNo) return;
+  const c = await ExpenseCounter.findOneAndUpdate(
+    { _id: "expense" },
+    { $inc: { seq: 1 } },
+    { new: true, upsert: true },
+  );
+  this.refNo = `EXP-${String(c.seq).padStart(5, "0")}`;
+});
+
+/** Store a bank account number (encrypted) */
+expenseSchema.methods.setAccountNumber = function (accountNumber) {
+  const clean = String(accountNumber || "").replace(/\D/g, "");
+  this.payout.accountNumberEnc = encrypt(clean);
+  this.payout.accountLast4 = clean.slice(-4);
+};
+
+/**
+ * Shape sent to the app (same field names as the React Native screens)
+ * revealAccount = true only for finance (full bank account number)
+ */
+expenseSchema.methods.toClient = function ({ revealAccount = false } = {}) {
+  const e = this.toObject({ virtuals: false });
+  const p = e.payout || {};
+  const categoryKey = CATEGORY_TO_MAIN[e.category] ? e.category : e.categoryLabel ?? e.category;
+  const storedMainCategory = e.mainCategory ?? mainOf(e.category);
+  const mainCategoryKey = MAIN_LABEL_BY_KEY[storedMainCategory]
+    ? storedMainCategory
+    : e.mainCategoryLabel ?? storedMainCategory;
+  const payout = {
+    method: p.method,
+    holderName: p.holderName,
+    qrUri: p.qrUrl || null,
+    mobile: p.mobile,
+    accountNumber:
+      p.method === "bank"
+        ? revealAccount && p.accountNumberEnc
+          ? decrypt(p.accountNumberEnc)
+          : p.accountLast4
+            ? `••••${p.accountLast4}`
+            : undefined
+        : undefined,
+    ifsc: p.ifsc,
+    bankName: p.bankName,
+  };
+  Object.keys(payout).forEach((k) => payout[k] === undefined && delete payout[k]);
+
+  return {
+    id: e._id,
+    refNo: e.refNo,
+    memberId: e.requestedBy,
+    memberName: e.requestedByName,
+    category: categoryKey,
+    categoryLabel: e.categoryLabel ?? CATEGORY_LABEL_BY_KEY[e.category] ?? e.category,
+    mainCategory: mainCategoryKey,
+    mainCategoryLabel: e.mainCategoryLabel ?? MAIN_LABEL_BY_KEY[storedMainCategory] ?? storedMainCategory,
+    subCategory: e.subCategory,
+    vehicle: e.vehicle?.id ? { id: e.vehicle.id, number: e.vehicle.number, name: e.vehicle.name } : null,
+    amount: e.amount,
+    expenseAt: e.expenseAt ?? e.createdAt, // old records → request time
+    note: e.note,
+    permissionFrom: e.permissionFrom?.name,
+    permissionFromCustom: !!e.permissionFromCustom,
+    payTo: e.payTo,
+    payee: e.payee,
+    payout: p.method ? payout : null, // null for wallet / collected-cash spending (already paid)
+    receipt: e.receipt?.url ? { url: e.receipt.url } : null,
+    source: e.source ?? "request",
+    status: e.status,
+    requestedAt: e.createdAt,
+
+    approvedAmount: e.approvedAmount,
+    approveNote: e.approveNote,
+    approvedBy: e.approvedBy?.name,
+    approvedAt: e.approvedAt,
+
+    rejectReason: e.rejectReason,
+    rejectedBy: e.rejectedBy?.name,
+    rejectedAt: e.rejectedAt,
+
+    transferredAmount: e.transferredAmount,
+    transferMethod: e.transferMethod,
+    transferRef: e.transferRef,
+    transferNote: e.transferNote,
+    transferredBy: e.transferredBy?.name,
+    transferredAt: e.transferredAt,
+  };
+};
+
+const Expense = mongoose.models.Expense || mongoose.model("Expense", expenseSchema);
+
+export default Expense;
+// ═════════════════════════════════════════════════════════════

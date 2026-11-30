@@ -6,8 +6,16 @@ export function isMembershipRequest(req) {
   return /^\/api\/v1\/memberships(?:\/|$)/i.test(requestPath(req));
 }
 
+export function isExpenseRequest(req) {
+  return /^\/api\/v1\/expenses(?:\/|$)/i.test(requestPath(req));
+}
+
 export function safeRequestLogPath(req) {
   const path = requestPath(req);
+  if (isExpenseRequest(req)) {
+    const suffix = path.replace(/^\/api\/v1\/expenses\/?/i, "").replace(/\/$/, "").toLowerCase();
+    return !suffix ? "/api/v1/expenses" : ["meta", "summary"].includes(suffix) ? `/api/v1/expenses/${suffix}` : "/api/v1/expenses/:id";
+  }
   if (!isMembershipRequest(req)) return path;
   const suffix = path.replace(/^\/api\/v1\/memberships\/?/i, "").replace(/\/$/, "").toLowerCase();
   if (!suffix) return "/api/v1/memberships";

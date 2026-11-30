@@ -22,6 +22,7 @@ import leadRoutes from "./routes/lead.routes.js";
 import bookingRoutes from "./routes/bookingRoutes.js";
 import dashboardRoutes from "./routes/dashboard.routes.js";
 import membershipRoutes from "./routes/membership.routes.js";
+import expenseRoutes from "./routes/expense.routes.js";
 import { trackWriteRequests } from "./realtime/changeFeed.js";
 import PaymentsHistory from "./routes/paymentHistory.js"
 import refundRequestRoutes from "./routes/refundRequest.routes.js";
@@ -156,6 +157,7 @@ app.use((req, res, next) => {
 // pushes dashboard refreshes. The Memberships page's sell and revoke routes
 // add trackWriteRequests themselves.
 app.use("/api/v1/memberships", membershipRoutes);
+app.use("/api/v1/expenses", expenseRoutes);
 
 // Real-time dashboard updates + cache invalidation on writes
 app.use(trackWriteRequests);

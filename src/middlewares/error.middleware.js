@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import multer from "multer";
 import ApiError from "../utils/ApiError.js";
-import { isMembershipRequest, safeRequestLogPath } from "../utils/requestLogging.js";
+import { isMembershipRequest, isExpenseRequest, safeRequestLogPath } from "../utils/requestLogging.js";
 
 // Status for errors that don't carry one themselves.
 const resolveStatusCode = (err, res) => {
@@ -26,6 +26,7 @@ const errorHandler = (err, req, res, next) => {
   const statusCode = resolveStatusCode(err, res);
   const isProduction = process.env.NODE_ENV === "production";
   const membershipRequest = isMembershipRequest(req);
+  const expenseRequest = isExpenseRequest(req);
 
   if (statusCode >= 500) {
     // Driver messages/stacks can include query values and connection URIs.
@@ -40,14 +41,15 @@ const errorHandler = (err, req, res, next) => {
 
   res.status(statusCode).json({
     success: false,
-    ...(!membershipRequest && err.balance && { balance: err.balance }),
+    ...(!membershipRequest && !expenseRequest && err.balance && { balance: err.balance }),
     // Server-side failures can carry driver/internal details; keep those out of production responses.
     message:
-      (statusCode >= 500 && (isProduction || membershipRequest))
+      (statusCode >= 500 && (isProduction || membershipRequest || expenseRequest))
         ? "Internal Server Error"
+        : expenseRequest && !(err instanceof ApiError) ? "Invalid expense request."
         : membershipRequest && !(err instanceof ApiError) ? "Invalid membership request."
         : err.message || "Internal Server Error",
-    stack: isProduction || membershipRequest ? null : err.stack,
+    stack: isProduction || membershipRequest || expenseRequest ? null : err.stack,
   });
 };
 

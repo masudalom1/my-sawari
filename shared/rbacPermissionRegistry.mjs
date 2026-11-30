@@ -67,6 +67,14 @@ export const PERMISSION_MODULES = Object.freeze([
     actions: ["view", "create", "revoke", "export"],
   },
   {
+    key: "trackExpenses",
+    label: "Track Expenses",
+    href: "/track-expenses",
+    group: "Payments",
+    navigation: true,
+    actions: ["view"],
+  },
+  {
     key: "customers",
     label: "Customers",
     href: null,

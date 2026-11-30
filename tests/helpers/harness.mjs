@@ -22,7 +22,7 @@ const FAKE_ENV = {
   WATI_API_TOKEN: "test-token",
 };
 
-export async function startTestApp(envOverrides = {}) {
+export async function startTestApp(envOverrides = {}, { monitorCommands = false } = {}) {
   const replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 }, instanceOpts: [{ launchTimeout: 60000 }] });
 
   Object.assign(process.env, FAKE_ENV, envOverrides, {
@@ -30,7 +30,7 @@ export async function startTestApp(envOverrides = {}) {
   });
 
   const { default: mongoose } = await import("mongoose");
-  await mongoose.connect(process.env.MONGO_URI, { autoIndex: false });
+  await mongoose.connect(process.env.MONGO_URI, { autoIndex: false, monitorCommands });
 
   const watiCalls = await mockWati();
   const cloudinary = await mockCloudinary();
