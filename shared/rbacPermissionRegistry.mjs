@@ -109,6 +109,14 @@ export const PERMISSION_MODULES = Object.freeze([
     status: "coming-soon",
   },
   {
+    key: "vehicleReturns",
+    label: "Vehicle Returns",
+    href: "/vehicle-returns",
+    group: "Fleet Operations",
+    navigation: true,
+    actions: ["view"],
+  },
+  {
     key: "invoices",
     label: "Invoices",
     href: null,

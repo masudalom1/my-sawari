@@ -3,6 +3,7 @@ import Vehicle from "../models/vehicle.model.js";
 import VehicleReturn from "../models/vehicleReturn.model.js";
 import Booking from "../models/booking.model.js";
 import PaymentHistory from "../models/paymentHistory.model.js";
+import { getReturnTrackingDashboard, getReturnTrackingDetails } from "../services/vehicleReturnRead.service.js";
 
 export const receiveVehicle = async (req, res) => {
   try {
@@ -933,7 +934,11 @@ export const markVehicleAvailable = async (req, res) => {
   }
 };
 
-export const getReturnDetails = async (req, res) => {
+export const getReturnDetails = async (req, res, next) => {
+  if (req.query.view === "tracking") {
+    try { return res.json(await getReturnTrackingDetails(req.user, req.params.handoverId, req.query)); }
+    catch (error) { return next(error); }
+  }
   try {
     const { handoverId } = req.params;
 
@@ -989,7 +994,11 @@ export const getReturnDetails = async (req, res) => {
   }
 };
 
-export const getVehicleReturnsDashboard = async (req, res) => {
+export const getVehicleReturnsDashboard = async (req, res, next) => {
+  if (req.query.view === "tracking") {
+    try { return res.json(await getReturnTrackingDashboard(req.user, req.query)); }
+    catch (error) { return next(error); }
+  }
   try {
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const limit = Math.min(

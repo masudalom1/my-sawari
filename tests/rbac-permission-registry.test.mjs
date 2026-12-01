@@ -42,6 +42,7 @@ test("central registry defines unique stable permission keys", () => {
     "page.trackExpenses.view",
     "page.appUsers.view",
     "page.vehicleManager.view",
+    "page.vehicleReturns.view",
     "page.settings.view",
     "page.settings.create",
     "page.settings.edit",

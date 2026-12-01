@@ -247,3 +247,80 @@ test("database read failures remain server errors rather than empty history or z
   assert.equal(response.json.data, undefined);
   assert.notEqual(response.json.code, "MEMBERSHIP_BOOKINGS_UNAVAILABLE");
 });
+
+test("historical confirmation IDs and recorded discount changes recover Operation App history without guessing dates", async () => {
+  const Activity = (await import("../src/models/customerActivity.model.js")).default;
+  const Audit = (await import("../src/models/apiActivityLog.model.js")).default;
+  const customerId = id(), membershipId = id(), bookingId = id();
+  await Membership.collection.insertOne({ ...member, _id: membershipId, customerId, membershipId: "MEM-AUDITED" });
+  const booking = record("AUDITED-OPERATION", {
+    _id: bookingId, lead: null, bookingSource: "operation_app", membershipDiscount: 100,
+    createdAt: new Date(START.getTime() - 1000),
+  });
+  await Booking.collection.insertOne(booking);
+  const confirmation = { customerId, action: "sent_confirm_notif", details: { bookingId: String(bookingId) }, createdAt: new Date(END.getTime() + 1000) };
+  await Activity.collection.insertMany([confirmation, { ...confirmation, details: { bookingId } }]);
+  const read = () => api("GET", `/memberships/${membershipId}/bookings`);
+  assert.equal((await read()).status, 409, "a notification is identity evidence, never a benefit timestamp");
+  const audit = {
+    _id: id(), entityId: String(bookingId), entityType: "booking", method: "PUT", statusCode: 200, outcome: "success", createdAt: APPLIED,
+    changes: [{ entityType: "booking", entityId: String(bookingId), field: "Payment Membership Discount", oldValue: 50, newValue: 100 }],
+  };
+  await Audit.collection.insertOne(audit);
+  const data = (await read()).json.data;
+  assert.equal(data.bookingsPagination.total, 1);
+  assert.equal(data.bookingsDiscountTotal, 100);
+  assert.equal(data.bookings[0].benefitAppliedAt, APPLIED.toISOString());
+  assert.equal(data.bookings[0].createdAt, booking.createdAt.toISOString());
+  assert.equal(data.bookingsAssociation.status, "inferred");
+  assert.equal(data.bookingsAssociation.note, NOTE);
+  assert.equal(data.bookingsSummary.revenue.total, null);
+  // Neither a conflicting customer reference nor notification audience is
+  // silently overridden by an otherwise valid discount audit.
+  await Booking.collection.updateOne({ _id: bookingId }, { $set: { customerId: otherOwner } });
+  assert.equal((await read()).status, 409);
+  await Booking.collection.updateOne({ _id: bookingId }, { $unset: { customerId: "" } });
+  const conflictingEvent = { ...confirmation, _id: id(), customerId: otherOwner };
+  await Activity.collection.insertOne(conflictingEvent);
+  assert.equal((await read()).status, 409);
+  await Activity.collection.deleteOne({ _id: conflictingEvent._id });
+  // The latest change takes precedence: never use an earlier in-period audit
+  // to attribute the current value after an out-of-period change.
+  await Audit.collection.insertOne({ ...audit, _id: id(), createdAt: END });
+  assert.equal((await read()).status, 409);
+});
+
+test("historical benefit evidence rejects failed, unrelated, stale, unchanged and malformed audits", async () => {
+  const Activity = (await import("../src/models/customerActivity.model.js")).default;
+  const Audit = (await import("../src/models/apiActivityLog.model.js")).default;
+  const customerId = id(), membershipId = id();
+  await Membership.collection.insertOne({ ...member, _id: membershipId, customerId, membershipId: "MEM-AUDIT-REJECT" });
+  const cases = [
+    { outcome: "failed" }, { statusCode: 500 }, { method: "GET" },
+    { createdAt: END }, { createdAt: new Date(START.getTime() - 1) }, { createdAt: APPLIED.toISOString() },
+    { changes: [{ entityType: "lead", field: "Payment Membership Discount", oldValue: 0, newValue: 100 }] },
+    { changes: [{ entityType: "booking", field: "Payment Membership Discount", oldValue: 100, newValue: 100 }] },
+    { changes: [{ entityType: "booking", field: "Payment Membership Discount", oldValue: 0, newValue: 90 }] },
+    { changes: [{ entityType: "booking", field: "Payment Membership Discount", oldValue: 0, newValue: "100" }] },
+    { changes: [{ entityType: "booking", field: "Payment Discount Amount", oldValue: 0, newValue: 100 }] },
+    { mismatchedEntity: true }, { noConfirmation: true }, { discount: 0 }, { status: "pending" }, { isDeleted: true },
+    { createdAt: new Date(APPLIED.getTime() - 1000) },
+  ];
+  for (const [index, scenario] of cases.entries()) {
+    const bookingId = id();
+    await Booking.collection.insertOne(record(`BAD-AUDIT-${index}`, {
+      _id: bookingId, lead: null, bookingSource: "operation_app", membershipDiscount: 100,
+      payment: { membershipDiscount: scenario.discount ?? 100 }, status: scenario.status || "completed", isDeleted: scenario.isDeleted || false,
+    }));
+    if (!scenario.noConfirmation) await Activity.collection.insertOne({
+      customerId, action: "sent_confirm_notif", details: { bookingId }, createdAt: APPLIED,
+    });
+    const changes = scenario.changes || [{ entityType: "booking", field: "Payment Membership Discount", oldValue: 0, newValue: 100 }];
+    const audit = { entityType: "booking", entityId: String(bookingId), method: "PUT", statusCode: 200, outcome: "success",
+      createdAt: APPLIED, ...scenario, changes: changes.map((change) => ({ ...change, entityId: scenario.mismatchedEntity ? String(id()) : String(bookingId) })) };
+    await Audit.collection.insertOne(audit);
+  }
+  const response = await api("GET", `/memberships/${membershipId}/bookings`);
+  assert.equal(response.status, 409);
+  assert.equal(response.json.code, "MEMBERSHIP_BOOKINGS_UNAVAILABLE");
+});

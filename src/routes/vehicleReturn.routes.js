@@ -8,10 +8,20 @@ import { getReturnDetails, getServiceVehicles, getVehicleReturnsDashboard, markV
 const router = express.Router();
 
 router.use(protect);
+// The website variant exposes only the whitelisted, read-only tracking DTO.
+// Existing mobile reads retain their original permission requirements.
+const trackingAccess = requirePermission(PERMISSIONS.vehicleReturns.view);
+const readAccess = legacyKey => {
+  const legacyAccess = requirePermission(legacyKey);
+  return (req, res, next) => {
+    if (req.query.view === "tracking") res.set("Cache-Control", "no-store");
+    return (req.query.view === "tracking" ? trackingAccess : legacyAccess)(req, res, next);
+  };
+};
 
 router.post("/receive/:handoverId",requirePermission(PERMISSIONS.bookings.edit),vehicleReturnUpload,receiveVehicle);
-router.get("/details/:handoverId", requirePermission(PERMISSIONS.bookings.view), getReturnDetails);
-router.get("/dashboard",protect,requirePermission(PERMISSIONS.dashboard.view),getVehicleReturnsDashboard);
+router.get("/details/:handoverId", readAccess(PERMISSIONS.bookings.view), getReturnDetails);
+router.get("/dashboard",readAccess(PERMISSIONS.dashboard.view),getVehicleReturnsDashboard);
 
 // menu/service
 router.get("/service",protect,requirePermission(PERMISSIONS.dashboard.view),getServiceVehicles);

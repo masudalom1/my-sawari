@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 import Booking from "../models/booking.model.js";
 import Lead from "../models/lead.model.js";
 import Handover from "../models/handover.model.js";
+import CustomerActivity from "../models/customerActivity.model.js";
+import ApiActivityLog from "../models/apiActivityLog.model.js";
 import { membershipBookingPaymentStages } from "./membershipBookingSummary.js";
 
 export const MEMBERSHIP_BOOKING_MATCH_NOTE = "Membership-discount bookings matched within this validity period. Exact membership reference was not recorded.";
@@ -32,24 +34,39 @@ function verifiedApplication() {
   ] };
 }
 
-export function membershipBookingHistoryPipeline(membership, { page = 1, limit = 25, leadIds } = {}) {
+export function membershipBookingHistoryPipeline(membership, { page = 1, limit = 25, leadIds, activityBookingIds = [], discountEvents = [] } = {}) {
   const customerId = objectId(membership.customerId);
-  const withinTerm = { $match: { _verified: true, createdAt: { $gte: membership.activatedAt, $lt: membership.expiresAt } } };
+  const withinTerm = { $match: { _verified: true, _benefitAppliedAt: { $gte: membership.activatedAt, $lt: membership.expiresAt } } };
   return [
     { $match: {
       isDeleted: { $ne: true }, status: { $in: STATUSES },
-      ...(leadIds ? { $or: [{ customerId }, { customer: customerId }, { lead: { $in: leadIds } }] } : {}),
+      ...(leadIds ? { $or: [{ customerId }, { customer: customerId }, { lead: { $in: leadIds } }, { _id: { $in: activityBookingIds } }] } : {}),
     } },
     { $lookup: {
       from: Lead.collection.collectionName, localField: "lead", foreignField: "_id",
       pipeline: [{ $project: { customerId: 1, company: 1 } }], as: "_lead",
     } },
     { $set: { _lead: { $arrayElemAt: ["$_lead", 0] } } },
+    ...(activityBookingIds.length ? [
+      { $set: { _activityBookingIds: ["$_id", { $toString: "$_id" }] } },
+      { $lookup: {
+        from: CustomerActivity.collection.collectionName,
+        localField: "_activityBookingIds", foreignField: "details.bookingId",
+        pipeline: [
+          { $match: { action: "sent_confirm_notif", customerId: { $type: "objectId" } } },
+          { $group: { _id: "$customerId" } },
+        ],
+        as: "_activityCustomers",
+      } },
+    ] : []),
     { $set: {
-      // Existing legacy Customer ObjectId relationships and schema-backed
-      // Lead.customerId only. Contacts never participate in this query.
+      // Stored Booking, Lead and confirmation Customer ObjectIds only.
+      // Contacts never participate in this query.
       _customerIds: { $filter: {
-        input: [{ $ifNull: ["$customerId", null] }, { $ifNull: ["$customer", null] }, { $ifNull: ["$_lead.customerId", null] }],
+        input: { $concatArrays: [
+          [{ $ifNull: ["$customerId", null] }, { $ifNull: ["$customer", null] }, { $ifNull: ["$_lead.customerId", null] }],
+          { $ifNull: ["$_activityCustomers._id", []] },
+        ] },
         as: "id", cond: { $ne: ["$$id", null] },
       } },
     } },
@@ -61,7 +78,33 @@ export function membershipBookingHistoryPipeline(membership, { page = 1, limit =
         { $eq: ["$_lead.company", "$company"] },
       ] },
     ] } } },
-    { $set: { _verified: verifiedApplication() } },
+    { $set: { _discountEvent: { $arrayElemAt: [{ $filter: {
+      input: { $literal: discountEvents }, as: "event", cond: { $eq: ["$$event.bookingId", "$_id"] },
+    } }, 0] } } },
+    { $set: {
+      // The audit records a successful update of this booking's actual nested
+      // membership discount. Its timestamp is evidence of that application,
+      // unlike a notification, payment, trip or arbitrary updatedAt timestamp.
+      _verified: { $cond: [
+        { $eq: [{ $type: "$_discountEvent" }, "object"] },
+        { $and: [
+          { $eq: [{ $type: "$_discountEvent.appliedAt" }, "date"] },
+          { $gte: ["$_discountEvent.appliedAt", membership.activatedAt] },
+          { $lt: ["$_discountEvent.appliedAt", membership.expiresAt] },
+          { $or: [
+            { $ne: [{ $type: "$createdAt" }, "date"] },
+            { $gte: ["$_discountEvent.appliedAt", "$createdAt"] },
+          ] },
+          { $isNumber: "$payment.membershipDiscount" },
+          { $gt: ["$payment.membershipDiscount", 0] }, { $lt: ["$payment.membershipDiscount", Infinity] },
+          { $eq: ["$_discountEvent.discount", "$payment.membershipDiscount"] },
+        ] },
+        verifiedApplication(),
+      ] },
+      _benefitAppliedAt: { $cond: [
+        { $eq: [{ $type: "$_discountEvent" }, "object"] }, "$_discountEvent.appliedAt", "$createdAt",
+      ] },
+    } },
     // One row per Booking _id; multiple agreeing ID links do not duplicate it.
     { $facet: {
       coverage: [
@@ -92,7 +135,7 @@ export function membershipBookingHistoryPipeline(membership, { page = 1, limit =
         } },
         { $set: { _handover: { $arrayElemAt: ["$_handover", 0] } } },
         { $project: {
-          bookingCode: 1, createdAt: 1, fromDate: 1, toDate: 1, serviceType: 1, status: 1,
+          bookingCode: 1, createdAt: 1, _benefitAppliedAt: 1, fromDate: 1, toDate: 1, serviceType: 1, status: 1,
           vehicleName: 1, vehicleNumber: 1, _handover: 1,
           "payment.totalAmount": 1, "payment.membershipDiscount": 1, "payment.bookingAmountPaid": 1,
           "payment.billSummary.totalAmount": 1, "payment.paymentStatus": 1,
@@ -108,10 +151,35 @@ export async function membershipBookingHistory(membership, pagination = {}) {
     return unavailable("membership_validity_unavailable");
   }
   const { page = 1, limit = 25 } = pagination;
-  // Bound the history aggregation to actual stored ID relationships before
-  // looking up Lead snapshots. This is two queries, never one query per row.
-  const leads = await Lead.find({ customerId: objectId(membership.customerId) }).select("_id").lean();
-  const [result] = await Booking.aggregate(membershipBookingHistoryPipeline(membership, { page, limit, leadIds: leads.map((lead) => lead._id) }));
+  // Existing customer confirmation activity stores Customer and Booking IDs
+  // even for Operation App bookings whose Lead lacks customerId. Contacts and
+  // notification timestamps never supply identity guesses or benefit timing.
+  const [leads, confirmations] = await Promise.all([
+    Lead.find({ customerId: objectId(membership.customerId) }).select("_id").lean(),
+    CustomerActivity.find({ customerId: objectId(membership.customerId), action: "sent_confirm_notif" })
+      .select("details.bookingId -_id").lean(),
+  ]);
+  const activityBookingIds = [...new Set(confirmations.map((event) => objectId(event.details?.bookingId)?.toHexString()).filter(Boolean))]
+    .map((id) => objectId(id));
+  // Batch this audit read: the existing audit collection has no entityId index.
+  // Looking it up separately for every booking would repeatedly scan it.
+  const discountEvents = activityBookingIds.length ? await ApiActivityLog.aggregate([
+    { $match: {
+      entityType: "booking", entityId: { $in: activityBookingIds.map(String) },
+      outcome: "success", method: { $in: ["PUT", "PATCH"] }, statusCode: { $gte: 200, $lt: 300 },
+    } },
+    { $unwind: "$changes" },
+    { $match: {
+      "changes.entityType": "booking", "changes.field": "Payment Membership Discount",
+      $expr: { $and: [{ $eq: ["$changes.entityId", "$entityId"] }, { $ne: ["$changes.oldValue", "$changes.newValue"] }] },
+    } },
+    { $sort: { createdAt: -1, _id: -1 } },
+    { $group: { _id: "$entityId", appliedAt: { $first: "$createdAt" }, discount: { $first: "$changes.newValue" } } },
+    { $project: { _id: 0, bookingId: { $convert: { input: "$_id", to: "objectId", onError: null, onNull: null } }, appliedAt: 1, discount: 1 } },
+  ]) : [];
+  const [result] = await Booking.aggregate(membershipBookingHistoryPipeline(membership, {
+    page, limit, leadIds: leads.map((lead) => lead._id), activityBookingIds, discountEvents,
+  }));
   const totals = result?.totals[0];
   const total = totals?.count || 0;
   const coverage = result?.coverage[0];
@@ -126,7 +194,8 @@ export async function membershipBookingHistory(membership, pagination = {}) {
     bookingsMembershipId: String(membership._id),
     bookingsAssociation: {
       status: "inferred", reason: "customer_benefit_validity_match", note: MEMBERSHIP_BOOKING_MATCH_NOTE,
-      customerRelationship: "stored_customer_id", benefitTimestamp: "dashboard_booking_created_at",
+      customerRelationship: activityBookingIds.length ? "stored_customer_id_or_booking_confirmation_activity" : "stored_customer_id",
+      benefitTimestamp: discountEvents.length ? "verified_creation_or_recorded_discount_change" : "dashboard_booking_created_at",
       unresolvedBenefits: unresolved,
     },
     bookings: (result?.rows || []).map((row) => {
@@ -137,7 +206,7 @@ export async function membershipBookingHistory(membership, pagination = {}) {
       const bookingTotal = money(row.payment?.billSummary?.totalAmount);
       return {
         id: String(row._id), bookingCode: text(row.bookingCode),
-        createdAt: row.createdAt.toISOString(), benefitAppliedAt: row.createdAt.toISOString(),
+        createdAt: isDate(row.createdAt) ? row.createdAt.toISOString() : null, benefitAppliedAt: row._benefitAppliedAt.toISOString(),
         fromDate: isDate(row.fromDate) ? row.fromDate.toISOString() : null,
         toDate: isDate(row.toDate) ? row.toDate.toISOString() : null,
         serviceType: text(row.serviceType), status: row.status,
