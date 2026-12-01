@@ -5,6 +5,7 @@ import { sendBookingConfirmation } from "../services/wati.service.js";
 import VehicleReturn from "../models/vehicleReturn.model.js";
 import Booking from "../models/booking.model.js";
 import PaymentHistory from "../models/paymentHistory.model.js";
+import { getHandoverTrackingList, getHandoverTrackingDetails } from "../services/handoverRead.service.js";
 import { isBlockedByVehicleDeactivation, vehicleDeactivatedResponse } from "../../shared/vehicleDeactivation.mjs";
 import {
   assertBookableUntil,
@@ -1659,7 +1660,11 @@ export const getActiveHandovers = async (req, res) => {
   }
 };
 
-export const getSingleHandover = async (req, res) => {
+export const getSingleHandover = async (req, res, next) => {
+  if (req.query.view === "tracking") {
+    try { return res.json(await getHandoverTrackingDetails(req.user, req.params.id, req.query)); }
+    catch (error) { return next(error); }
+  }
   try {
     const { id } = req.params;
 
@@ -4513,7 +4518,11 @@ ${updateNote}`
 };
 
 // hanver get api
-export const getHandovers = async (req, res) => {
+export const getHandovers = async (req, res, next) => {
+  if (req.query.view === "tracking") {
+    try { return res.json(await getHandoverTrackingList(req.user, req.query)); }
+    catch (error) { return next(error); }
+  }
   try {
     const { tab = "all" } = req.query;
 

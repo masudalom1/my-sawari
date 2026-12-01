@@ -2,6 +2,7 @@ import express from "express";
 import protect from "../middlewares/auth.middleware.js";
 import requirePermission from "../middlewares/requirePermission.middleware.js";
 import { PERMISSIONS } from "../config/rbacPermissions.js";
+import { isHandoverTrackingRequest } from "../utils/requestLogging.js";
 import { handoverUpload, singleImageUpload,vehicleExchangeUpload,multerErrorHandler } from "../middlewares/upload.middleware.js";
 import {
   completeDraftHandover,
@@ -31,7 +32,16 @@ import {
 const router = express.Router();
 
 router.use(protect);
-router.use(requirePermission(PERMISSIONS.bookings.view));
+const legacyReadAccess = requirePermission(PERMISSIONS.bookings.view);
+const trackingReadAccess = requirePermission(PERMISSIONS.vehicleHandovers.view);
+const readAccess = (req, res, next) => {
+  if (req.method === "GET" && isHandoverTrackingRequest(req)) {
+    res.set("Cache-Control", "no-store");
+    return trackingReadAccess(req, res, next);
+  }
+  return legacyReadAccess(req, res, next);
+};
+router.use(readAccess);
 
 router.post("/create", requirePermission(PERMISSIONS.bookings.create), handoverUpload, createHandover);
 
@@ -42,7 +52,7 @@ router.put("/save-single-image/:handoverId",protect,requirePermission(PERMISSION
 router.get("/images/:handoverId",protect,requirePermission(PERMISSIONS.bookings.view),getHandoverImages);
 
 router.get("/active-handovers",protect,requirePermission(PERMISSIONS.bookings.view),getActiveHandovers);
-router.get("/single/:id",protect,requirePermission(PERMISSIONS.bookings.view),getSingleHandover);
+router.get("/single/:id",protect,readAccess,getSingleHandover);
 router.get("/receive-list", requirePermission(PERMISSIONS.bookings.view), getReceiveCarList);
 
 // ACTIVE RENTAL EDIT APIS
@@ -51,7 +61,7 @@ router.get("/rentals/:id",protect,requirePermission(PERMISSIONS.bookings.view),g
 router.put("/rentals/edit/:id",protect,requirePermission(PERMISSIONS.bookings.edit),vehicleExchangeUpload,multerErrorHandler,updateRental);
 
 //handover api 
-router.get("/list", protect, requirePermission(PERMISSIONS.bookings.view), getHandovers);
+router.get("/list", protect, readAccess, getHandovers);
 router.patch("/discard/:id", requirePermission(PERMISSIONS.bookings.edit), discardHandoverDraft);
 // no use
 router.get("/all", requirePermission(PERMISSIONS.bookings.view), getAllHandovers);

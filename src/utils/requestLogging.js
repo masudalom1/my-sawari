@@ -14,8 +14,13 @@ export function isReturnTrackingRequest(req) {
   return req.query?.view === "tracking" && /^\/api\/v1\/vehicle-return\/(dashboard|details\/[^/]+)\/?$/i.test(requestPath(req));
 }
 
+export function isHandoverTrackingRequest(req) {
+  return req.query?.view === "tracking" && /^\/api\/v1\/handover\/(list|single\/[^/]+)\/?$/i.test(requestPath(req));
+}
+
 export function safeRequestLogPath(req) {
   const path = requestPath(req);
+  if (isHandoverTrackingRequest(req)) return /\/single\//i.test(path) ? "/api/v1/handover/single/:id" : "/api/v1/handover/list";
   if (isReturnTrackingRequest(req)) return /\/details\//i.test(path) ? "/api/v1/vehicle-return/details/:handoverId" : "/api/v1/vehicle-return/dashboard";
   if (isExpenseRequest(req)) {
     const suffix = path.replace(/^\/api\/v1\/expenses\/?/i, "").replace(/\/$/, "").toLowerCase();

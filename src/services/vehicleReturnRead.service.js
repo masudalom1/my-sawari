@@ -5,6 +5,7 @@ import Vehicle from "../models/vehicle.model.js";
 import Booking from "../models/booking.model.js";
 import User from "../models/user.model.js";
 import ApiError from "../utils/ApiError.js";
+import { fleetReadScope } from "./fleetReadScope.js";
 
 const DAY = 86400000;
 const number = value => typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -23,18 +24,6 @@ const SORTS = {
   kilometers: { kilometersAtReturn: -1, _id: -1 },
 };
 const escapeRegex = value => value.replace(/[.*+?^\${}()|[\]\\]/g, "\\$&");
-
-async function readScope(user) {
-  if (!user?._id) throw new ApiError(401, "Authentication required.");
-  // Follow the existing website read boundary: Super Admin has global access;
-  // staff share records owned by Users in their exact businessName tenant.
-  if (user.role === "SUPER_ADMIN") return { records: {}, users: {} };
-  if (!text(user.businessName)) throw new ApiError(403, "Vehicle return access is not configured for this account.");
-  // Include inactive and soft-deleted owners so their historical returns remain
-  // available. A missing owner cannot establish tenant access for a staff user.
-  const owners = await User.distinct("_id", { businessName: user.businessName });
-  return { records: { company: { $in: owners } }, users: { businessName: user.businessName } };
-}
 
 function readQuery(query, detail = false) {
   const allowed = new Set(detail ? ["view"] : ["view", "page", "limit", "search", "tab", "datePreset", "settlement", "timeStatus", "vehicleCategory", "receivedBy", "damage", "maintenance", "fromDate", "toDate", "sort"]);
@@ -170,7 +159,7 @@ function rowDto(row, detail = false) {
 
 export async function getReturnTrackingDashboard(user, query, now = new Date()) {
   const filters = readQuery(query);
-  const scope = await readScope(user);
+  const scope = await fleetReadScope(user, "Vehicle return");
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now);
   const start = new Date(`${today}T00:00:00+05:30`), yesterday = new Date(start.getTime() - DAY), tomorrow = new Date(start.getTime() + DAY);
   const match = {};
@@ -233,7 +222,7 @@ export async function getReturnTrackingDashboard(user, query, now = new Date()) 
 export async function getReturnTrackingDetails(user, handoverId, query) {
   readQuery(query, true);
   if (!/^[a-f\d]{24}$/i.test(handoverId)) throw new ApiError(400, "Invalid handover ID.");
-  const scope = await readScope(user);
+  const scope = await fleetReadScope(user, "Vehicle return");
   const [row] = await VehicleReturn.aggregate([
     { $match: { ...scope.records, handover: new mongoose.Types.ObjectId(handoverId) } }, ...base, ...relationships(scope, true),
   ]);
