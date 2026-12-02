@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
+    "verify:rental-transactions": "node scripts/verify-rental-transactions.mjs",
     "rbac:compatibility": "node scripts/seed-rbac-compatibility.mjs",
     "db:migrate-refund-requests": "node scripts/migrate-refund-requests.mjs",
     "load:payments": "node scripts/load-test-payments.mjs",

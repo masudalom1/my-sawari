@@ -37,7 +37,7 @@ export async function lockVehicleAvailability(vehicleId, session) {
   return Vehicle.findOneAndUpdate(
     { _id: vehicleId, isDeleted: false },
     { $inc: { bookingAvailabilityVersion: 1 } },
-    { session, new: true, projection: { deactivation: 1, status: 1 } },
+    { session, returnDocument: "after", projection: { deactivation: 1, status: 1 } },
   ).lean();
 }
 

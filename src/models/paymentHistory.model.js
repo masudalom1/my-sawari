@@ -102,6 +102,13 @@ const paymentHistorySchema = new mongoose.Schema(
       index: true,
     },
 
+    // Optional receipt-level deduplication survives the Handover's bounded
+    // recent-operation window. No new collection, backfill or financial rule.
+    rentalOperation: {
+      type: new mongoose.Schema({ key: String, hash: String }, { _id: false }),
+      default: undefined,
+    },
+
     // ==========================
     // CUSTOMER SNAPSHOT
     // ==========================

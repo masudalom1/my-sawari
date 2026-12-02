@@ -7,6 +7,7 @@ import PaymentHistory from "../models/paymentHistory.model.js";
 import VehicleReturn from "../models/vehicleReturn.model.js";
 import ApiError from "../utils/ApiError.js";
 import { fleetReadScope } from "./fleetReadScope.js";
+import { ACTIVE_RENTAL_MATCH } from "./activeRental.service.js";
 
 const DAY = 86400000;
 const text = v => typeof v === "string" && v.trim() ? v.trim() : null;
@@ -36,7 +37,9 @@ const numeric = (record, keys) => Object.fromEntries(keys.map(key => [key, num(r
 const fields = (prefix, keys) => Object.fromEntries(keys.map(key => [`${prefix}.${key}`, 1]));
 
 function readQuery(query, detail = false) {
-  const allowed = new Set(detail ? ["view", "paymentsPage", "paymentsLimit"] : ["view", "search", "tab", "bookingStatus", "handoverStatus", "paymentStatus", "tripType", "vehicleCategory", "createdBy", "dateField", "fromDate", "toDate", "sort", "page", "limit"]);
+  const allowed = new Set(detail ? ["view", "module", "paymentsPage", "paymentsLimit"] : ["view", "module", "search", "tab", "bookingStatus", "handoverStatus", "paymentStatus", "tripType", "vehicleCategory", "createdBy", "dateField", "fromDate", "toDate", "sort", "page", "limit"]);
+  if (!detail && query.module === "activeRentals") for (const key of ["returnStatus", "overdue", "pickupFrom", "pickupTo", "returnFrom", "returnTo"]) allowed.add(key);
+  if (query.module !== undefined && query.module !== "activeRentals") throw new ApiError(400, "Invalid handover module.");
   for (const [key, value] of Object.entries(query)) if (!allowed.has(key) || typeof value !== "string") throw new ApiError(400, "Invalid handover query parameter.");
   const choose = (key, values, fallback) => {
     const value = query[key] ?? fallback;
@@ -58,7 +61,10 @@ function readQuery(query, detail = false) {
   };
   const from = day("fromDate"), to = day("toDate");
   if (from && to && from > to) throw new ApiError(400, "From date must be before or equal to to date.");
+  const ranges = query.module === "activeRentals" ? Object.fromEntries(["pickupFrom", "pickupTo", "returnFrom", "returnTo"].map(key => [key, day(key)])) : {};
+  for (const prefix of ["pickup", "return"]) if (ranges[`${prefix}From`] && ranges[`${prefix}To`] && ranges[`${prefix}From`] > ranges[`${prefix}To`]) throw new ApiError(400, `${prefix === "pickup" ? "Pickup" : "Return"} from date must be before or equal to to date.`);
   return { page: Number(page), limit: Number(limit), search, from, to, createdBy: query.createdBy,
+    ...ranges, returnStatus: choose("returnStatus", ["all", "dueToday", "upcoming", "unknown"], "all"), overdue: choose("overdue", ["all", "yes", "no"], "all"),
     tab: choose("tab", ["all", "today", "yesterday", "draft", "active", "pending"], "all"),
     bookingStatus: choose("bookingStatus", ["all", ...BOOKING_STATUSES], "all"),
     handoverStatus: choose("handoverStatus", ["all", ...HANDOVER_STATUSES], "all"),
@@ -74,16 +80,32 @@ const base = [
   { $set: { _balanceKnown: { $cond: [{ $and: [{ $isNumber: "$_balance" }, { $gte: ["$_balance", 0] }, { $lt: ["$_balance", Infinity] }] }, 1, 0] } } },
 ];
 
-function relationships(scope, detail = false) {
+function activeRentalStages(scope) {
   return [
-    { $lookup: { from: Vehicle.collection.collectionName, localField: "vehicle.vehicleId", foreignField: "_id", as: "_vehicle", pipeline: [{ $match: scope.records }, { $project: { vehicleName: 1, vehicleNumber: 1, category: 1, manufacturer: 1, model: 1, variant: 1, color: 1 } }] } },
-    { $lookup: { from: Booking.collection.collectionName, localField: "bookingId", foreignField: "_id", as: "_booking", pipeline: [{ $match: scope.records }, { $project: { bookingCode: 1, status: 1, createdAt: 1 } }] } },
+    { $match: ACTIVE_RENTAL_MATCH },
+    { $lookup: { from: VehicleReturn.collection.collectionName, let: { handover: "$_id", company: "$company" }, as: "_closedRental", pipeline: [
+      { $match: { ...scope.records, $expr: { $and: [{ $eq: ["$handover", "$$handover"] }, { $eq: ["$company", "$$company"] }] } } }, { $project: { _id: 1 } }, { $limit: 1 },
+    ] } },
+    { $lookup: { from: Booking.collection.collectionName, let: { booking: "$bookingId" }, as: "_inactiveRentalBooking", pipeline: [
+      { $match: { ...scope.records, $expr: { $eq: ["$_id", "$$booking"] },
+        $or: [{ status: { $nin: ["confirmed", "handover_pending", "vehicle_handover", "active"] } }, { isDeleted: true }, { vehicleReturn: { $ne: null } }] } },
+      { $project: { _id: 1 } }, { $limit: 1 },
+    ] } },
+    { $match: { "_closedRental.0": { $exists: false }, "_inactiveRentalBooking.0": { $exists: false } } },
+  ];
+}
+
+function relationships(scope, detail = false, rental = false) {
+  return [
+    { $lookup: { from: Vehicle.collection.collectionName, localField: "vehicle.vehicleId", foreignField: "_id", as: "_vehicle", pipeline: [{ $match: scope.records }, { $project: { vehicleName: 1, vehicleNumber: 1, category: 1, manufacturer: 1, model: 1, variant: 1, color: 1, ...(detail ? { fuelType: 1, seatingCapacity: 1, transmission: 1 } : {}), ...(rental ? { thumbnail: { $arrayElemAt: ["$images.url", 0] } } : {}) } }] } },
+    { $lookup: { from: Booking.collection.collectionName, localField: "bookingId", foreignField: "_id", as: "_booking", pipeline: [{ $match: { ...scope.records, ...(rental ? { isDeleted: { $ne: true } } : {}) } }, { $project: { bookingCode: 1, status: 1, createdAt: 1 } }] } },
     { $lookup: { from: User.collection.collectionName, localField: "createdBy", foreignField: "_id", as: "_creator", pipeline: [{ $match: scope.users }, { $project: { fullName: 1, role: 1 } }] } },
     { $set: { _vehicle: { $arrayElemAt: ["$_vehicle", 0] }, _booking: { $arrayElemAt: ["$_booking", 0] }, _creator: { $arrayElemAt: ["$_creator", 0] } } },
     ...(detail ? [
       { $set: { _actorIds: { $concatArrays: [
         ["$company", "$assignedDriver", "$returnDetails.returnedBy", "$otpVerifiedBy"],
         { $ifNull: ["$extensionBills.createdBy", []] }, { $ifNull: ["$vehicleHistory.changedBy", []] },
+        ...(rental ? [{ $ifNull: ["$rentalRequests.createdBy", []] }] : []),
       ] } } },
       { $lookup: { from: User.collection.collectionName, localField: "_actorIds", foreignField: "_id", as: "_actors", pipeline: [{ $match: scope.users }, { $project: { fullName: 1, role: 1, businessName: 1 } }] } },
       { $lookup: { from: VehicleReturn.collection.collectionName, localField: "_id", foreignField: "handover", as: "_returns", pipeline: [{ $match: scope.records }, { $project: { company: 1, receivingTime: 1, returnStatus: 1, timeStatus: 1, "settlementDetails.finalBalance": 1 } }] } },
@@ -125,10 +147,28 @@ const listProjection = { company: 1, bookingId: 1, createdBy: 1, createdAt: 1, u
   ...fields("payment.billSummary", ["totalAmount", "totalCollected", "balanceAmount"]),
 };
 
+// List and details must agree about the current rental's return status. Use
+// server time and IST boundaries; a missing scheduled return is not "Active".
+function rentalDto(row, now, start = new Date(`${new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now)}T00:00:00+05:30`)) {
+  const dto = rowDto(row), drop = row.trip?.dropDateTime;
+  const known = drop instanceof Date && Number.isFinite(drop.getTime());
+  return { ...dto, vehicle: { ...dto.vehicle, thumbnail: text(row.images?.vehicleFront) || text(row._vehicle?.thumbnail) },
+    rentalStatus: !known ? "unknown" : drop < now ? "overdue" : drop >= start && drop < new Date(start.getTime() + DAY) ? "dueToday" : "active" };
+}
+
 export async function getHandoverTrackingList(user, query, now = new Date()) {
   const f = readQuery(query), scope = await fleetReadScope(user, "Vehicle handover");
+  const rental = query.module === "activeRentals";
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now);
   const start = new Date(`${today}T00:00:00+05:30`), tomorrow = new Date(start.getTime() + DAY), yesterday = new Date(start.getTime() - DAY);
+  const knownReturn = { $eq: [{ $type: "$trip.dropDateTime" }, "date"] };
+  const returnRules = {
+    dueToday: { $and: [knownReturn, { $gte: ["$trip.dropDateTime", start] }, { $lt: ["$trip.dropDateTime", tomorrow] }] },
+    overdue: { $and: [knownReturn, { $lt: ["$trip.dropDateTime", now] }] },
+    notOverdue: { $and: [knownReturn, { $gte: ["$trip.dropDateTime", now] }] },
+    upcoming: { $and: [knownReturn, { $gte: ["$trip.dropDateTime", tomorrow] }] },
+    unknown: { $not: [knownReturn] },
+  };
   const match = {};
   for (const key of ["bookingStatus", "handoverStatus"]) if (f[key] !== "all") match[key] = f[key];
   if (f.paymentStatus !== "all") match["payment.paymentStatus"] = f.paymentStatus;
@@ -136,6 +176,15 @@ export async function getHandoverTrackingList(user, query, now = new Date()) {
   if (f.createdBy) match.createdBy = objectId(f.createdBy);
   if (f.vehicleCategory !== "all") match["_vehicle.category"] = f.vehicleCategory;
   if (f.from || f.to) match[DATES[f.dateField]] = { ...(f.from ? { $gte: f.from } : {}), ...(f.to ? { $lt: new Date(f.to.getTime() + DAY) } : {}) };
+  const rentalFilters = [];
+  if (rental) {
+    if (f.returnStatus !== "all") rentalFilters.push({ $expr: returnRules[f.returnStatus] });
+    if (f.overdue !== "all") rentalFilters.push({ $expr: returnRules[f.overdue === "yes" ? "overdue" : "notOverdue"] });
+    for (const [prefix, field] of [["pickup", "trip.pickupDateTime"], ["return", "trip.dropDateTime"]]) {
+      const from = f[`${prefix}From`], to = f[`${prefix}To`];
+      if (from || to) rentalFilters.push({ [field]: { ...(from ? { $gte: from } : {}), ...(to ? { $lt: new Date(to.getTime() + DAY) } : {}) } });
+    }
+  }
   const tab = f.tab === "today" ? { createdAt: { $gte: start, $lt: tomorrow } } : f.tab === "yesterday" ? { createdAt: { $gte: yesterday, $lt: start } } : f.tab === "draft" ? { bookingStatus: "draft" } : SUMMARY_RULES[f.tab] ? { $expr: SUMMARY_RULES[f.tab] } : {};
   const search = {};
   if (f.search) {
@@ -145,28 +194,29 @@ export async function getHandoverTrackingList(user, query, now = new Date()) {
     if (/^[a-z\d]+$/i.test(plate)) search.$or.push(...["vehicle.vehicleNumber", "_vehicle.vehicleNumber"].map(key => ({ [key]: { $regex: [...plate].map(regex).join("[\\s-]*"), $options: "i" } })));
   }
   const joined = !!f.search || f.vehicleCategory !== "all";
-  const filtered = [{ $match: { $and: [match, tab, search] } }];
+  const filtered = [{ $match: { $and: [match, tab, search, ...rentalFilters] } }];
   const [result] = await Handover.aggregate([
-    { $match: { ...scope.records, isDeleted: { $ne: true } } }, { $project: listProjection }, ...base, ...(joined ? relationships(scope) : []),
+    { $match: { ...scope.records, isDeleted: { $ne: true } } }, ...(rental ? activeRentalStages(scope) : []), { $project: { ...listProjection, ...(rental ? { "payment.refundDue": 1, "payment.billSummary.refundDue": 1 } : {}) } }, ...base, ...(joined ? relationships(scope, false, rental) : []),
     { $facet: {
       stats: [{ $group: { _id: null, total: { $sum: 1 }, drafts: { $sum: { $cond: [{ $eq: ["$bookingStatus", "draft"] }, 1, 0] } },
         today: { $sum: { $cond: [{ $and: [{ $gte: ["$createdAt", start] }, { $lt: ["$createdAt", tomorrow] }] }, 1, 0] } },
         yesterday: { $sum: { $cond: [{ $and: [{ $gte: ["$createdAt", yesterday] }, { $lt: ["$createdAt", start] }] }, 1, 0] } },
         active: { $sum: { $cond: [SUMMARY_RULES.active, 1, 0] } },
         pendingPayment: { $sum: { $cond: [SUMMARY_RULES.pending, 1, 0] } },
+        ...(rental ? { returnsDueToday: { $sum: { $cond: [returnRules.dueToday, 1, 0] } }, overdueRentals: { $sum: { $cond: [returnRules.overdue, 1, 0] } } } : {}),
       } }],
       count: [...filtered, { $count: "total" }],
-      rows: [...filtered, { $sort: SORTS[f.sort] }, { $skip: (f.page - 1) * f.limit }, { $limit: f.limit }, ...(joined ? [] : relationships(scope))],
+      rows: [...filtered, { $sort: SORTS[f.sort] }, { $skip: (f.page - 1) * f.limit }, { $limit: f.limit }, ...(joined ? [] : relationships(scope, false, rental))],
       creators: [{ $group: { _id: "$createdBy" } }, { $match: { _id: { $type: "objectId" } } },
         { $lookup: { from: User.collection.collectionName, localField: "_id", foreignField: "_id", as: "user", pipeline: [{ $match: scope.users }, { $project: { fullName: 1 } }] } },
         { $unwind: "$user" }, { $match: { "user.fullName": { $type: "string", $regex: "\\S" } } }, { $project: { name: "$user.fullName" } }, { $sort: { name: 1, _id: 1 } }],
     } },
   ]);
   const total = result?.count[0]?.total || 0, { _id, ...stats } = result?.stats[0] || { total: 0, today: 0, yesterday: 0, drafts: 0, active: 0, pendingPayment: 0 };
-  return { success: true, data: (result?.rows || []).map(rowDto), stats,
+  return { success: true, data: (result?.rows || []).map(rental ? row => rentalDto(row, now, start) : rowDto), stats: rental ? { returnsDueToday: 0, overdueRentals: 0, ...stats } : stats,
     filterOptions: { createdBy: (result?.creators || []).map(v => ({ id: String(v._id), name: text(v.name) })) },
     pagination: { page: f.page, limit: f.limit, total, pages: Math.max(1, Math.ceil(total / f.limit)), hasMore: f.page * f.limit < total },
-    meta: { scope: "global_authorized", resultsScope: "matching_filters", timeZone: "Asia/Kolkata", dateBasis: "createdAt", accessScope: user.role === "SUPER_ADMIN" ? "global" : "business", asOf: now.toISOString() },
+    meta: { scope: "global_authorized", resultsScope: "matching_filters", timeZone: "Asia/Kolkata", dateBasis: "createdAt", ...(rental ? { returnDateBasis: "trip.dropDateTime", dueTodayIncludesOverdueToday: true } : {}), accessScope: user.role === "SUPER_ADMIN" ? "global" : "business", asOf: now.toISOString() },
   };
 }
 
@@ -186,12 +236,13 @@ function paymentsLookup(scope, page, limit) {
   ] } };
 }
 
-export async function getHandoverTrackingDetails(user, handoverId, query) {
+export async function getHandoverTrackingDetails(user, handoverId, query, now = new Date()) {
   const f = readQuery(query, true);
   if (!id(handoverId)) throw new ApiError(400, "Invalid handover ID.");
   const scope = await fleetReadScope(user, "Vehicle handover");
+  const rental = query.module === "activeRentals";
   const [row] = await Handover.aggregate([
-    { $match: { ...scope.records, _id: objectId(handoverId), isDeleted: { $ne: true } } },
+    { $match: { ...scope.records, _id: objectId(handoverId), isDeleted: { $ne: true } } }, ...(rental ? activeRentalStages(scope) : []),
     { $project: { ...listProjection, ...fields("customer", ["alternateMobileNumber", "occupation"]), ...fields("identity", ["aadhaarNumber", "drivingLicenseNumber"]),
       ...fields("vehicle", ["handoverKm", "spareAvailable", "toolkitAvailable"]),
       ...fields("payment", [...BILL_FIELDS, "fastTagPayableAmount", "fuelLevel", "fastTagBalance", "driverMode", "paymentMethod", "paymentBreakdown", "refundBreakdown", "paymentDate", "customPaymentDate", "paymentTime"]),
@@ -199,16 +250,17 @@ export async function getHandoverTrackingDetails(user, handoverId, query) {
       ...fields("images", [...Object.values(PHOTOS).flatMap(v => Object.keys(v)), "damageImages"]),
       paymentDate: 1, customPaymentDate: 1, paymentTime: 1, notes: 1, assignedDriver: 1, otpStatus: 1, otpVerifiedAt: 1, otpVerifiedBy: 1,
       membershipDiscount: 1, sawariCashUsed: 1, hasUploadedImages: 1,
+      ...(rental ? fields("rentalRequests", ["at", "reason", "createdBy"]) : {}),
       ...fields("returnDetails", ["returnedAt", "returnedBy", "remarks", "vehicleCondition"]),
       ...fields("extensionBills", ["_id", "billNumber", "billType", "previousDropDateTime", "newDropDateTime", "previousNumberOfDays", "newNumberOfDays", "extraDays", "extensionAmount", "amountCollected", "amountRefunded", "totalFareAfterThisBill", "reason", "createdBy", "createdAt", "paymentMethod", "paymentBreakdown"]),
       ...fields("vehicleHistory", ["_id", "oldVehicle", "newVehicle", "exchangeImages", "changedBy", "changedAt", "reason"]),
-    } }, ...relationships(scope, true), paymentsLookup(scope, f.page, f.limit),
+    } }, ...relationships(scope, true, rental), paymentsLookup(scope, f.page, f.limit),
   ]);
   if (!row) throw new ApiError(404, "Handover not found.");
   const actors = new Map((row._actors || []).map(actor => [String(actor._id), actor]));
   const actor = value => ({ id: id(value), name: text(actors.get(String(value))?.fullName), role: text(actors.get(String(value))?.role) });
   const company = actors.get(String(row.company));
-  const dto = rowDto(row), payment = row.payment || {};
+  const dto = rental ? rentalDto(row, now) : rowDto(row), payment = row.payment || {};
   const receipts = row._payments?.[0], total = receipts?.count[0]?.total || 0;
   const masked = (value, length) => { const v = text(value)?.replace(/[\s-]/g, ""); return v && new RegExp(`^[a-z\\d]{${length}}$`, "i").test(v) ? `•••• ${v.slice(-4)}` : v ? "Redacted" : null; };
   const extensions = (Array.isArray(row.extensionBills) ? row.extensionBills : []).map(v => ({ id: id(v._id), ...numeric(v, ["billNumber", "previousNumberOfDays", "newNumberOfDays", "extraDays", "extensionAmount", "amountCollected", "amountRefunded", "totalFareAfterThisBill"]),
@@ -220,16 +272,17 @@ export async function getHandoverTrackingDetails(user, handoverId, query) {
     at: date(v.changedAt), reason: text(v.reason), changedBy: actor(v.changedBy), photos: photoGroup(v.exchangeImages, { vehicleFront: "Front", vehicleRear: "Rear", vehicleLeft: "Left side", vehicleRight: "Right side", additional: "Additional" }),
   })).sort((a, b) => String(a.at || "").localeCompare(String(b.at || "")));
   const returned = (row._returns || []).find(v => String(v.company) === String(row.company));
-  return { success: true, data: { ...dto, notes: text(row.notes),
+  return { success: true, ...(rental ? { meta: { asOf: now.toISOString(), timeZone: "Asia/Kolkata", returnDateBasis: "trip.dropDateTime" } } : {}), data: { ...dto, notes: text(row.notes),
     company: { id: id(row.company), name: text(company?.fullName), businessName: text(company?.businessName), found: !!company },
     membershipDiscount: num(row.membershipDiscount), sawariCashUsed: num(row.sawariCashUsed), hasUploadedImages: typeof row.hasUploadedImages === "boolean" ? row.hasUploadedImages : null,
     customer: { ...dto.customer, alternateMobileNumber: text(row.customer?.alternateMobileNumber), occupation: text(row.customer?.occupation) },
     identity: { aadhaar: masked(row.identity?.aadhaarNumber, "12"), drivingLicence: masked(row.identity?.drivingLicenseNumber, "8,20") },
-    vehicle: { ...dto.vehicle, manufacturer: text(row._vehicle?.manufacturer), model: text(row._vehicle?.model), variant: text(row._vehicle?.variant), handoverKm: num(row.vehicle?.handoverKm), spareAvailable: typeof row.vehicle?.spareAvailable === "boolean" ? row.vehicle.spareAvailable : null, toolkitAvailable: typeof row.vehicle?.toolkitAvailable === "boolean" ? row.vehicle.toolkitAvailable : null },
+    vehicle: { ...dto.vehicle, manufacturer: text(row._vehicle?.manufacturer), model: text(row._vehicle?.model), variant: text(row._vehicle?.variant), fuelType: text(row._vehicle?.fuelType), seatingCapacity: num(row._vehicle?.seatingCapacity), transmission: text(row._vehicle?.transmission), handoverKm: num(row.vehicle?.handoverKm), spareAvailable: typeof row.vehicle?.spareAvailable === "boolean" ? row.vehicle.spareAvailable : null, toolkitAvailable: typeof row.vehicle?.toolkitAvailable === "boolean" ? row.vehicle.toolkitAvailable : null },
     payment: { fuelLevel: num(payment.fuelLevel), fastTagBalance: num(payment.fastTagBalance), driverMode: text(payment.driverMode), method: text(payment.paymentMethod), breakdown: numeric(payment.paymentBreakdown, CHANNELS), refundBreakdown: numeric(payment.refundBreakdown, CHANNELS), paidAt: date(payment.paymentDate) || date(payment.customPaymentDate) || date(row.paymentDate) || date(row.customPaymentDate), paymentTime: text(payment.paymentTime) || text(row.paymentTime) },
     returnCharges: numeric(payment.billSummary?.returnCharges, ["lateFine", "extraKmFine", "fuelCharge", "damageCharge", "total"]),
     assignedDriver: actor(row.assignedDriver), verification: { status: text(row.otpStatus), at: date(row.otpVerifiedAt), by: actor(row.otpVerifiedBy) },
     extensions, exchanges,
+    ...(rental ? { rentalChanges: (Array.isArray(row.rentalRequests) ? row.rentalRequests : []).filter(v => text(v.reason)).map(v => ({ at: date(v.at), reason: text(v.reason), createdBy: actor(v.createdBy) })).reverse() } : {}),
     photos: { ...Object.fromEntries(Object.entries(PHOTOS).map(([key, labels]) => [key, photoGroup(row.images, labels)])), damage: (Array.isArray(row.images?.damageImages) ? row.images.damageImages : []).filter(text).map((url, i) => ({ label: `Pre-existing damage ${i + 1}`, url })) },
     payments: (receipts?.rows || []).map(v => ({ id: id(v._id), amount: num(v.amount), type: text(v.type), note: text(v.note), method: text(v.paymentMethod), breakdown: numeric(v.paymentBreakdown, CHANNELS), paidAt: date(v.paymentDate) || date(v.customPaymentDate), paymentTime: text(v.paymentTime), recordedAt: date(v.createdAt), reference: text(v.transactionId), createdBy: { id: id(v.createdBy), name: text(v.actor?.fullName), role: text(v.actor?.role) } })),
     paymentsPagination: { page: f.page, limit: f.limit, total, pages: Math.max(1, Math.ceil(total / f.limit)), hasMore: f.page * f.limit < total },

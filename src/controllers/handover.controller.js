@@ -1,3 +1,4 @@
+import { rentalVersion, rentalPaymentTotals } from "../services/rentalBilling.js";
 import mongoose from "mongoose";
 import Handover from "../models/handover.model.js";
 import Vehicle from "../models/vehicle.model.js";
@@ -5,6 +6,7 @@ import { sendBookingConfirmation } from "../services/wati.service.js";
 import VehicleReturn from "../models/vehicleReturn.model.js";
 import Booking from "../models/booking.model.js";
 import PaymentHistory from "../models/paymentHistory.model.js";
+import { isActiveRentalRequest, rentalEditRecord, rentalEditor, commitRental, discardRentalUploads } from "../services/activeRental.service.js";
 import { getHandoverTrackingList, getHandoverTrackingDetails } from "../services/handoverRead.service.js";
 import { isBlockedByVehicleDeactivation, vehicleDeactivatedResponse } from "../../shared/vehicleDeactivation.mjs";
 import {
@@ -2254,18 +2256,25 @@ function buildBillSummaryResponse(handover) {
   const extensionBills = handover.extensionBills || [];
 
   const billSummary = payment.billSummary || {};
+  const receipts = rentalPaymentTotals(handover);
+  const totalAmount = billSummary.totalAmount ?? payment.totalAmount ?? 0;
+  const totalCollected = receipts.collected / 100;
+  const balanceAmount = Math.max(0, Math.round(totalAmount * 100) - receipts.collected) / 100;
+  const refundDue = Math.max(0, receipts.collected - Math.round(totalAmount * 100)) / 100;
+  const currentFare = billSummary.totalFare ?? payment.totalFare ?? 0;
 
   // ever made, regardless of how Mongo returns/stores the array.
   const sortedExtensionBills = [...extensionBills].sort(
     (a, b) => (a.billNumber || 0) - (b.billNumber || 0),
   );
 
-  const totalExtensionAmount = sortedExtensionBills.reduce(
-    (sum, bill) => sum + (bill.extensionAmount || 0),
+  const totalExtensionPaise = sortedExtensionBills.reduce(
+    (sum, bill) => sum + (bill.billType === "reduction" ? -1 : 1) * Math.round((bill.extensionAmount || 0) * 100),
     0,
   );
+  const totalExtensionAmount = totalExtensionPaise / 100;
 
-  const baseFare = Math.max(0, (payment.totalFare || 0) - totalExtensionAmount);
+  const baseFare = Math.max(0, Math.round(currentFare * 100) - totalExtensionPaise) / 100;
 
   const originalNumberOfDays =
     sortedExtensionBills.length > 0
@@ -2281,7 +2290,7 @@ function buildBillSummaryResponse(handover) {
   // in-progress edit — i.e. baseFare + every extension already applied.
   // If this rental has never been extended, there's no "previous bill"
   // distinct from the original booking, so this equals baseFare.
-  const previousBillTotal = payment.totalFare || 0;
+  const previousBillTotal = currentFare;
 
   return {
     originalBill: {
@@ -2295,6 +2304,7 @@ function buildBillSummaryResponse(handover) {
     // UI always displays extensions in the order they actually happened.
     extensionBills: sortedExtensionBills.map((bill) => ({
       billNumber: bill.billNumber,
+      ...(bill.billType && { billType: bill.billType }),
       previousDropDateTime: bill.previousDropDateTime,
       newDropDateTime: bill.newDropDateTime,
       previousNumberOfDays: bill.previousNumberOfDays,
@@ -2302,6 +2312,8 @@ function buildBillSummaryResponse(handover) {
       extraDays: bill.extraDays,
       extensionAmount: bill.extensionAmount,
       amountCollected: bill.amountCollected,
+      ...(bill.amountRefunded !== undefined && { amountRefunded: bill.amountRefunded }),
+      ...(bill.paymentBreakdown && { paymentBreakdown: bill.paymentBreakdown }),
       totalFareAfterThisBill: bill.totalFareAfterThisBill,
       reason: bill.reason,
       createdAt: bill.createdAt,
@@ -2317,11 +2329,12 @@ function buildBillSummaryResponse(handover) {
       totalFare: billSummary.totalFare ?? payment.totalFare ?? 0,
       fastTagPayableAmount:
         billSummary.fastTagPayable ?? payment.fastTagPayableAmount ?? 0,
-      pickupCharge: billSummary.pickupCharge || 0,
-      dropCharge: billSummary.dropCharge || 0,
+      pickupCharge: billSummary.pickupCharge ?? payment.pickupCharge ?? 0,
+      dropCharge: billSummary.dropCharge ?? payment.dropCharge ?? 0,
       securityDeposit:
         billSummary.securityDeposit ?? payment.securityDeposit ?? 0,
       extraCharges: billSummary.extraCharges ?? payment.extraCharges ?? 0,
+      driverCharge: billSummary.driverCharge ?? payment.driverCharge ?? 0,
       discountAmount: billSummary.discountAmount ?? payment.discountAmount ?? 0,
     },
 
@@ -2330,24 +2343,27 @@ function buildBillSummaryResponse(handover) {
     // (billSummary.pickupCharge, billSummary.totalAmount,
     // billSummary.balanceAmount, etc.) instead of the old
     // grandTotal/balanceDue names it never looked for.
-    pickupCharge: billSummary.pickupCharge || 0,
-    dropCharge: billSummary.dropCharge || 0,
-    totalAmount: billSummary.totalAmount ?? payment.totalAmount ?? 0,
-    totalCollected:
-      billSummary.totalCollected ??
-      (payment.bookingAmountPaid || 0) + (payment.amountReceivedNow || 0),
-    balanceAmount: billSummary.balanceAmount ?? payment.balanceAmount ?? 0,
-    paymentStatus: payment.paymentStatus || "pending",
+    pickupCharge: billSummary.pickupCharge ?? payment.pickupCharge ?? 0,
+    dropCharge: billSummary.dropCharge ?? payment.dropCharge ?? 0,
+    totalAmount,
+    bookingAmountPaid: receipts.advance / 100,
+    amountReceivedNow: receipts.cumulative / 100,
+    refundedAmount: receipts.refunded / 100,
+    totalCollected,
+    balanceAmount,
+    refundDue,
+    paymentStatus: balanceAmount === 0 ? "paid" : totalCollected > 0 ? "partial" : "pending",
 
     // Kept for backwards compatibility if anything else still reads
     // these older names — same values as totalAmount/balanceAmount.
-    grandTotal: billSummary.totalAmount ?? payment.totalAmount ?? 0,
-    balanceDue: billSummary.balanceAmount ?? payment.balanceAmount ?? 0,
+    grandTotal: totalAmount,
+    balanceDue: balanceAmount,
   };
 }
 
-export const getRentalDetails = async (req, res) => {
+export const getRentalDetails = async (req, res, next) => {
   try {
+    if (isActiveRentalRequest(req)) return res.json(await rentalEditor(req.user, req.params.id, req.query, req.rentalPermissions));
     const { id } = req.params;
 
     // FIX (perf): .lean() returns a plain JS object instead of a full
@@ -2357,7 +2373,7 @@ export const getRentalDetails = async (req, res) => {
     // Mongoose instance methods, virtuals, or Document-only behavior,
     // switch those call sites to work with the plain object first —
     // .lean() objects don't have them.
-    const handover = await Handover.findById(id).lean();
+    const { row: handover } = await rentalEditRecord(req.user, id);
 
     if (!handover || handover.isDeleted) {
       return res.status(404).json({
@@ -2387,17 +2403,19 @@ export const getRentalDetails = async (req, res) => {
 
         // Derived, not stored — see buildBillSummaryResponse
         baseFare: billSummary.charges.baseFare,
-        totalFare: handover.payment?.totalFare || 0,
-        fastagCharges: handover.payment?.fastTagPayableAmount || 0,
-        securityDeposit: handover.payment?.securityDeposit || 0,
-        extraCharges: handover.payment?.extraCharges || 0,
-        discountAmount: handover.payment?.discountAmount || 0,
-        bookingAmountPaid: handover.payment?.bookingAmountPaid || 0,
-        amountReceivedPreviously: handover.payment?.amountReceivedNow || 0,
-        totalAmount: handover.payment?.totalAmount || 0,
-        balanceAmount: handover.payment?.balanceAmount || 0,
+        totalFare: billSummary.charges.totalFare,
+        fastagCharges: billSummary.charges.fastTagPayableAmount,
+        securityDeposit: billSummary.charges.securityDeposit,
+        extraCharges: billSummary.charges.extraCharges,
+        discountAmount: billSummary.charges.discountAmount,
+        bookingAmountPaid: billSummary.bookingAmountPaid,
+        amountReceivedPreviously: billSummary.amountReceivedNow,
+        totalAmount: billSummary.totalAmount,
+        balanceAmount: billSummary.balanceAmount,
+        refundedAmount: billSummary.refundedAmount,
+        refundDue: billSummary.refundDue,
         paymentMethod: handover.payment?.paymentMethod || "",
-        paymentStatus: handover.payment?.paymentStatus || "pending",
+        paymentStatus: billSummary.paymentStatus,
 
         // FIX: flat fallback fields, matching what EditRentalScreen.js
         // reads via `data.billSummary?.pickupCharge ?? data.pickupCharge`.
@@ -2411,11 +2429,7 @@ export const getRentalDetails = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("GET RENTAL DETAILS ERROR:", error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || "Failed to fetch rental details",
-    });
+    return next(error);
   }
 };
 
@@ -3687,833 +3701,16 @@ ${updateNote}`
   }
 };
 //v1.2
-export const updateRental = async (req, res) => {
+export const updateRental = async (req, res, next) => {
   try {
-    const { id } = req.params;
-
-    const {
-      vehicleId,
-      dropDateTime,
-      extensionPrice,
-      fastagCharges,
-      securityDeposit,
-      extraCharges,
-      discountAmount,
-      amountReceivedNow,
-      paymentMethod,
-      reasonForChange,
-      upiLast4,
-    } = req.body;
-
-    // ==========================================================
-    // HELPER
-    // Get Cloudinary URL from uploaded file
-    //
-    // FIX: fall back to secure_url/url in case the storage engine
-    // version doesn't populate `.path` (defensive — your current
-    // multer-storage-cloudinary version does use `.path`, but this
-    // keeps things safe if that ever changes).
-    // ==========================================================
-
-    const getUploadedImage = (files, field) => {
-      const file = files?.[field]?.[0];
-      if (!file) return "";
-      return file.path || file.secure_url || file.url || "";
-    };
-
-    // ==========================================================
-    // VALIDATE UPI LAST 4 DIGITS
-    //
-    // FIX: The frontend now supports multiple PhonePe references per
-    // payment and sends them as a JSON-stringified array via FormData
-    // (e.g. '["1234","5678"]'), since FormData can only carry strings.
-    // sanitizedUpiLast4 is now always an ARRAY of 4-digit strings —
-    // every place that reads it below (handover.payment.upiLast4,
-    // PaymentHistory.upiLast4) must store it as an array too.
-    // ==========================================================
-
-    let sanitizedUpiLast4 = [];
-
-    if (paymentMethod === "phonepe" && Number(amountReceivedNow) > 0) {
-      let parsedUpiLast4 = upiLast4;
-
-      // Parse the JSON array string back into a real array. Falls back
-      // to wrapping the raw value in an array if it isn't valid JSON,
-      // so an older client still sending a bare 4-digit string keeps
-      // working without a hard break.
-      if (typeof parsedUpiLast4 === "string") {
-        try {
-          parsedUpiLast4 = JSON.parse(parsedUpiLast4);
-        } catch {
-          parsedUpiLast4 = [parsedUpiLast4];
-        }
-      }
-
-      if (!Array.isArray(parsedUpiLast4)) {
-        parsedUpiLast4 = [parsedUpiLast4];
-      }
-
-      sanitizedUpiLast4 = parsedUpiLast4
-        .map((value) => String(value || "").trim())
-        .filter(Boolean);
-
-      const allValid =
-        sanitizedUpiLast4.length > 0 &&
-        sanitizedUpiLast4.every((value) => /^\d{4}$/.test(value));
-
-      if (!allValid) {
-        return res.status(400).json({
-          success: false,
-          message: "Please provide valid 4-digit PhonePe reference number(s)",
-        });
-      }
-    }
-
-    // ==========================================================
-    // FIND ACTIVE RENTAL
-    // ==========================================================
-
-    const handover = await Handover.findOne({
-      _id: id,
-      isDeleted: false,
-      handoverStatus: "active",
-    });
-
-    if (!handover) {
-      return res.status(404).json({
-        success: false,
-        message: "Active rental not found",
-      });
-    }
-
-    // ==========================================================
-    // VEHICLE EXCHANGE
-    // ==========================================================
-
-    const isVehicleExchange =
-      vehicleId &&
-      handover.vehicle?.vehicleId &&
-      vehicleId.toString() !== handover.vehicle.vehicleId.toString();
-
-    // ==========================================================
-    // DEACTIVATION
-    // Extending the drop time or exchanging onto another vehicle must not
-    // run past that vehicle's last bookable day.
-    // ==========================================================
-
-    const currentDropAt = new Date(handover.trip?.dropDateTime);
-    const requestedDropAt =
-      dropDateTime !== undefined ? new Date(dropDateTime) : currentDropAt;
-    const rentalIntervalChanged =
-      Boolean(isVehicleExchange) ||
-      requestedDropAt.getTime() !== currentDropAt.getTime();
-    const rentalVehicleId = isVehicleExchange
-      ? vehicleId
-      : handover.vehicle?.vehicleId;
-
-    if (
-      rentalIntervalChanged &&
-      rentalVehicleId &&
-      !Number.isNaN(requestedDropAt.getTime())
-    ) {
-      const rentalVehicle = await Vehicle.findById(rentalVehicleId)
-        .select("deactivation")
-        .lean();
-      if (
-        rentalVehicle &&
-        isBlockedByVehicleDeactivation(rentalVehicle, requestedDropAt)
-      ) {
-        return res.status(409).json(vehicleDeactivatedResponse(rentalVehicle));
-      }
-    }
-
-    if (isVehicleExchange) {
-      // --------------------------------------------------------
-      // OLD VEHICLE DETAILS
-      // --------------------------------------------------------
-
-      const oldVehicleId = handover.vehicle.vehicleId;
-      const oldVehicleName = handover.vehicle.vehicleName;
-      const oldVehicleNumber = handover.vehicle.vehicleNumber;
-
-      // --------------------------------------------------------
-      // FIND NEW VEHICLE
-      // --------------------------------------------------------
-
-      const vehicle = await Vehicle.findById(vehicleId);
-
-      if (!vehicle || vehicle.isDeleted) {
-        return res.status(404).json({
-          success: false,
-          message: "Vehicle not found",
-        });
-      }
-
-      // --------------------------------------------------------
-      // CHECK VEHICLE STATUS
-      // --------------------------------------------------------
-
-      if (!["available", "rent"].includes(vehicle.status)) {
-        return res.status(400).json({
-          success: false,
-          message: "Vehicle is not available",
-        });
-      }
-
-      // --------------------------------------------------------
-      // VALIDATE REQUIRED EXCHANGE PHOTOS
-      //
-      // NOTE: "additional" is intentionally NOT in this list — it's
-      // optional on the frontend (no required asterisk), so it must
-      // not be enforced here.
-      // --------------------------------------------------------
-
-      const requiredExchangePhotos = [
-        "vehicleFront",
-        "vehicleRear",
-        "vehicleLeft",
-        "vehicleRight",
-      ];
-
-      const missingPhotos = requiredExchangePhotos.filter(
-        (field) => !req.files?.[field]?.length,
-      );
-
-      if (missingPhotos.length > 0) {
-        return res.status(400).json({
-          success: false,
-          message: "All four vehicle exchange photos are required",
-          missingPhotos,
-        });
-      }
-
-      // --------------------------------------------------------
-      // GET CLOUDINARY URLS
-      // --------------------------------------------------------
-
-      const exchangeImages = {
-        vehicleFront: getUploadedImage(req.files, "vehicleFront"),
-
-        vehicleRear: getUploadedImage(req.files, "vehicleRear"),
-
-        vehicleLeft: getUploadedImage(req.files, "vehicleLeft"),
-
-        vehicleRight: getUploadedImage(req.files, "vehicleRight"),
-
-        // Optional — may legitimately be "" if the user skipped it.
-        additional: getUploadedImage(req.files, "additional"),
-      };
-
-      // --------------------------------------------------------
-      // EXTRA SAFETY CHECK
-      //
-      // FIX: This previously validated ALL FIVE entries in
-      // exchangeImages (via Object.entries), which incorrectly
-      // included the optional "additional" field. Since users are
-      // allowed to skip "additional", that photo's URL is often
-      // legitimately empty — causing this check to always fail and
-      // return "Failed to upload vehicle exchange photos" even when
-      // all four required photos uploaded successfully.
-      //
-      // Now this only checks the four REQUIRED fields, matching
-      // `requiredExchangePhotos` above.
-      // --------------------------------------------------------
-
-      const invalidExchangeImages = requiredExchangePhotos.filter(
-        (field) => !exchangeImages[field],
-      );
-
-      if (invalidExchangeImages.length > 0) {
-        return res.status(400).json({
-          success: false,
-          message: "Failed to upload vehicle exchange photos",
-          invalidImages: invalidExchangeImages,
-        });
-      }
-
-      // --------------------------------------------------------
-      // OLD VEHICLE -> AVAILABLE
-      // --------------------------------------------------------
-
-      await Vehicle.findByIdAndUpdate(oldVehicleId, {
-        status: "available",
-      });
-
-      // --------------------------------------------------------
-      // NEW VEHICLE -> RENT
-      // --------------------------------------------------------
-
-      await Vehicle.findByIdAndUpdate(vehicle._id, {
-        status: "rent",
-      });
-
-      // --------------------------------------------------------
-      // VEHICLE CHANGE HISTORY
-      // --------------------------------------------------------
-
-      handover.vehicleHistory.push({
-        oldVehicle: {
-          vehicleId: oldVehicleId,
-          vehicleName: oldVehicleName,
-          vehicleNumber: oldVehicleNumber,
-        },
-
-        newVehicle: {
-          vehicleId: vehicle._id,
-          vehicleName: vehicle.vehicleName,
-          vehicleNumber: vehicle.vehicleNumber,
-        },
-
-        // IMPORTANT:
-        // These photos belong to THIS exchange,
-        // not the original handover.
-        exchangeImages,
-
-        changedBy: req.user._id,
-
-        changedAt: new Date(),
-
-        reason: reasonForChange || "",
-      });
-
-      // --------------------------------------------------------
-      // UPDATE CURRENT VEHICLE
-      // --------------------------------------------------------
-
-      handover.vehicle.vehicleId = vehicle._id;
-
-      handover.vehicle.vehicleName = vehicle.vehicleName;
-
-      handover.vehicle.vehicleNumber = vehicle.vehicleNumber;
-
-      handover.vehicle.vehicleColor = vehicle.color || "";
-    }
-
-    // ==========================================================
-    // UPDATE DROP DATE / TIME
-    //
-    // This updates:
-    // 1. Handover dropDateTime
-    // 2. Handover numberOfDays
-    // 3. Extension bill history
-    // 4. Cumulative totalFare
-    // ==========================================================
-
-    if (dropDateTime !== undefined) {
-      const previousDropDateTime = new Date(handover.trip.dropDateTime);
-
-      const previousNumberOfDays = Number(handover.trip.numberOfDays) || 1;
-
-      const newDrop = new Date(dropDateTime);
-
-      // --------------------------------------------------------
-      // VALIDATE NEW DATE
-      // --------------------------------------------------------
-
-      if (Number.isNaN(newDrop.getTime())) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid drop date/time",
-        });
-      }
-
-      const dropChanged = previousDropDateTime.getTime() !== newDrop.getTime();
-
-      if (dropChanged) {
-        const pickup = new Date(handover.trip.pickupDateTime);
-
-        // ------------------------------------------------------
-        // VALIDATE PICKUP DATE
-        // ------------------------------------------------------
-
-        if (Number.isNaN(pickup.getTime())) {
-          return res.status(400).json({
-            success: false,
-            message: "Invalid pickup date/time",
-          });
-        }
-
-        // ------------------------------------------------------
-        // PREVENT DROP BEFORE PICKUP
-        // ------------------------------------------------------
-
-        if (newDrop.getTime() < pickup.getTime()) {
-          return res.status(400).json({
-            success: false,
-            message: "Drop date/time cannot be before pickup date/time",
-          });
-        }
-
-        // ------------------------------------------------------
-        // CALCULATE NEW RENTAL DAYS
-        // ------------------------------------------------------
-
-        const newNumberOfDays = Math.max(
-          1,
-          Math.ceil(
-            (newDrop.getTime() - pickup.getTime()) / (1000 * 60 * 60 * 24),
-          ),
-        );
-
-        const extraDays = newNumberOfDays - previousNumberOfDays;
-
-        const extensionAmount = Number(extensionPrice) || 0;
-
-        // ------------------------------------------------------
-        // UPDATE HANDOVER TRIP
-        // ------------------------------------------------------
-
-        handover.trip.dropDateTime = newDrop;
-
-        handover.trip.numberOfDays = newNumberOfDays;
-
-        // ------------------------------------------------------
-        // UPDATE CUMULATIVE TOTAL FARE
-        // ------------------------------------------------------
-
-        handover.payment.totalFare =
-          (Number(handover.payment.totalFare) || 0) + extensionAmount;
-
-        // ------------------------------------------------------
-        // CREATE EXTENSION BILL HISTORY
-        // ------------------------------------------------------
-
-        handover.extensionBills.push({
-          billNumber: handover.extensionBills.length + 1,
-
-          previousDropDateTime,
-
-          newDropDateTime: newDrop,
-
-          previousNumberOfDays,
-
-          newNumberOfDays,
-
-          extraDays,
-
-          extensionAmount,
-
-          amountCollected: Number(amountReceivedNow) || 0,
-
-          totalFareAfterThisBill: handover.payment.totalFare,
-
-          reason: reasonForChange || "",
-
-          createdBy: req.user._id,
-
-          createdAt: new Date(),
-        });
-      }
-    }
-
-    // ==========================================================
-    // UPDATE OTHER PAYMENT FIELDS
-    // ==========================================================
-
-    if (fastagCharges !== undefined) {
-      handover.payment.fastTagPayableAmount = Number(fastagCharges) || 0;
-    }
-
-    if (securityDeposit !== undefined) {
-      handover.payment.securityDeposit = Number(securityDeposit) || 0;
-    }
-
-    if (extraCharges !== undefined) {
-      handover.payment.extraCharges = Number(extraCharges) || 0;
-    }
-
-    if (discountAmount !== undefined) {
-      handover.payment.discountAmount = Number(discountAmount) || 0;
-    }
-
-    if (paymentMethod) {
-      handover.payment.paymentMethod = paymentMethod;
-    }
-
-    // ==========================================================
-    // GET PICKUP / DROP CHARGES
-    // ==========================================================
-
-    const pickupCharge =
-      Number(handover.payment.billSummary?.pickupCharge) || 0;
-
-    const dropCharge = Number(handover.payment.billSummary?.dropCharge) || 0;
-
-    // ==========================================================
-    // CALCULATE TOTAL AMOUNT
-    // ==========================================================
-
-    handover.payment.totalAmount = Math.max(
-      0,
-
-      (Number(handover.payment.totalFare) || 0) +
-        (Number(handover.payment.fastTagPayableAmount) || 0) +
-        pickupCharge +
-        dropCharge +
-        (Number(handover.payment.securityDeposit) || 0) +
-        (Number(handover.payment.extraCharges) || 0) -
-        (Number(handover.payment.discountAmount) || 0),
-    );
-
-    // ==========================================================
-    // PAYMENT RECEIVED NOW
-    // ==========================================================
-
-    if (amountReceivedNow !== undefined) {
-      const received = Number(amountReceivedNow) || 0;
-
-      handover.payment.amountReceivedNow =
-        (Number(handover.payment.amountReceivedNow) || 0) + received;
-
-      if (paymentMethod === "cash") {
-        handover.payment.paymentBreakdown.cash =
-          (Number(handover.payment.paymentBreakdown.cash) || 0) + received;
-      } else if (paymentMethod === "phonepe") {
-        handover.payment.paymentBreakdown.phonePe =
-          (Number(handover.payment.paymentBreakdown.phonePe) || 0) + received;
-
-        // Keep the latest set of UPI references from this update.
-        // FIX: sanitizedUpiLast4 is now an array — handover.payment.upiLast4
-        // must be typed [String] in the Handover schema for this to save
-        // correctly (see schema note below).
-        handover.payment.upiLast4 = sanitizedUpiLast4;
-      } else if (paymentMethod === "razorpay") {
-        handover.payment.paymentBreakdown.razorpay =
-          (Number(handover.payment.paymentBreakdown.razorpay) || 0) + received;
-      }
-    }
-
-    // ==========================================================
-    // CALCULATE TOTAL PAID
-    // ==========================================================
-
-    const totalPaidSoFar =
-      (Number(handover.payment.bookingAmountPaid) || 0) +
-      (Number(handover.payment.amountReceivedNow) || 0);
-
-    // ==========================================================
-    // UPDATE BILL SUMMARY
-    // ==========================================================
-
-    handover.payment.billSummary = {
-      totalFare: Number(handover.payment.totalFare) || 0,
-
-      fastTagPayable: Number(handover.payment.fastTagPayableAmount) || 0,
-
-      pickupCharge,
-
-      dropCharge,
-
-      securityDeposit: Number(handover.payment.securityDeposit) || 0,
-
-      extraCharges: Number(handover.payment.extraCharges) || 0,
-
-      discountAmount: Number(handover.payment.discountAmount) || 0,
-
-      totalAmount: handover.payment.totalAmount,
-
-      bookingAmountPaid: Number(handover.payment.bookingAmountPaid) || 0,
-
-      amountReceivedNow: Number(handover.payment.amountReceivedNow) || 0,
-
-      totalCollected: totalPaidSoFar,
-
-      balanceAmount: Math.max(0, handover.payment.totalAmount - totalPaidSoFar),
-    };
-
-    // ==========================================================
-    // UPDATE NOTES
-    // ==========================================================
-
-    if (reasonForChange?.trim()) {
-      const updateNote = `
-[Rental Updated - ${new Date().toLocaleString()}]
-Reason: ${reasonForChange}
-`;
-
-      handover.notes = `${handover.notes || ""}
-${updateNote}`
-        .trim()
-        .slice(-500);
-    }
-
-    // ==========================================================
-    // SYNC BOOKING
-    // ==========================================================
-
-    let bookingToSave = null;
-
-    if (handover.bookingId) {
-      const booking = await Booking.findById(handover.bookingId);
-
-      if (booking) {
-        // ------------------------------------------------------
-        // DROP DATE + TIME
-        // ------------------------------------------------------
-
-        const updatedDropDateTime = new Date(handover.trip.dropDateTime);
-
-        if (Number.isNaN(updatedDropDateTime.getTime())) {
-          return res.status(400).json({
-            success: false,
-            message: "Invalid drop date/time for booking",
-          });
-        }
-
-        // Booking.toDate
-        booking.toDate = updatedDropDateTime;
-
-        // Booking.dropTime
-        booking.dropTime = formatDropTime(updatedDropDateTime);
-
-        // Booking.totalDays
-        booking.totalDays = Math.max(
-          1,
-          Number(handover.trip.numberOfDays) || 1,
-        );
-
-        // ------------------------------------------------------
-        // SYNC VEHICLE
-        // ------------------------------------------------------
-
-        if (handover.vehicle) {
-          booking.vehicleId = handover.vehicle.vehicleId;
-
-          booking.vehicleName =
-            handover.vehicle.vehicleName || booking.vehicleName;
-
-          booking.vehicleNumber =
-            handover.vehicle.vehicleNumber || booking.vehicleNumber;
-
-          booking.vehicleColor =
-            handover.vehicle.vehicleColor || booking.vehicleColor;
-        }
-
-        // ------------------------------------------------------
-        // SYNC PAYMENT
-        // ------------------------------------------------------
-
-        booking.payment.vehicleRent = Number(handover.payment.totalFare) || 0;
-
-        booking.payment.fastagAmount =
-          Number(handover.payment.fastTagPayableAmount) || 0;
-
-        booking.payment.discountAmount =
-          Number(handover.payment.discountAmount) || 0;
-
-        booking.payment.securityDeposit =
-          Number(handover.payment.securityDeposit) || 0;
-
-        // ------------------------------------------------------
-        // BOOKING TOTAL
-        // ------------------------------------------------------
-
-        booking.payment.totalAmount = Math.max(
-          0,
-
-          (Number(booking.payment.vehicleRent) || 0) +
-            (Number(booking.payment.pickupCharge) || 0) +
-            (Number(booking.payment.dropCharge) || 0) +
-            (Number(booking.payment.fastagAmount) || 0),
-        );
-
-        bookingToSave = booking;
-      }
-    }
-
-    // ==========================================================
-    // SAVE HANDOVER
-    // A changed rental interval is saved under the booking-availability
-    // lock and re-checked against the rental vehicle's deactivation.
-    // ==========================================================
-
-    const saveRental = async (session) => {
-      if (bookingToSave) await bookingToSave.save({ session });
-      await handover.save({ session });
-    };
-
-    if (rentalIntervalChanged) {
-      await withVehicleAvailabilityLock(
-        handover.vehicle.vehicleId,
-        async (session, lockedVehicle) => {
-          assertBookableUntil(lockedVehicle, new Date(handover.trip.dropDateTime));
-          await saveRental(session);
-        },
-      );
-    } else {
-      await saveRental();
-    }
-
-    // ==========================================================
-    // PAYMENT HISTORY
-    // Create a separate payment record for every new payment
-    // received during rental extension/update.
-    // ==========================================================
-
-    const receivedAmount = Number(amountReceivedNow) || 0;
-
-    if (receivedAmount > 0) {
-      try {
-        // --------------------------------------------------------
-        // NORMALIZE PAYMENT METHOD
-        // --------------------------------------------------------
-
-        const finalPaymentMethod = paymentMethod || "cash";
-
-        // --------------------------------------------------------
-        // CREATE PAYMENT HISTORY
-        // --------------------------------------------------------
-
-        const paymentHistory = await PaymentHistory.create({
-          company: handover.company,
-
-          bookingId: handover.bookingId || null,
-
-          handoverId: handover._id,
-
-          // ------------------------------------------------------
-          // CUSTOMER
-          // ------------------------------------------------------
-
-          customer: {
-            fullName: handover.customer?.fullName || "",
-            mobileNumber: handover.customer?.mobileNumber || "",
-          },
-
-          // ------------------------------------------------------
-          // VEHICLE
-          // ------------------------------------------------------
-
-          vehicle: {
-            vehicleId: handover.vehicle?.vehicleId || null,
-            vehicleName: handover.vehicle?.vehicleName || "",
-            vehicleNumber: handover.vehicle?.vehicleNumber || "",
-          },
-
-          // ------------------------------------------------------
-          // BOOKING / RENTAL PERIOD
-          // IMPORTANT:
-          // Use the UPDATED handover dates so extension history
-          // contains the latest fromDate and toDate.
-          // ------------------------------------------------------
-
-          booking: {
-            fromDate: handover.trip?.pickupDateTime || null,
-
-            toDate: handover.trip?.dropDateTime || null,
-
-            bookingAmount: Number(handover.payment?.totalAmount) || 0,
-          },
-
-          // ------------------------------------------------------
-          // PAYMENT
-          // ------------------------------------------------------
-
-          amount: receivedAmount,
-
-          paymentMethod: finalPaymentMethod,
-
-          // PhonePe UPI reference(s)
-          upiLast4: finalPaymentMethod === "phonepe" ? sanitizedUpiLast4 : [],
-
-          // ------------------------------------------------------
-          // PAYMENT BREAKDOWN
-          // ------------------------------------------------------
-
-          paymentBreakdown: {
-            cash: finalPaymentMethod === "cash" ? receivedAmount : 0,
-
-            phonePe: finalPaymentMethod === "phonepe" ? receivedAmount : 0,
-
-            razorpay: finalPaymentMethod === "razorpay" ? receivedAmount : 0,
-          },
-
-          // ------------------------------------------------------
-          // PAYMENT TYPE
-          // ------------------------------------------------------
-
-          type: "extension",
-
-          // ------------------------------------------------------
-          // NOTE
-          // ------------------------------------------------------
-
-          note: reasonForChange?.trim()
-            ? `Rental extension payment - ${reasonForChange.trim()}`
-            : "Payment received during rental extension",
-
-          // ------------------------------------------------------
-          // CREATED BY
-          // ------------------------------------------------------
-
-          createdBy: req.user?._id || null,
-        });
-
-        // --------------------------------------------------------
-        // CONNECT PAYMENT HISTORY TO VEHICLE
-        // --------------------------------------------------------
-
-        const currentVehicleId = handover.vehicle?.vehicleId;
-
-        if (currentVehicleId && paymentHistory?._id) {
-          await Vehicle.findByIdAndUpdate(
-            currentVehicleId,
-            {
-              $push: {
-                payments: paymentHistory._id,
-              },
-            },
-            {
-              new: false,
-            },
-          );
-        }
-
-        console.log("Payment History Created:", paymentHistory._id.toString());
-      } catch (paymentHistoryError) {
-        // --------------------------------------------------------
-        // IMPORTANT:
-        // Do NOT silently hide this error.
-        // Rental update can continue, but we need the exact reason
-        // in the server logs.
-        // --------------------------------------------------------
-
-        console.error("PAYMENT HISTORY CREATION ERROR:", paymentHistoryError);
-
-        console.error(
-          "PAYMENT HISTORY ERROR MESSAGE:",
-          paymentHistoryError?.message,
-        );
-
-        // We don't throw here because the rental itself has already
-        // been updated successfully.
-      }
-    }
-    // ==========================================================
-    // SUCCESS RESPONSE
-    // ==========================================================
-
-    return res.status(200).json({
-      success: true,
-
-      message: "Rental updated successfully",
-
-      data: {
-        handover,
-
-        billSummary: buildBillSummaryResponse(handover),
-      },
-    });
+    const result = await commitRental(req.user, req.params.id, req.body, req.files, req.rentalPermissions, isActiveRentalRequest(req));
+    const message = result.unchanged ? "No rental changes to save" : result.replayed ? "Rental update already applied" : "Rental updated successfully";
+    if (isActiveRentalRequest(req)) return res.json({ success: true, message, data: { id: String(result.row._id), version: rentalVersion(result.row), replayed: result.replayed, unchanged: result.unchanged === true } });
+    const { rentalRequests, ...handover } = result.row;
+    return res.json({ success: true, message, data: { handover, billSummary: buildBillSummaryResponse(handover) } });
   } catch (error) {
-    if (sendVehicleAvailabilityError(res, error)) return;
-
-    console.error("UPDATE RENTAL ERROR:", error);
-
-    return res.status(500).json({
-      success: false,
-
-      message: error.message || "Failed to update rental",
-    });
+    if (!error.rentalOutcomeUnknown) await discardRentalUploads(req.files);
+    return next(error);
   }
 };
 

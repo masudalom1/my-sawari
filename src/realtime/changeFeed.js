@@ -211,6 +211,9 @@ export function topicsForWriteRequest(originalUrl) {
 
 export function trackWriteRequests(req, res, next) {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+  // Rental quotes are authenticated reads carried by POST. They must not
+  // invalidate caches or announce a rental/payment change on every keystroke.
+  if (req.method === "POST" && /^\/api\/v1\/handover\/rentals\/[^/]+\/quote\/?$/i.test(String(req.originalUrl).split("?")[0])) return next();
   const topics = topicsForWriteRequest(req.originalUrl);
   invalidate();
   res.on("finish", () => {

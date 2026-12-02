@@ -125,6 +125,14 @@ export const PERMISSION_MODULES = Object.freeze([
     actions: ["view"],
   },
   {
+    key: "activeRentals",
+    label: "Active Rentals",
+    href: "/active-rentals",
+    group: "Fleet Operations",
+    navigation: true,
+    actions: ["view", "edit", "collect"],
+  },
+  {
     key: "invoices",
     label: "Invoices",
     href: null,

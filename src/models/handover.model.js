@@ -6,6 +6,8 @@ const extensionBillSchema = new mongoose.Schema(
       type: Number,
       required: true,
     },
+    // Optional on historical bills; do not infer old reduction types.
+    billType: { type: String, enum: ["extension", "reduction"] },
 
     previousDropDateTime: { type: Date, required: true },
     newDropDateTime: { type: Date, required: true },
@@ -29,6 +31,14 @@ const extensionBillSchema = new mongoose.Schema(
       type: Number,
       default: 0,
       min: 0,
+    },
+
+    amountRefunded: { type: Number, min: 0 },
+    paymentBreakdown: {
+      cash: { type: Number, min: 0 },
+      phonePe: { type: Number, min: 0 },
+      gpay: { type: Number, min: 0 },
+      razorpay: { type: Number, min: 0 },
     },
 
     // Snapshot of totalFare right after this bill was applied, so
@@ -288,7 +298,13 @@ const handoverSchema = new mongoose.Schema(
       },
     },
 
+    // Keep these optional: a missing historical snapshot is not a recorded zero.
+    membershipDiscount: { type: Number, min: 0 },
+    sawariCashUsed: { type: Number, min: 0 },
+
     payment: {
+      membershipDiscount: { type: Number, min: 0 },
+      sawariCashUsed: { type: Number, min: 0 },
       fuelLevel: {
         type: Number,
         min: 0,
@@ -349,6 +365,13 @@ const handoverSchema = new mongoose.Schema(
         min: 0,
       },
 
+      refundedAmount: { type: Number, min: 0 },
+      refundDue: { type: Number, min: 0 },
+      refundBreakdown: {
+        cash: { type: Number, min: 0 },
+        phonePe: { type: Number, min: 0 },
+      },
+
       balanceAmount: {
         type: Number,
         default: 0,
@@ -362,6 +385,7 @@ const handoverSchema = new mongoose.Schema(
       },
 
       paymentBreakdown: {
+        gpay: { type: Number, min: 0 },
         cash: {
           type: Number,
           default: 0,
@@ -387,6 +411,13 @@ const handoverSchema = new mongoose.Schema(
         default: "pending",
       },
       billSummary: {
+        driverCharge: { type: Number, min: 0 },
+        membershipDiscount: { type: Number, min: 0 },
+        couponDiscount: { type: Number, min: 0 },
+        manualDiscount: { type: Number, min: 0 },
+        sawariCashUsed: { type: Number, min: 0 },
+        refundedAmount: { type: Number, min: 0 },
+        refundDue: { type: Number, min: 0 },
         totalFare: {
           type: Number,
           default: 0,
@@ -449,6 +480,10 @@ const handoverSchema = new mongoose.Schema(
       },
     },
     extensionBills: [extensionBillSchema],
+    // Bounded replay receipts, written only by rental updates. The version
+    // token also rejects stale retries after an older key leaves this window.
+    rentalRequests: { type: [new mongoose.Schema({ key: String, hash: String, at: Date, reason: { type: String, maxlength: 300 }, createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" } }, { _id: false })], default: undefined },
+    rentalRevision: { type: Number, min: 0 },
 
     notes: {
       type: String,
@@ -608,9 +643,20 @@ handoverSchema.pre("save", function () {
 
     const receivedNow = Number(this.payment.amountReceivedNow) || 0;
 
-    const totalPaid = bookingPaid + receivedNow;
+    // Refunds reduce money held; discount and wallet deductions are already
+    // reflected in totalAmount and must not be applied again here.
+    const refunded = Number(this.payment.refundedAmount ?? this.payment.billSummary?.refundedAmount ?? 0) || 0;
+    const totalPaid = bookingPaid + receivedNow - refunded;
 
     this.payment.balanceAmount = Math.max(0, totalAmount - totalPaid);
+    this.payment.refundDue = Math.max(0, totalPaid - totalAmount);
+
+    if (this.payment.billSummary) {
+      this.payment.billSummary.refundedAmount = refunded;
+      this.payment.billSummary.totalCollected = Math.max(0, totalPaid);
+      this.payment.billSummary.balanceAmount = this.payment.balanceAmount;
+      this.payment.billSummary.refundDue = this.payment.refundDue;
+    }
 
     if (this.payment.balanceAmount === 0) {
       this.payment.paymentStatus = "paid";
