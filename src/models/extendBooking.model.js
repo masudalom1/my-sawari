@@ -21,6 +21,14 @@ const extendBookingSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now },
   processedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
   processedAt: Date,
+  approval: {
+    type: new mongoose.Schema({
+      previousReturnAt: Date, newReturnAt: Date, additionalAmount: Number,
+      previousDays: Number, newDays: Number, previousTotalBill: Number, newTotalBill: Number,
+      handoverId: { type: mongoose.Schema.Types.ObjectId, ref: "Handover" },
+    }, { _id: false }),
+    default: undefined,
+  },
 }, { timestamps: true });
 
 export default mongoose.model("ExtendBooking", extendBookingSchema, "extend_booking");

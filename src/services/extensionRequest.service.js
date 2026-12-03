@@ -7,6 +7,7 @@ import User from "../models/user.model.js";
 import ApiError from "../utils/ApiError.js";
 import { fleetReadScope } from "./fleetReadScope.js";
 import { parseIndiaDate } from "../utils/indiaDateRange.js";
+import { approveExtension } from "./extensionApproval.service.js";
 
 const text = v => typeof v === "string" && v.trim() ? v.trim() : null;
 const number = v => typeof v === "number" && Number.isFinite(v) ? v : null;
@@ -58,7 +59,7 @@ function relationships(scope, admin) {
     { $lookup: { from: User.collection.name, localField: "processedBy", foreignField: "_id", as: "_processor", pipeline: [{ $match: scope.users }, { $project: { fullName: 1 } }] } },
     { $set: { _vehicle: { $arrayElemAt: ["$_vehicle", 0] }, _processor: { $arrayElemAt: ["$_processor", 0] }, _requested: { $ifNull: ["$requestedDropDate", "$newToDate"] } } },
     // Explicit projection: no identities, documents, wallet, bill or user data.
-    { $project: { bookingId: 1, status: 1, requestedDropDate: 1, requestedDropTime: 1, newToDate: 1, additionalDays: 1, additionalAmount: 1, reason: 1, rejectReason: 1, createdAt: 1, updatedAt: 1, processedAt: 1, _booking: 1, _handover: 1, _vehicle: 1, _processor: 1, _requested: 1 } },
+    { $project: { bookingId: 1, status: 1, requestedDropDate: 1, requestedDropTime: 1, newToDate: 1, additionalDays: 1, additionalAmount: 1, reason: 1, rejectReason: 1, createdAt: 1, updatedAt: 1, processedAt: 1, approval: 1, _booking: 1, _handover: 1, _vehicle: 1, _processor: 1, _requested: 1 } },
   ];
 }
 
@@ -79,8 +80,9 @@ function dto(row) {
     reason: text(row.reason), rejectReason: text(row.rejectReason),
     createdAt: date(row.createdAt), updatedAt: date(row.updatedAt), processedAt: date(row.processedAt),
     processedBy: row._processor ? { id: id(row._processor._id), name: text(row._processor.fullName) } : null,
+    approval: row.approval ? { previousReturnAt: date(row.approval.previousReturnAt), newReturnAt: date(row.approval.newReturnAt), additionalAmount: number(row.approval.additionalAmount), previousDays: number(row.approval.previousDays), newDays: number(row.approval.newDays), previousTotalBill: number(row.approval.previousTotalBill), newTotalBill: number(row.approval.newTotalBill) } : null,
     canDecide: row.status === "pending" && Boolean(b._id),
-    warnings: [!b._id && "The linked booking is unavailable; decisions are disabled.", !row._requested && "The requested return date was not recorded.", "Approval records the request decision only. Apply rental changes separately in Active Rentals."].filter(Boolean),
+    warnings: [!b._id && "The linked booking is unavailable; decisions are disabled.", !row._requested && "The requested return date was not recorded.", number(row.additionalAmount) === null && "The extension charge was not recorded; approval requires a confirmed charge."].filter(Boolean),
   };
 }
 
@@ -100,7 +102,7 @@ export async function extensionRequests(user, query = {}) {
     count: [{ $match: match }, ...search, { $count: "total" }],
   } }]);
   const total = result.count[0]?.total || 0, { _id, ...stats } = result.stats[0] || { total: 0, pending: 0, approved: 0, rejected: 0 };
-  return { success: true, data: result.rows.map(dto), stats, pagination: { page: f.page, limit: f.limit, total, pages: Math.max(1, Math.ceil(total / f.limit)), hasMore: f.page * f.limit < total }, meta: { scope: "global_authorized", timezone: "Asia/Kolkata", approvalEffect: "request_status_only" } };
+  return { success: true, data: result.rows.map(dto), stats, pagination: { page: f.page, limit: f.limit, total, pages: Math.max(1, Math.ceil(total / f.limit)), hasMore: f.page * f.limit < total }, meta: { scope: "global_authorized", timezone: "Asia/Kolkata", approvalEffect: "booking_and_rental_extension" } };
 }
 
 export async function extensionRequest(user, requestId) {
@@ -116,10 +118,11 @@ export async function decideExtensionRequest(user, requestId, body) {
   const rejectReason = typeof body?.rejectReason === "string" ? body.rejectReason.trim() : "";
   if (!["approved", "rejected"].includes(status)) throw new ApiError(400, "Status must be approved or rejected.");
   if (status === "rejected" && (!rejectReason || rejectReason.length > 1000)) throw new ApiError(400, "A rejection reason of 1–1000 characters is required.");
+  if (status === "approved") return approveExtension(user, requestId);
   const row = await extensionRequest(user, requestId);
   if (!row.canDecide) throw new ApiError(409, row.status !== "pending" ? "This request has already been processed." : "The linked booking is unavailable.");
-  // One-document decision, matching the supplied workflow. No financial or
-  // availability writes occur. A concurrent loser cannot send a notification.
+  // Rejection does not change the rental. Approval uses the encompassing
+  // booking/rental transaction above. Only the winning decision can notify.
   const updated = await ExtendBooking.findOneAndUpdate({ _id: oid(requestId), bookingId: oid(row.booking.id), status: "pending" }, { $set: { status, processedBy: user._id, processedAt: new Date(), rejectReason: status === "rejected" ? rejectReason : "" } }, { returnDocument: "after", runValidators: true }).lean();
   if (!updated) throw new ApiError(409, "This request has already been processed.");
   return updated;

@@ -9,6 +9,7 @@ import { formatBookingPaymentTime, validateBookingPaymentTime } from "../../shar
 import { validateNewBookingFields } from "../../shared/newBookingValidation.mjs";
 import { isBlockedByVehicleDeactivation, vehicleDeactivatedResponse } from "../../shared/vehicleDeactivation.mjs";
 import { assertBookableUntil, withVehicleAvailabilityLock } from "../services/vehicleAvailability.js";
+import { prepareBookingFareEdit, applyBookingFareEdit } from "../services/bookingFareEdit.js";
 import Lead from "../models/lead.model.js";
 import LeadHistory from "../models/leadHistory.model.js";
 import Booking from "../models/booking.model.js";
@@ -4199,15 +4200,7 @@ export const updateBooking = async (req, res, next) => {
     if (!booking) return fail("Booking not found.", 404);
     // Hydration defaults are useful for reads, but must not materialize a
     // missing legacy payment field/split during an unrelated booking edit.
-    Booking.schema.eachPath(path => {
-      if (path.startsWith("payment.") && booking.$isDefault(path)) booking.$ignore(path);
-    });
-    const originalFare = Object.fromEntries(["totalAmount", "vehicleRent", "pickupCharge", "dropCharge", "fastagAmount"].map(key => [key, Number(booking.payment?.[key]) || 0]));
-    booking.$locals.bookingPaymentSnapshot = {
-      paid: Number(booking.payment?.bookingAmountPaid) || 0,
-      security: Number(booking.payment?.securityDeposit) || 0,
-      collected: Number(booking.payment?.totalCollected) || 0,
-    };
+    const originalFare = prepareBookingFareEdit(booking);
     if (!["confirmed", "handover_pending"].includes(booking.status) || booking.handover) {
       return fail("Only bookings awaiting handover can be edited.", 409);
     }
@@ -4347,13 +4340,7 @@ export const updateBooking = async (req, res, next) => {
     if (booking.isModified("drop.charge")) {
       booking.payment.dropCharge = booking.pickupDropRequired && ["drop", "pickup_drop"].includes(booking.serviceType) ? booking.drop.charge : 0;
     }
-    const fareChanged = ["vehicleRent", "pickupCharge", "dropCharge", "fastagAmount"].some(key => booking.isModified(`payment.${key}`));
-    if (fareChanged) {
-      // Retain any unitemized historical fare. Changing an advance, deposit,
-      // discount, method or split must never replace the saved fare total.
-      const delta = ["vehicleRent", "pickupCharge", "dropCharge", "fastagAmount"].reduce((sum, key) => sum + Number(booking.payment[key] || 0) - originalFare[key], 0);
-      booking.payment.totalAmount = Math.round((originalFare.totalAmount + delta) * 100) / 100;
-    }
+    applyBookingFareEdit(booking, originalFare);
     await booking.validate();
     if (changedRange) {
       await withVehicleAvailabilityLock(vehicle._id, async (session, lockedVehicle) => {

@@ -39,7 +39,7 @@ export async function rentalRecord(user, handoverId, session = null) {
 
 // Super Admin may view every business, but an exchange still uses the selected
 // rental's business fleet. Historical staff-owned vehicles remain eligible.
-async function rentalCompanyScope(user, row, scope, session = null) {
+export async function rentalCompanyScope(user, row, scope, session = null) {
   if (user.role !== "SUPER_ADMIN") return scope;
   let company = row.company;
   if (!company) company = (await Vehicle.findById(row.vehicle?.vehicleId).select("company").session(session).lean())?.company;
@@ -55,7 +55,7 @@ async function rentalRelations(row, scope, session = null) {
   if (!vehicle) fail(409, "The recorded rental vehicle is unavailable for this account.");
   // company references the staff User who owns each record. Booking, Handover
   // and Vehicle can have different owners in the same authorized business.
-  const booking = row.bookingId ? await Booking.findOne({ ...scope.records, _id: row.bookingId, isDeleted: { $ne: true } }).session(session).lean() : null;
+  const booking = await Booking.findOne({ ...scope.records, ...(row.bookingId ? { _id: row.bookingId } : { handover: row._id }), isDeleted: { $ne: true } }).session(session).lean();
   if (row.bookingId && !booking) fail(409, "The associated booking is unavailable for this rental.");
   if (booking && (!["confirmed", "handover_pending", "vehicle_handover", "active"].includes(booking.status) || booking.vehicleReturn ||
     booking.handover && String(booking.handover) !== String(row._id) || String(booking.vehicleId) !== String(vehicle._id))) {
@@ -111,15 +111,19 @@ function checkActions(change, permissions) {
 
 // Availability is checked again while holding the same vehicle lock used by
 // booking creation and deactivation. The option list is only advisory.
-async function occupiedVehicles(start, end, row, scope, vehicleIds, session = null) {
+export async function occupiedVehicles(start, end, row, scope, vehicleIds, session = null) {
   if (!vehicleIds.length) return new Set();
   const ids = vehicleIds.map(value => new mongoose.Types.ObjectId(value));
+  const linkedBookingId = row.bookingId || (row._id && (await Booking.findOne({ ...scope.records, handover: row._id, isDeleted: { $ne: true } }).select("_id").session(session).lean())?._id);
   const day = 86400000;
-  const bookings = await Booking.find({ ...scope.records, vehicleId: { $in: ids }, isDeleted: { $ne: true }, status: { $nin: ["cancelled", "completed", "returned"] },
+  // Candidate vehicles are authorized before reaching this helper. Occupancy
+  // belongs to the physical vehicle: the unified booking calendar can reserve
+  // it under another staff/company owner. Return only busy IDs, never records.
+  const bookings = await Booking.find({ vehicleId: { $in: ids }, isDeleted: { $ne: true }, status: { $nin: ["cancelled", "completed", "returned"] },
     $or: [{ fromDate: { $lte: new Date(end + day) }, toDate: { $gte: new Date(start - day) } }, { fromDate: null }, { toDate: null }],
-    ...(row.bookingId ? { _id: { $ne: row.bookingId } } : {}) })
+    ...(linkedBookingId ? { _id: { $ne: linkedBookingId } } : {}) })
     .select("vehicleId fromDate toDate pickupTime dropTime").session(session).lean();
-  const rentals = await Handover.find({ ...scope.records, ...active, _id: { $ne: row._id }, "vehicle.vehicleId": { $in: ids }, $or: [{ "trip.pickupDateTime": { $lt: new Date(end) } }, { "trip.pickupDateTime": null }] }).select("vehicle.vehicleId trip").session(session).lean();
+  const rentals = await Handover.find({ ...active, ...(row._id ? { _id: { $ne: row._id } } : {}), "vehicle.vehicleId": { $in: ids }, $or: [{ "trip.pickupDateTime": { $lt: new Date(end) } }, { "trip.pickupDateTime": null }] }).select("vehicle.vehicleId trip").session(session).lean();
   // Same open-period overlap rule used by booking creation/edits. A job still
   // In Progress also blocks an overdue period until maintenance is completed.
   const maintenance = await Maintenance.find({ vehicle: { $in: ids }, isDeleted: { $ne: true }, status: { $nin: ["Completed", "Cancelled"] },
@@ -211,7 +215,7 @@ export async function discardRentalUploads(files) {
   await Promise.allSettled(uploaded.map(file => file.filename ? cloudinary.uploader.destroy(file.filename) : Promise.resolve()));
 }
 
-export async function commitRental(user, handoverId, input, files, permissions, website = false) {
+export async function commitRental(user, handoverId, input, files, permissions, website = false, transactionSession = null) {
   const change = changes(input); checkActions(change, permissions);
   if ((website || Number(change.amountReceivedNow) > 0) && (!change.expectedVersion || !change.requestId)) fail(400, "A rental version and stable request ID are required. Reload the rental before collecting payment.");
   const key = change.requestId || randomUUID();
@@ -219,10 +223,11 @@ export async function commitRental(user, handoverId, input, files, permissions, 
   const fingerprint = Object.fromEntries(Object.entries(change).filter(([key]) => !["requestId", "expectedVersion"].includes(key)).sort(([a], [b]) => a.localeCompare(b)));
   const hash = createHash("sha256").update(JSON.stringify(fingerprint)).digest("hex");
   let result;
-  await assertRentalTransactions();
+  if (!transactionSession) await assertRentalTransactions();
+  else if (!transactionSession.inTransaction()) fail(500, "Rental changes require an active database transaction.");
   const matched = update => { if (update.matchedCount !== 1) fail(409, "A required rental record changed. Reload the saved rental before continuing."); };
   try {
-    await Handover.db.transaction(async session => {
+    const save = async session => {
     // Check durable replay metadata before active eligibility, so a retry after
     // a return cannot collect again or falsely report that a saved update failed.
     const authorizedScope = await fleetReadScope(user, "Active rental", session);
@@ -328,7 +333,11 @@ export async function commitRental(user, handoverId, input, files, permissions, 
     const updated = await Handover.updateOne({ ...scope.records, ...active, _id: row._id }, { $set: set, $push: push }, { session, strict: false });
     if (updated.matchedCount !== 1) fail(409, "This rental is no longer active or available for your account.");
     result = { row: await Handover.findOne({ ...scope.records, _id: row._id }).session(session).lean(), quote, replayed: false };
-    }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" }, readPreference: "primary" });
+    };
+    // Extension approval owns the encompassing transaction, including its
+    // request decision. The registered Modify Rental route still owns its own.
+    if (transactionSession) await save(transactionSession);
+    else await Handover.db.transaction(save, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" }, readPreference: "primary" });
   } catch (error) {
     // Unknown commit results must be reconciled using the original key. Keep
     // exchange uploads intact: a committed rental may already reference them.

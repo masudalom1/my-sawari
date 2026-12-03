@@ -43,6 +43,7 @@ const TOPIC_BY_COLLECTION = {
   maintenances: "maintenances",
   paymenthistories: "payments",
   vehiclereturns: "returns",
+  extend_booking: "extensions",
   // Shared with the customer app and Operation App; not company-scoped, so
   // changes reach every dashboard (the event carries no membership data).
   memberships: "memberships",
