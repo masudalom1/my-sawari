@@ -43,6 +43,37 @@ const formatDateTime = (date) => {
   }).format(new Date(date));
 };
 
+// Existing mobile driver_task_assigned template; no customer message is sent.
+export const sendDriverAssignedMessage = async (task) => {
+  if (!isConfigured()) return { success: false, error: "WATI is not configured" };
+  const driver = task?.assignedTo, mobile = formatPhone(driver?.mobileNumber);
+  if (!mobile) return { success: false, error: "Invalid team member mobile number" };
+  const clean = value => String(value ?? "-").replace(/[\r\n\t]+/g, " ").trim().slice(0, 500) || "-";
+  const scheduled = task.scheduledAt && new Date(task.scheduledAt);
+  const dateOptions = { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric" };
+  const timeOptions = { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: true };
+  const params = {
+    driver_name: driver.fullName || "Team member", task_type: task.type === "pickup" ? "Pickup" : "Drop",
+    customer_name: task.customerName || "Customer", customer_mobile: task.mobileNumber || "Not available",
+    vehicle: [task.vehicleName, task.vehicleNumber].filter(Boolean).join(" - "),
+    location: [task.address, task.landmark && `Near ${task.landmark}`].filter(Boolean).join(", ") || "Not added",
+    reach_date: scheduled && Number.isFinite(+scheduled) ? new Intl.DateTimeFormat("en-IN", dateOptions).format(scheduled) : "-",
+    reach_time: scheduled && Number.isFinite(+scheduled) ? new Intl.DateTimeFormat("en-IN", timeOptions).format(scheduled) : "-",
+    booking_code: task.bookingCode || "-", map_link: task.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(task.address)}` : "-",
+  };
+  try {
+    const response = await axios.post(`${API_URL}/${TENANT_ID}/api/v2/sendTemplateMessage?whatsappNumber=${mobile}`, {
+      template_name: "driver_task_assigned", broadcast_name: `driver_task_${Date.now()}`,
+      parameters: Object.entries(params).map(([name, value]) => ({ name, value: clean(value) })),
+    }, { headers: { Authorization: `Bearer ${API_TOKEN}`, "Content-Type": "application/json" }, timeout: WATI_TIMEOUT_MS });
+    return failedResult(response.data) ? { success: false, error: "Assignment notification rejected" } : { success: true };
+  } catch {
+    // Provider errors can contain recipient numbers, URLs and credentials.
+    console.warn("WATI task assignment notification failed.");
+    return { success: false, error: "Assignment notification failed" };
+  }
+};
+
 export const sendBookingConfirmation = async ({
   customer,
   vehicle,

@@ -49,6 +49,8 @@ test("central registry defines unique stable permission keys", () => {
     "page.activeRentals.collect",
     "page.extensionRequests.view",
     "page.extensionRequests.edit",
+    "page.pickupDrop.view",
+    "page.pickupDrop.edit",
     "page.settings.view",
     "page.settings.create",
     "page.settings.edit",

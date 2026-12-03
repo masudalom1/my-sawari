@@ -27,6 +27,7 @@ import { trackWriteRequests } from "./realtime/changeFeed.js";
 import PaymentsHistory from "./routes/paymentHistory.js"
 import refundRequestRoutes from "./routes/refundRequest.routes.js";
 import extendBookingRoutes from "./routes/extendBooking.routes.js";
+import serviceTaskRoutes from "./routes/serviceTask.routes.js";
 import qrRoutes from "../src/routes/qrRoutes.js"
 import apiActivityLogRoutes from "./routes/apiActivityLog.routes.js";
 
@@ -178,6 +179,7 @@ app.use("/api/v1/dashboard", dashboardRoutes);
 app.use("/api/v1/dashboard/payments-history", PaymentsHistory);
 app.use("/api/v1/refund-requests", refundRequestRoutes);
 app.use("/api/v1/extend-booking", extendBookingRoutes);
+app.use("/api/v1/service", serviceTaskRoutes);
 app.use("/api/v1/qr", qrRoutes);
 app.use("/api/v1/activity-logs", apiActivityLogRoutes);
 // 404

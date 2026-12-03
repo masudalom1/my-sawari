@@ -141,6 +141,14 @@ export const PERMISSION_MODULES = Object.freeze([
     actions: ["view", "edit"],
   },
   {
+    key: "pickupDrop",
+    label: "Pickup & Drop",
+    href: "/pickup-drop",
+    group: "Fleet Operations",
+    navigation: true,
+    actions: ["view", "edit"],
+  },
+  {
     key: "invoices",
     label: "Invoices",
     href: null,

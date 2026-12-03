@@ -44,6 +44,7 @@ const TOPIC_BY_COLLECTION = {
   paymenthistories: "payments",
   vehiclereturns: "returns",
   extend_booking: "extensions",
+  servicetasks: "serviceTasks",
   // Shared with the customer app and Operation App; not company-scoped, so
   // changes reach every dashboard (the event carries no membership data).
   memberships: "memberships",
@@ -363,7 +364,10 @@ async function publishChange(change) {
   // Memberships and their customer/creator references are shared across apps.
   // Broadcast only an invalidation; each browser re-fetches through its permissions.
   if (topics.includes("memberships")) markChanged(["memberships"]);
-  const scopedTopics = topics.filter((topic) => topic !== "memberships");
+  // Task owners and assignees can be different staff in one business. Mobile
+  // writes must invalidate both dashboards; events contain no task records.
+  if (topics.includes("serviceTasks")) markChanged(["serviceTasks"]);
+  const scopedTopics = topics.filter((topic) => !["memberships", "serviceTasks"].includes(topic));
   if (scopedTopics.length) markChanged(scopedTopics, await companyIdForChange(change));
 }
 

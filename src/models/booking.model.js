@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { SERVICE_BOOKING_FIELDS, syncBookingServiceTasks } from "../services/bookingServiceTasks.js";
 
 const bookingSchema = new mongoose.Schema(
   {
@@ -522,6 +523,7 @@ const bookingSchema = new mongoose.Schema(
 );
 
 bookingSchema.pre("save", function () {
+  this.$locals.syncServiceTasks = this.isNew || SERVICE_BOOKING_FIELDS.some(field => this.isModified(field));
   if (this.payment) {
     // Keep supported flat aliases in sync without backfilling old documents.
     for (const [alias, field] of [
@@ -577,6 +579,10 @@ bookingSchema.pre("save", function () {
 // =========================
 // INDEXES
 // =========================
+
+bookingSchema.post("save", async function (booking) {
+  if (this.$locals.syncServiceTasks) await syncBookingServiceTasks(booking, this.$session());
+});
 
 bookingSchema.index({
   company: 1,
