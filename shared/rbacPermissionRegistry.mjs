@@ -133,6 +133,14 @@ export const PERMISSION_MODULES = Object.freeze([
     actions: ["view", "edit", "collect"],
   },
   {
+    key: "extensionRequests",
+    label: "Extension Requests",
+    href: "/extension-requests",
+    group: "Fleet Operations",
+    navigation: true,
+    actions: ["view", "edit"],
+  },
+  {
     key: "invoices",
     label: "Invoices",
     href: null,
