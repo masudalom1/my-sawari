@@ -5,7 +5,7 @@ import axios from "axios";
 // No .env, database or real WATI requests are used in these service tests.
 Object.assign(process.env, { WATI_API_URL: "https://wati.invalid", WATI_TENANT_ID: "test-tenant", WATI_API_TOKEN: "test-token" });
 const { sendBookingCreatedMessage, verifyBookingCreatedTemplate } = await import("../src/services/wati.service.js");
-const template = () => ({ elementName: "booking_confirmation_message", status: "APPROVED", language: { value: "en" },
+const template = () => ({ elementName: "booking_confirmation_messages", status: "APPROVED", language: { value: "en" },
   wabaId: "test-waba", wabaContextIds: ["test-context"], customParams: [], body: "Approved fixture",
   header: { typeString: "image", mediaHeaderId: "test-approved-media", headerParamMapping: null }, buttons: [] });
 const sender = () => ({ enabled: true, wabaId: "test-waba", wabaContextId: "test-context", phoneNumber: "919876500000" });
@@ -33,7 +33,7 @@ test("approved account template uses v2 documented fields and its matching sende
   assert.equal((await sendBookingCreatedMessage("9876500101")).success, true);
   assert.equal(posts.length, 1);
   assert.deepEqual(Object.keys(posts[0].body).sort(), ["broadcast_name", "channel_number", "parameters", "template_name"]);
-  assert.equal(posts[0].body.template_name, "booking_confirmation_message");
+  assert.equal(posts[0].body.template_name, "booking_confirmation_messages");
   assert.equal(posts[0].body.channel_number, "919876500000");
   assert.deepEqual(posts[0].body.parameters, []);
   assert.match(posts[0].body.broadcast_name, /^booking_created_\d+$/);
@@ -62,7 +62,7 @@ test("missing, pending or rejected exact templates never fall back to another me
     serve(templates);
     const result = await sendBookingCreatedMessage("9876500101");
     assert.equal(result.success, false);
-    assert.match(result.error, /WATI template configuration error: booking_confirmation_message/);
+    assert.match(result.error, /WATI template configuration error: booking_confirmation_messages/);
   }
   assert.equal(posts.length, 0);
   assert.ok(logs.some(line => line.includes("configuration error")));

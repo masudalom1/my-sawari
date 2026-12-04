@@ -22,15 +22,24 @@ const FAKE_ENV = {
   WATI_API_TOKEN: "test-token",
 };
 
-export async function startTestApp(envOverrides = {}, { monitorCommands = false } = {}) {
-  const replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 }, instanceOpts: [{ launchTimeout: 60000 }] });
+export async function startTestApp(
+  envOverrides = {},
+  { monitorCommands = false } = {},
+) {
+  const replSet = await MongoMemoryReplSet.create({
+    replSet: { count: 1 },
+    instanceOpts: [{ launchTimeout: 60000 }],
+  });
 
   Object.assign(process.env, FAKE_ENV, envOverrides, {
     MONGO_URI: replSet.getUri("mysawari_test"),
   });
 
   const { default: mongoose } = await import("mongoose");
-  await mongoose.connect(process.env.MONGO_URI, { autoIndex: false, monitorCommands });
+  await mongoose.connect(process.env.MONGO_URI, {
+    autoIndex: false,
+    monitorCommands,
+  });
 
   const watiCalls = await mockWati();
   const cloudinary = await mockCloudinary();
@@ -60,16 +69,38 @@ export async function mockWati() {
   const { default: axios } = await import("axios");
   const calls = [];
   axios.get = async (url) => {
-    if (url.endsWith("/api/v2/whatsapp/phoneNumbers")) return { data: [{
-      enabled: true, phoneNumber: "919876500000", wabaContextId: "test-waba-context",
-    }] };
-    if (!url.endsWith("/api/v1/getMessageTemplates")) throw new Error("Unexpected external GET in test");
-    return { data: { result: "success", messageTemplates: [{
-      elementName: "booking_confirmation_message", status: "APPROVED", language: { value: "en" },
-      wabaContextIds: ["test-waba-context"],
-      customParams: [], body: "Approved fixture", buttons: [],
-      header: { typeString: "image", mediaHeaderId: "test-approved-media" },
-    }] } };
+    if (url.endsWith("/api/v2/whatsapp/phoneNumbers"))
+      return {
+        data: [
+          {
+            enabled: true,
+            phoneNumber: "919876500000",
+            wabaContextId: "test-waba-context",
+          },
+        ],
+      };
+    if (!url.endsWith("/api/v1/getMessageTemplates"))
+      throw new Error("Unexpected external GET in test");
+    return {
+      data: {
+        result: "success",
+        messageTemplates: [
+          {
+            elementName: "booking_confirmation_messages",
+            status: "APPROVED",
+            language: { value: "en" },
+            wabaContextIds: ["test-waba-context"],
+            customParams: [],
+            body: "Approved fixture",
+            buttons: [],
+            header: {
+              typeString: "image",
+              mediaHeaderId: "test-approved-media",
+            },
+          },
+        ],
+      },
+    };
   };
   axios.post = async (url, payload, config) => {
     calls.push({ url, payload, config });
@@ -80,7 +111,8 @@ export async function mockWati() {
 
 // Cloudinary: multer-storage-cloudinary pipes each file into upload_stream().
 export async function mockCloudinary() {
-  const { default: cloudinary } = await import("../../src/config/cloudinary.js");
+  const { default: cloudinary } =
+    await import("../../src/config/cloudinary.js");
   const state = {
     fail: false,
     uploads: 0,
@@ -96,7 +128,8 @@ export async function mockCloudinary() {
       },
       final(next) {
         next();
-        if (state.fail) return callback(new Error("Cloudinary upload failed (mock)"));
+        if (state.fail)
+          return callback(new Error("Cloudinary upload failed (mock)"));
         state.uploads += 1;
         state.uploadOptions.push(opts);
         const id = opts.public_id || `mock-${state.uploads}`;
@@ -124,7 +157,8 @@ export function client(base, token) {
         ...(isForm ? {} : { "Content-Type": "application/json" }),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
+      body:
+        body === undefined ? undefined : isForm ? body : JSON.stringify(body),
     });
     const json = await res.json().catch(() => ({}));
     return { status: res.status, json, headers: res.headers };
@@ -150,9 +184,18 @@ export async function createUserAndLogin(
     role,
   });
 
-  const login = await client(base)("POST", "/auth/login", { emailOrMobile: email, password });
-  if (login.status !== 200) throw new Error(`login failed: ${login.status} ${login.json.message}`);
-  return { token: login.json.data.accessToken, user: login.json.data.user, email, password };
+  const login = await client(base)("POST", "/auth/login", {
+    emailOrMobile: email,
+    password,
+  });
+  if (login.status !== 200)
+    throw new Error(`login failed: ${login.status} ${login.json.message}`);
+  return {
+    token: login.json.data.accessToken,
+    user: login.json.data.user,
+    email,
+    password,
+  };
 }
 
 // YYYY-MM-DD, n days from today (UTC calendar, as createBookings validates).
@@ -163,6 +206,9 @@ export const dayFromToday = (n) => {
 };
 
 export const jpegBlob = () =>
-  new Blob([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])], {
-    type: "image/jpeg",
-  });
+  new Blob(
+    [Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])],
+    {
+      type: "image/jpeg",
+    },
+  );

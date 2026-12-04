@@ -73,7 +73,7 @@ test("confirmed New Booking sends the exact approved template to its saved mobil
     assert.ok(await PaymentHistory.exists({ bookingId: saved._id }), "the advance is committed too");
     assert.equal(new URL(url).searchParams.get("whatsappNumber"), "919197000101");
     assert.match(new URL(url).pathname, /\/api\/v2\/sendTemplateMessage$/);
-    assert.equal(payload.template_name, "booking_confirmation_message");
+    assert.equal(payload.template_name, "booking_confirmation_messages");
     assert.equal(payload.channel_number, "919876500000");
     assert.deepEqual(payload.parameters, []);
     assert.deepEqual(Object.keys(payload).sort(), ["broadcast_name", "channel_number", "parameters", "template_name"]);
