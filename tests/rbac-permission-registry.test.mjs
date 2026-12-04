@@ -40,6 +40,8 @@ test("central registry defines unique stable permission keys", () => {
     "page.memberships.revoke",
     "page.memberships.export",
     "page.trackExpenses.view",
+    "page.expense.view",
+    "page.expense.create",
     "page.appUsers.view",
     "page.vehicleManager.view",
     "page.vehicleReturns.view",
@@ -171,4 +173,16 @@ test("Fleet Manager exposes only its independently grantable view permission", (
       permission: "page.vehicleManager.view",
     },
   );
+});
+
+test("Expense is a separate Expenses module with its own view permission", () => {
+  const expense = PERMISSION_MODULES.find(({ key }) => key === "expense");
+  assert.deepEqual(
+    { label: expense.label, href: expense.href, group: expense.group, navigation: expense.navigation, actions: expense.actions, permission: PERMISSIONS.expense.view },
+    { label: "Expense", href: "/expense", group: "Expenses", navigation: true, actions: ["view", "create"], permission: "page.expense.view" },
+  );
+  // Monitoring stays where it was; the employee page does not reuse its grant.
+  const tracking = PERMISSION_MODULES.find(({ key }) => key === "trackExpenses");
+  assert.equal(tracking.group, "Payments");
+  assert.notEqual(PERMISSIONS.expense.view, PERMISSIONS.trackExpenses.view);
 });

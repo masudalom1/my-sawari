@@ -554,7 +554,10 @@ test("tracking reads and rejected mutation attempts issue no database write comm
     }
     for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
       for (const route of ["/expenses", "/expenses/meta", `/expenses/${requested._id}`, `/expenses/${requested._id}/approve`, `/expenses/${requested._id}/reject`, `/expenses/${transferred._id}/transfer`]) {
-        assert.equal((await viewer(method, route, { amount: 1, status: "transferred", approvedAmount: 1, method: "cash", confirmed: true })).status, 404);
+        // POST /expenses now exists for Expenses → Expense, guarded by its own
+        // Create grant: a Track Expenses viewer is refused (403), still with no write.
+        const expected = method === "POST" && route === "/expenses" ? 403 : 404;
+        assert.equal((await viewer(method, route, { amount: 1, status: "transferred", approvedAmount: 1, method: "cash", confirmed: true })).status, expected, `${method} ${route}`);
       }
     }
     assert.ok(commands.includes("find"), "The monitor must observe real database reads");

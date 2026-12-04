@@ -75,6 +75,18 @@ export const PERMISSION_MODULES = Object.freeze([
     actions: ["view"],
   },
   {
+    // The signed-in employee's own payment requests, wallet and collected
+    // cash. Separate from Track Expenses (monitoring) and finance approvals.
+    key: "expense",
+    label: "Expense",
+    href: "/expense",
+    group: "Expenses",
+    navigation: true,
+    // Create = send a payment request / record a wallet or cash expense,
+    // and add a missing category while doing so.
+    actions: ["view", "create"],
+  },
+  {
     key: "customers",
     label: "Customers",
     href: null,

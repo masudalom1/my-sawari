@@ -210,3 +210,28 @@ export const multerErrorHandler = (err, req, res, next) => {
 };
 
 export const singleImageUpload = upload.single("image");
+
+/* ==================================
+   EXPENSE UPLOAD (Expenses → Expense)
+   Optional UPI QR and bill/receipt photos for a payment request. Stored
+   as ordinary (public) images, like the mobile app's uploads: finance in
+   the app and Track Expenses open these URLs directly.
+================================== */
+
+export const expenseUpload = multer({
+  storage: new CloudinaryStorage({
+    cloudinary,
+    params: async () => ({
+      folder: "my-sawari/expenses",
+      allowed_formats: ["jpg", "jpeg", "png", "webp"],
+      public_id: randomUUID(),
+      overwrite: false,
+      resource_type: "image",
+    }),
+  }),
+  fileFilter: imageFileFilter,
+  limits: { fileSize: 10 * 1024 * 1024, files: 2 },
+}).fields([
+  { name: "qr", maxCount: 1 },
+  { name: "receipt", maxCount: 1 },
+]);

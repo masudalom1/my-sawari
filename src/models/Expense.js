@@ -17,8 +17,9 @@
 //            "cash"    → employee already paid from the customer cash they collected
 //                        (no payout, amount deducted at once from user.collectionStats.cash)
 //
-// Website integration: the supplied Expense schema is reused for reads.
-// Wallet models and money movement remain in the mobile backend.
+// Website integration: the supplied Expense, Wallet and WalletTransaction schemas
+// are reused as-is (same collections as the mobile backend). Auto-create and
+// auto-index stay off: the shared production indexes are owned by the mobile backend.
 //
 // Payout (where the money goes): UPI QR photo (Cloudinary) | UPI mobile no. | bank details | cash
 // Receipt: optional bill / receipt photo (Cloudinary)
@@ -141,6 +142,12 @@ const ENC_KEY = crypto
   .digest();
 
 function encrypt(plain) {
+  // Website guard: never store an account number under the development key in
+  // production (mobile finance could not decrypt it). The key itself is not
+  // changed or rotated here; set EXPENSE_ENC_KEY to the mobile backend's value.
+  if (!process.env.EXPENSE_ENC_KEY && process.env.NODE_ENV === "production") {
+    throw new Error("EXPENSE_ENC_KEY is not configured");
+  }
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", ENC_KEY, iv);
   const enc = Buffer.concat([cipher.update(String(plain), "utf8"), cipher.final()]);
@@ -297,7 +304,7 @@ const expenseSchema = new mongoose.Schema(
     transferredBy: personSchema,
     transferredAt: Date,
   },
-  { timestamps: true, autoCreate: false, autoIndex: false }, // Read-only website integration; preserve existing indexes.
+  { timestamps: true, autoCreate: false, autoIndex: false }, // createdAt = requestedAt; existing shared indexes are preserved.
 );
 
 // Lists are filtered by date + status + payTo
@@ -430,3 +437,99 @@ const Expense = mongoose.models.Expense || mongoose.model("Expense", expenseSche
 
 export default Expense;
 // ═════════════════════════════════════════════════════════════
+// WALLET  – company money given to staff in advance
+//   balance never goes below 0 (debits use an atomic { balance: { $gte: amount } } check)
+//   lifetime totals: credited (topup) · spent (expense) · refunded (refund) · deducted (taken back)
+// ═════════════════════════════════════════════════════════════
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+const walletSchema = new mongoose.Schema(
+  {
+    user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, unique: true },
+    userName: { type: String, trim: true },
+    balance: { type: Number, default: 0, min: [0, "Wallet balance can't be negative"] },
+    credited: { type: Number, default: 0 },
+    spent: { type: Number, default: 0 },
+    refunded: { type: Number, default: 0 },
+    deducted: { type: Number, default: 0 },
+    lastTopUp: { amount: Number, at: Date, by: String },
+    lastTxAt: Date,
+  },
+  { timestamps: true, autoCreate: false, autoIndex: false },
+);
+
+walletSchema.methods.toClient = function () {
+  return {
+    userId: this.user,
+    userName: this.userName,
+    balance: round2(this.balance),
+    credited: round2(this.credited),
+    spent: round2(this.spent - this.refunded), // net spent (refunds of rejected / cut expenses removed)
+    refunded: round2(this.refunded),
+    deducted: round2(this.deducted),
+    lastTopUp: this.lastTopUp?.at ? this.lastTopUp : null,
+    lastTxAt: this.lastTxAt ?? null,
+  };
+};
+
+export const Wallet = mongoose.models.Wallet || mongoose.model("Wallet", walletSchema);
+
+const walletTxSchema = new mongoose.Schema(
+  {
+    refNo: { type: String, unique: true, sparse: true }, // WAL-00001
+    user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+    userName: { type: String, trim: true },
+    type: { type: String, enum: WALLET_TX_TYPES, required: true, index: true },
+    amount: { type: Number, required: true, min: [0.01, "Amount must be more than 0"] },
+    balanceAfter: { type: Number }, // set right after the balance update
+    method: { type: String, enum: WALLET_METHODS }, // topup / deduct
+    ref: { type: String, trim: true, maxlength: 60 }, // UPI / UTR
+    note: { type: String, trim: true, maxlength: 200 },
+    expense: {
+      id: { type: mongoose.Schema.Types.ObjectId, ref: "Expense" },
+      refNo: String,
+      payeeName: String,
+    },
+    by: personSchema, // who did it (finance for topup / deduct, employee for expense)
+    clientRequestId: { type: String, trim: true }, // idempotency for topup / deduct
+  },
+  { timestamps: true, autoCreate: false, autoIndex: false },
+);
+walletTxSchema.index({ user: 1, createdAt: -1 });
+walletTxSchema.index({ createdAt: -1, type: 1 });
+walletTxSchema.index(
+  { user: 1, clientRequestId: 1 },
+  { unique: true, partialFilterExpression: { clientRequestId: { $type: "string" } } },
+);
+// one debit / one refund per expense – a retry can never take or give the money twice
+walletTxSchema.index(
+  { "expense.id": 1, type: 1 },
+  { unique: true, partialFilterExpression: { "expense.id": { $exists: true } } },
+);
+
+walletTxSchema.pre("save", async function () {
+  if (this.refNo) return;
+  const c = await ExpenseCounter.findOneAndUpdate({ _id: "wallet" }, { $inc: { seq: 1 } }, { new: true, upsert: true });
+  this.refNo = `WAL-${String(c.seq).padStart(5, "0")}`;
+});
+
+walletTxSchema.methods.toClient = function () {
+  return {
+    id: this._id,
+    refNo: this.refNo,
+    userId: this.user,
+    userName: this.userName,
+    type: this.type,
+    amount: round2(this.amount),
+    balanceAfter: this.balanceAfter != null ? round2(this.balanceAfter) : null,
+    method: this.method,
+    ref: this.ref,
+    note: this.note,
+    expense: this.expense?.id ? { id: this.expense.id, refNo: this.expense.refNo, payeeName: this.expense.payeeName } : null,
+    by: this.by?.name,
+    at: this.createdAt,
+  };
+};
+
+export const WalletTransaction =
+  mongoose.models.WalletTransaction || mongoose.model("WalletTransaction", walletTxSchema);

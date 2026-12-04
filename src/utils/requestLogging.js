@@ -26,7 +26,7 @@ export function safeRequestLogPath(req) {
   if (isReturnTrackingRequest(req)) return /\/details\//i.test(path) ? "/api/v1/vehicle-return/details/:handoverId" : "/api/v1/vehicle-return/dashboard";
   if (isExpenseRequest(req)) {
     const suffix = path.replace(/^\/api\/v1\/expenses\/?/i, "").replace(/\/$/, "").toLowerCase();
-    return !suffix ? "/api/v1/expenses" : ["meta", "summary"].includes(suffix) ? `/api/v1/expenses/${suffix}` : "/api/v1/expenses/:id";
+    return !suffix ? "/api/v1/expenses" : ["meta", "summary", "my", "my/payout", "categories", "wallet/me", "wallet/me/transactions", "vehicles"].includes(suffix) ? `/api/v1/expenses/${suffix}` : "/api/v1/expenses/:id";
   }
   if (!isMembershipRequest(req)) return path;
   const suffix = path.replace(/^\/api\/v1\/memberships\/?/i, "").replace(/\/$/, "").toLowerCase();
