@@ -61,7 +61,8 @@ const ALL_TOPICS = [
       .map(([, topic]) => topic),
   ),
 ];
-const RESYNC_TOPICS = [...new Set([...ALL_TOPICS, "permissions"])];
+// Expenses have no company field; scoped API writes signal their own topic.
+const RESYNC_TOPICS = [...new Set([...ALL_TOPICS, "expenses", "permissions"])];
 const SERVER_ONLY_TOPICS = new Set(["users"]);
 const PERMISSION_USER_FIELDS = new Set([
   "accountStatus",
@@ -193,9 +194,11 @@ export function markChanged(topics = ALL_TOPICS, companyId = null) {
 // ---------- Write-request tracking ----------
 // Always invalidates the cache around writes handled here (so the client that
 // made the change reads its own write immediately, without waiting for the
-// change stream). Only emits browser events when no change stream is running.
+// change stream). Browser events normally come from that stream; expense API
+// writes also signal their authenticated room because they have no company field.
 // Failed requests (4xx/5xx) never produce an event.
 export function topicsForWriteRequest(originalUrl) {
+  if (/^\/api\/v1\/expenses(?:[/?]|$)/.test(originalUrl)) return ["expenses"];
   const isAccountWrite = ACCOUNT_WRITE_PREFIXES.some((p) =>
     originalUrl.startsWith(p),
   );
@@ -220,7 +223,10 @@ export function trackWriteRequests(req, res, next) {
   invalidate();
   res.on("finish", () => {
     if (res.statusCode >= 400) return;
-    if (mode === "changeStream") invalidate();
+    // Expense ownership uses audited User relationships, not a document company
+    // field, so its successful API writes signal the existing authenticated room
+    // even while the stream watches other collections. No payout data is emitted.
+    if (mode === "changeStream" && !topics.includes("expenses")) invalidate();
     else markChanged(topics, companyIdForUser(req.user));
   });
   next();

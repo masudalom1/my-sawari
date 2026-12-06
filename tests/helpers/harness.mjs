@@ -17,6 +17,7 @@ const FAKE_ENV = {
   CLOUDINARY_CLOUD_NAME: "test-cloud",
   CLOUDINARY_API_KEY: "test-key",
   CLOUDINARY_API_SECRET: "test-secret",
+  EXPENSE_ENC_KEY: "",
   WATI_API_URL: "https://wati.invalid",
   WATI_TENANT_ID: "test-tenant",
   WATI_API_TOKEN: "test-token",
@@ -119,6 +120,7 @@ export async function mockCloudinary() {
     uploadOptions: [],
     uploadedPublicIds: [],
     destroyed: [],
+    destroyOptions: [],
   };
 
   cloudinary.uploader.upload_stream = (opts, callback) =>
@@ -132,16 +134,18 @@ export async function mockCloudinary() {
           return callback(new Error("Cloudinary upload failed (mock)"));
         state.uploads += 1;
         state.uploadOptions.push(opts);
-        const id = opts.public_id || `mock-${state.uploads}`;
+        const isExpense = opts.folder?.startsWith("my-sawari/expenses/");
+        const id = (isExpense ? `${opts.folder}/` : "") + (opts.public_id || `mock-${state.uploads}`);
         state.uploadedPublicIds.push(id);
         callback(undefined, {
-          secure_url: `https://res.cloudinary.com/test-cloud/image/upload/${id}.jpg`,
+          secure_url: `https://res.cloudinary.com/test-cloud/image/${isExpense ? opts.type || "upload" : "upload"}/${id}.jpg`,
           public_id: id,
         });
       },
     });
   cloudinary.uploader.destroy = (id, options, callback) => {
     state.destroyed.push(id);
+    state.destroyOptions.push(options);
     callback?.(undefined, { result: "ok" });
   };
 

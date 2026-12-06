@@ -15,6 +15,8 @@ before(async () => {
   admin = client(ctx.base, superAdmin.token);
   const staff = await createUserAndLogin(ctx.base, { role: "FINANCE_EXECUTIVE", businessName: "Expense Tenant" });
   owner = await User.findOne({ email: staff.email });
+  await User.collection.updateOne({ _id:owner._id },{ $set:{ createdAt:new Date("2000-01-01T00:00:00Z") } });
+  await ctx.mongoose.model("RbacAuditLog").create({ businessName:owner.businessName, actor:owner._id, action:"user.created", targetType:"user", targetUser:owner._id, changes:{}, createdAt:new Date("2000-01-01T00:00:01Z") });
   await User.updateOne({ _id: owner._id }, { $set: { fullName: "Expense Requester" } });
   await RolePermission.create({ businessName: "Expense Tenant", role: "FINANCE_EXECUTIVE", permissions: { "page.trackExpenses.view": true }, updatedBy: owner._id });
   viewer = client(ctx.base, staff.token);
@@ -182,7 +184,7 @@ test("bank accounts stay masked and response projections exclude private storage
   const detail = await viewer("GET", `/expenses/${requested._id}`);
   assert.equal(detail.json.data.payout.accountNumber, "••••1234");
   assert.equal(detail.json.data.payout.holderName, "Test holder");
-  assert.equal(detail.json.data.receipt.url, "https://example.test/receipt.pdf");
+  assert.equal(detail.json.data.receipt.url, `/expenses/${requested._id}/attachments/receipt`);
   assert.equal(detail.json.data.requester.role, "FINANCE_EXECUTIVE");
   const serialized = JSON.stringify(detail.json);
   for (const secret of ["do-not-return-encrypted-value", "accountNumberEnc", "private-public-id", "password", "permissionOverrides"]) assert.ok(!serialized.includes(secret));
@@ -243,7 +245,7 @@ test("complete detail reads preserve workflow fields and mask UPI numbers on the
       assert.equal(data.note, base.note);
       for (const secret of ["9876543210", "123456789012", "private-encrypted-bank", "accountNumberEnc", "private-receipt-id"]) assert.ok(!JSON.stringify(result.json).includes(secret));
     }
-    assert.equal(results[0].payout.qrUri, rows[0].payout.qrUrl);
+    assert.equal(results[0].payout.qrUri, null,"monitoring permission cannot reveal payout QR data");
     assert.equal(results[0].vehicle.id, null);
     assert.equal(results[0].vehicle.number, "AS02LEGACY");
     assert.equal(results[1].payout.mobile, "••••3210");
@@ -418,7 +420,7 @@ test("metadata and static summary routes are read-only and tenant scoped", async
   assert.equal(summary.json.data.scope, "filtered_all_statuses");
   assert.equal(summary.json.data.rejected.amount, 200);
   for (const method of ["POST", "PATCH", "DELETE"]) {
-    assert.equal((await viewer(method, `/expenses/${requested._id}/approve`, {})).status, 404);
+    assert.equal((await viewer(method, `/expenses/${requested._id}/approve`, {})).status, method === "PATCH" ? 403 : 404);
   }
   assert.equal((await viewer("GET", `/expenses/${requested._id}`)).json.data.status, "requested");
 });
@@ -556,7 +558,7 @@ test("tracking reads and rejected mutation attempts issue no database write comm
       for (const route of ["/expenses", "/expenses/meta", `/expenses/${requested._id}`, `/expenses/${requested._id}/approve`, `/expenses/${requested._id}/reject`, `/expenses/${transferred._id}/transfer`]) {
         // POST /expenses now exists for Expenses → Expense, guarded by its own
         // Create grant: a Track Expenses viewer is refused (403), still with no write.
-        const expected = method === "POST" && route === "/expenses" ? 403 : 404;
+        const expected = method === "POST" && route === "/expenses" || method === "PATCH" && /\/(approve|reject|transfer)$/.test(route) ? 403 : 404;
         assert.equal((await viewer(method, route, { amount: 1, status: "transferred", approvedAmount: 1, method: "cash", confirmed: true })).status, expected, `${method} ${route}`);
       }
     }

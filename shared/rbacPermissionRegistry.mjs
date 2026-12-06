@@ -87,6 +87,14 @@ export const PERMISSION_MODULES = Object.freeze([
     actions: ["view", "create"],
   },
   {
+    key: "teamExpense",
+    label: "Team Expense",
+    href: "/team-expense",
+    group: "Expenses",
+    navigation: true,
+    actions: ["view", "approve", "reject", "transfer", "manageWallet"],
+  },
+  {
     key: "customers",
     label: "Customers",
     href: null,
@@ -225,6 +233,10 @@ export const PERMISSION_ACTIONS = Object.freeze({
     label: "Revoke",
     description: "End an active membership early",
   },
+  approve: { key: "approve", label: "Approve expenses", description: "Approve full or partial team expense amounts" },
+  reject: { key: "reject", label: "Reject expenses", description: "Reject team expense requests" },
+  transfer: { key: "transfer", label: "Record transfers", description: "View payout details and record completed expense transfers" },
+  manageWallet: { key: "manageWallet", label: "Manage staff wallets", description: "Record money added to or taken back from staff wallets" },
   manageAccess: {
     key: "manageAccess",
     label: "Manage access",

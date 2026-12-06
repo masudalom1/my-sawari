@@ -136,6 +136,8 @@ if (!process.env.EXPENSE_ENC_KEY && process.env.NODE_ENV === "production") {
   // eslint-disable-next-line no-console
   console.warn("⚠️  EXPENSE_ENC_KEY is not set – bank account numbers are not safely encrypted!");
 }
+const configuredExpenseKey = process.env.EXPENSE_ENC_KEY;
+export const expenseEncryptionAvailable = () => Boolean(configuredExpenseKey && configuredExpenseKey !== "dev-only-expense-key-change-me" && process.env.EXPENSE_ENC_KEY === configuredExpenseKey);
 const ENC_KEY = crypto
   .createHash("sha256")
   .update(process.env.EXPENSE_ENC_KEY || "dev-only-expense-key-change-me")
@@ -349,7 +351,7 @@ expenseSchema.pre("save", async function () {
   const c = await ExpenseCounter.findOneAndUpdate(
     { _id: "expense" },
     { $inc: { seq: 1 } },
-    { new: true, upsert: true },
+    { new: true, upsert: true, session: this.$session() },
   );
   this.refNo = `EXP-${String(c.seq).padStart(5, "0")}`;
 });
@@ -509,7 +511,7 @@ walletTxSchema.index(
 
 walletTxSchema.pre("save", async function () {
   if (this.refNo) return;
-  const c = await ExpenseCounter.findOneAndUpdate({ _id: "wallet" }, { $inc: { seq: 1 } }, { new: true, upsert: true });
+  const c = await ExpenseCounter.findOneAndUpdate({ _id: "wallet" }, { $inc: { seq: 1 } }, { new: true, upsert: true, session: this.$session() });
   this.refNo = `WAL-${String(c.seq).padStart(5, "0")}`;
 });
 

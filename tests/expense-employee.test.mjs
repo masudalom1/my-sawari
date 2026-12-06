@@ -21,7 +21,7 @@ const form = (fields, files = {}) => {
 const cashOf = async id => (await User.collection.findOne({ _id: id })).collectionStats?.cash?.amount;
 
 before(async () => {
-  ctx = await startTestApp();
+  ctx = await startTestApp({ EXPENSE_ENC_KEY: "test-shared-key" });
   ({ default: Expense, Wallet, WalletTransaction } = await import("../src/models/Expense.js"));
   ({ default: User } = await import("../src/models/user.model.js"));
   ({ default: Vehicle } = await import("../src/models/vehicle.model.js"));
@@ -30,6 +30,7 @@ before(async () => {
   const login = async (role, permissions) => {
     const account = await createUserAndLogin(ctx.base, { role, businessName: TENANT });
     const user = await User.findOne({ email: account.email });
+    await ctx.mongoose.model("RbacAuditLog").create({ businessName:TENANT, actor:user._id, action:"user.created", targetType:"user", targetUser:user._id, changes:{} });
     if (permissions) await RolePermission.findOneAndUpdate({ businessName: TENANT, role }, { $set: { permissions, updatedBy: user._id } }, { upsert: true });
     return { api: client(ctx.base, account.token), user };
   };
@@ -57,12 +58,11 @@ test("employee routes use their own grants; static paths are never captured by /
   // Track Expenses list and summary stay tracking-only.
   assert.equal((await employee("GET", "/expenses")).status, 403);
   assert.equal((await employee("GET", "/expenses/summary")).status, 403);
-  // Finance actions are not website routes.
+  // New team finance routes require a separate grant; unsupported methods remain absent.
   for (const path of ["/expenses/wallet/topup", "/expenses/wallet/deduct", "/expenses/abc/approve"]) {
-    assert.equal((await employee("POST", path, { amount: 1 })).status, 404, path);
+    assert.equal((await employee("POST", path, { amount: 1 })).status, path.endsWith("approve") ? 404 : 403, path);
   }
-  // There is no team list: /team is just an invalid expense id.
-  assert.equal((await employee("GET", "/expenses/team")).status, 400);
+  assert.equal((await employee("GET", "/expenses/team")).status, 403);
 });
 
 test("metadata returns the supplied form fields and the signed-in employee", async () => {
@@ -77,7 +77,7 @@ test("metadata returns the supplied form fields and the signed-in employee", asy
   assert.deepEqual(meta.sources, ["request", "wallet", "cash"]);
   for (const key of ["categories", "categoryList", "mainCategories", "payTo", "payeeTypes", "payoutMethods", "transferMethods"]) assert.ok(Array.isArray(meta[key]), key);
   assert.equal(meta.canManage, false);
-  assert.equal(meta.bankPayoutAvailable, false, "EXPENSE_ENC_KEY is not configured in tests");
+  assert.equal(meta.bankPayoutAvailable, true, "the fake shared key is configured before the model loads");
   assert.equal((await denied("GET", "/expenses/meta")).status, 403);
 });
 
@@ -126,6 +126,7 @@ test("field-wise validation messages match the supplied controller", async () =>
 
 test("bank transfer is refused until the shared encryption key is configured", async () => {
   const bank = request({ payout: { method: "bank", accountNumber: "50200012345678", confirmAccount: "50200012345678", ifsc: "HDFC0001234", holderName: "Test Employee" } });
+  delete process.env.EXPENSE_ENC_KEY;
   const refused = await employee("POST", "/expenses", bank);
   assert.equal(refused.status, 400);
   assert.match(refused.json.errors.method, /website/);
@@ -140,7 +141,7 @@ test("bank transfer is refused until the shared encryption key is configured", a
     const last = await employee("GET", "/expenses/my/payout");
     assert.equal(last.json.data.method, "bank");
     assert.equal(last.json.data.accountNumber, "••••5678");
-  } finally { delete process.env.EXPENSE_ENC_KEY; }
+  } finally { process.env.EXPENSE_ENC_KEY = "test-shared-key"; }
 });
 
 test("maintenance needs a vehicle and stores its snapshot", async () => {
@@ -202,9 +203,16 @@ test("multipart uploads keep the QR and receipt, and failed requests delete them
   const fields = { ...request({ clientRequestId: "qr-1" }), payout: { method: "upi_qr", holderName: "Test Employee" } };
   const created = await employee("POST", "/expenses", form(fields, { qr: jpegBlob(), receipt: jpegBlob() }));
   assert.equal(created.status, 201, JSON.stringify(created.json));
-  assert.match(created.json.data.payout.qrUri, /^https:\/\/res\.cloudinary\.com\//);
-  assert.match(created.json.data.receipt.url, /^https:\/\/res\.cloudinary\.com\//);
-  assert.ok(ctx.cloudinary.uploadOptions.slice(-2).every(options => options.folder === "my-sawari/expenses"));
+  assert.equal(created.json.data.payout.qrUri, `/expenses/${created.json.data.id}/attachments/qr`);
+  assert.equal(created.json.data.receipt.url, `/expenses/${created.json.data.id}/attachments/receipt`);
+  assert.ok(ctx.cloudinary.uploadOptions.slice(-2).every(options => options.folder === `my-sawari/expenses/${employeeUser.id}` && options.type === "authenticated"));
+  const countBefore=await Expense.countDocuments(),removedBefore=ctx.cloudinary.destroyed.length;
+  const excess=form({...fields,clientRequestId:"excess-files"},{qr:jpegBlob(),receipt:jpegBlob()});
+  excess.append("receipt",jpegBlob(),"extra.jpg");
+  assert.equal((await employee("POST","/expenses",excess)).status,400);
+  assert.equal(await Expense.countDocuments(),countBefore);
+  assert.ok(ctx.cloudinary.destroyed.length>removedBefore);
+  assert.ok(ctx.cloudinary.destroyOptions.slice(removedBefore).every(options=>options.type==="authenticated"),"multer cleanup must remove the authenticated originals");
   const destroyedBefore = ctx.cloudinary.destroyed.length;
   const failed = await employee("POST", "/expenses", form({ ...fields, clientRequestId: "qr-2", note: "" }, { qr: jpegBlob(), receipt: jpegBlob() }));
   assert.equal(failed.status, 400);

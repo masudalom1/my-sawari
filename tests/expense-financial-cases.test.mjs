@@ -26,7 +26,7 @@ const txCount = () => WalletTransaction.countDocuments({ user: user._id });
 const setWallet = value => Wallet.collection.updateOne({ user: user._id }, { $set: { balance: value, credited: value, spent: 0, refunded: 0, deducted: 0 } }, { upsert: true });
 
 before(async () => {
-  ctx = await startTestApp();
+  ctx = await startTestApp({ EXPENSE_ENC_KEY: "phase-11-test-only-key" });
   ({ default: Expense, Wallet, WalletTransaction } = await import("../src/models/Expense.js"));
   ({ default: User } = await import("../src/models/user.model.js"));
   ({ default: RolePermission } = await import("../src/models/rolePermission.model.js"));
@@ -77,10 +77,10 @@ test("B — a ₹700 wallet expense from ₹5,000 leaves ₹4,300 with one linke
   assert.deepEqual([wallet.balance, wallet.spent], [4300, 700]);
 });
 
-test("C / D — partial approval and rejection refunds are mobile-backend finance actions, not website routes", async () => {
+test("C / D — personal expense grants cannot invoke team approvals, refunds or wallet movements", async () => {
   const stored = await Expense.findOne({ clientRequestId: "case-b" }).lean();
   for (const [method, path] of [["POST", `/expenses/${stored._id}/approve`], ["POST", `/expenses/${stored._id}/reject`], ["PATCH", `/expenses/${stored._id}`], ["POST", `/expenses/${stored._id}/transfer`], ["POST", "/expenses/wallet/topup"], ["POST", "/expenses/wallet/deduct"]]) {
-    assert.equal((await api(method, path, { approvedAmount: 500, reason: "x", amount: 1 })).status, 404, `${method} ${path}`);
+    assert.equal((await api(method, path, { approvedAmount: 500, reason: "x", amount: 1 })).status, path.startsWith("/expenses/wallet/") ? 403 : 404, `${method} ${path}`);
   }
   assert.equal(await balance(), 4300, "nothing was refunded or deducted by those calls");
   assert.equal((await Expense.findById(stored._id).lean()).status, "requested");

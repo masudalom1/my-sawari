@@ -259,6 +259,25 @@ test("failed mutations emit nothing", async () => {
   assert.equal(events.length, 0);
 });
 
+test("expense decisions notify their authenticated room after commit even with change streams active",async()=>{
+  const {default:Expense}=await import('../src/models/Expense.js');
+  const requester=await createUserAndLogin(ctx.base,{role:'FIELD_EXECUTIVE'});
+  const doc=await Expense.create({refNo:'EXP-REALTIME-REJECT',requestedBy:requester.user.id,requestedByName:'Staff',category:'miscellaneous',mainCategory:'others',amount:25.5,note:'Actual invoice',permissionFrom:{name:'Finance'},source:'request',payTo:'self',payout:{method:'cash',holderName:'Staff'},expenseAt:new Date()});
+  await sleep(1700);
+  assert.ok(realtime.isChangeStreamActive());
+  assert.deepEqual(realtime.topicsForWriteRequest(`/api/v1/expenses/${doc.id}/reject`),['expenses']);
+  assert.equal(realtime.topicsForWriteRequest('/api/v1/vehicles/test').includes('expenses'),false,'unrelated mutations should not refresh expense pages');
+  const failed=await collect(socket,650,async()=>assert.equal((await client(ctx.base,admin.token)('PATCH',`/expenses/${doc.id}/reject`,{reason:'x'})).status,400));
+  assert.equal(failed.length,0);
+  const changed=nextChange(socket,'expenses');
+  const response=await client(ctx.base,admin.token)('PATCH',`/expenses/${doc.id}/reject`,{reason:'Duplicate request'});
+  assert.equal(response.status,200,JSON.stringify(response.json));
+  const event=await changed;
+  assert.deepEqual(event.topics,['expenses']);assert.equal(event.companyId,admin.user.id);
+  assert.deepEqual(Object.keys(event).sort(),['at','companyId','seq','topics']);
+  assert.equal((await Expense.findById(doc.id)).status,'rejected');
+});
+
 test("an aborted transaction emits nothing; a committed one emits once", async () => {
   const vehicle = await newVehicle();
   const doc = () => ({

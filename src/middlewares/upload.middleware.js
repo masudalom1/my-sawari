@@ -214,21 +214,27 @@ export const singleImageUpload = upload.single("image");
 /* ==================================
    EXPENSE UPLOAD (Expenses → Expense)
    Optional UPI QR and bill/receipt photos for a payment request. Stored
-   as ordinary (public) images, like the mobile app's uploads: finance in
-   the app and Track Expenses open these URLs directly.
+   as authenticated assets. Authorized clients use the expense
+   attachment operation; storage URLs are not returned in expense responses.
 ================================== */
 
-export const expenseUpload = multer({
-  storage: new CloudinaryStorage({
-    cloudinary,
-    params: async () => ({
-      folder: "my-sawari/expenses",
-      allowed_formats: ["jpg", "jpeg", "png", "webp"],
-      public_id: randomUUID(),
-      overwrite: false,
-      resource_type: "image",
-    }),
+const expenseStorage = new CloudinaryStorage({
+  cloudinary,
+  params: async req => ({
+    folder: `my-sawari/expenses/${req.user._id}`,
+    type: "authenticated",
+    allowed_formats: ["jpg", "jpeg", "png", "webp"],
+    public_id: randomUUID(),
+    overwrite: false,
+    resource_type: "image",
   }),
+});
+// The adapter defaults removal to public uploads. Failed authenticated uploads
+// must be removed with the matching delivery type, including multer failures.
+expenseStorage._removeFile = (_req, file, callback) => cloudinary.uploader.destroy(file.filename, { resource_type: "image", type: "authenticated", invalidate: true }, callback);
+
+export const expenseUpload = multer({
+  storage: expenseStorage,
   fileFilter: imageFileFilter,
   limits: { fileSize: 10 * 1024 * 1024, files: 2 },
 }).fields([

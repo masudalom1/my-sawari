@@ -2,7 +2,7 @@
 // Track Expenses (page.trackExpenses.view): read-only list, summary, meta, details.
 // Expenses → Expense (page.expense.*): the signed-in employee's own requests,
 // wallet and collected cash — see the second half of this file.
-// Finance approval / transfer and wallet top-up / deduction are not website routes.
+// Expenses -> Team Expense: scoped finance approvals, transfers and staff wallets.
 import mongoose from "mongoose";
 import cloudinary from "../config/cloudinary.js";
 import Expense, { CATEGORIES, CATEGORY_LIST, CATEGORY_TO_MAIN, MAIN_CATEGORIES, MAIN_CATEGORY_KEYS, PERMISSION_GIVERS, STATUSES, EXPENSE_SOURCES, PAY_TO, PAYOUT_METHODS, PAYEE_TYPES, TRANSFER_METHODS, WALLET_METHODS, Wallet, WalletTransaction, mainOf } from "../models/Expense.js";
@@ -12,6 +12,11 @@ import Vehicle from "../models/vehicle.model.js";
 import { PERMISSIONS } from "../config/rbacPermissions.js";
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
+import { resolveRequestPermissions } from "../services/permissionResolver.js";
+import { rentalTransactionCapability } from "../services/rentalTransactions.js";
+import { expenseReadScope, expenseOwners, expenseWalletOwners, ownedMoneyMatch, verifiableWallet } from "../services/expenseOwnership.js";
+import { expenseEncryptionAvailable } from "../models/Expense.js";
+import { protectExpenseAttachments, readExpenseAsset } from "../services/expenseAttachments.js";
 
 const CATEGORY_LABELS = Object.fromEntries(CATEGORY_LIST.map(c => [c.key, c.label]));
 const MAIN_LABELS = Object.fromEntries(MAIN_CATEGORIES.map(c => [c.key, c.label]));
@@ -26,14 +31,9 @@ const normalize = value => value.replace(/\s+/g, " ").trim().toLowerCase();
 const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Expense has no tenant field. Its required requestedBy relationship is the
-// only verified link to the website's businessName tenant. Unresolvable owners
-// cannot establish tenant access; SUPER_ADMIN retains the existing global view.
-async function readScope(user) {
-  if (user.role === "SUPER_ADMIN") return { match: {}, categoryMatch: {} };
-  if (!string(user.businessName)) throw new ApiError(403, "Expense access is not configured for this account");
-  const users = await User.distinct("_id", { businessName: user.businessName });
-  return { match: { requestedBy: { $in: users } }, categoryMatch: { createdBy: { $in: users } } };
-}
+// link to the website's businessName tenant. The creation audit must corroborate
+// historical ownership; SUPER_ADMIN retains the existing global view.
+const readScope = expenseReadScope;
 
 async function categories(scope) {
   const custom = await ExpenseCategory.find(scope.categoryMatch).select("key kind label labelNormalized mainCategory").sort({ label: 1 }).lean();
@@ -72,7 +72,7 @@ function validateQuery(query) {
   return { page, limit, sort, from, to };
 }
 
-async function buildFilter(query, user, { includeStatus = true } = {}) {
+async function buildFilter(query, user, { includeStatus = true, team = false } = {}) {
   const parsed = validateQuery(query);
   const scope = await readScope(user);
   const clauses = [scope.match];
@@ -105,13 +105,17 @@ async function buildFilter(query, user, { includeStatus = true } = {}) {
       clauses.push({ category: { $in: matches.flatMap(category => category.aliases || [category.key]) } });
     }
     if (query.search?.trim()) {
-      const regex = new RegExp(escapeRegex(query.search.trim()), "i");
+      const search = team ? query.search.replace(/\s+/g, " ").trim() : query.search.trim();
+      const regex = new RegExp(escapeRegex(search), "i");
       const fields = ["refNo", "requestedByName", "note", "category", "categoryLabel", "mainCategory", "mainCategoryLabel", "subCategory", "payee.name", "permissionFrom.name", "vehicle.number", "vehicle.name"];
+      if (team) fields.push("payout.holderName");
       const categoryKeys = catalogue.subs.filter(c => regex.test(c.label)).flatMap(c => c.aliases || [c.key]);
       const mainKeys = catalogue.mains.filter(c => regex.test(c.label)).flatMap(c => c.aliases || [c.key]);
       const legacyMainSubKeys = catalogue.subs.filter(category => mainKeys.includes(category.main)).flatMap(category => category.aliases || [category.key]);
-      const requesters = await User.distinct("_id", { ...(user.role === "SUPER_ADMIN" ? {} : { businessName: user.businessName }), fullName: regex });
-      clauses.push({ $or: [...fields.map(field => ({ [field]: regex })), { requestedBy: { $in: requesters } }, { category: { $in: categoryKeys } }, { mainCategory: { $in: mainKeys } }, { mainCategory: null, category: { $in: legacyMainSubKeys } }] });
+      const requesters = await User.distinct("_id", { ...(user.role === "SUPER_ADMIN" ? {} : { businessName: user.businessName }), ...(team ? { $or: [{ fullName: regex }, { mobileNumber: regex }] } : { fullName: regex }) });
+      const vehicleNumber = team ? plain(search) : "";
+      clauses.push({ $or: [...fields.map(field => ({ [field]: regex })), { requestedBy: { $in: requesters } }, { category: { $in: categoryKeys } }, { mainCategory: { $in: mainKeys } }, { mainCategory: null, category: { $in: legacyMainSubKeys } },
+        ...(vehicleNumber.length >= 3 ? [{ "vehicle.number": new RegExp(vehicleNumber.split("").map(escapeRegex).join("[\\s-]*"), "i") }] : [])] });
     }
   }
   if (parsed.from !== null || parsed.to !== null) {
@@ -228,25 +232,49 @@ export const getExpenseById = asyncHandler(async (req, res) => {
   // Track Expenses viewers keep their tenant-wide scope. Everyone else reached
   // this route through the Expense grant and may open only their own requests.
   const tracking = req.permission?.key === PERMISSIONS.trackExpenses.view;
-  const scope = tracking ? await readScope(req.user) : { match: { requestedBy: req.user._id } };
-  const row = await Expense.findOne({ ...scope.match, _id: req.params.id }).select(DETAIL_FIELDS);
+  const finance = req.expenseTeam === true || req.permission?.key === PERMISSIONS.teamExpense.view;
+  const access = finance ? await resolveRequestPermissions(req) : null;
+  const payoutAccess = finance && access.effectivePermissions[PERMISSIONS.teamExpense.transfer] === true;
+  const reveal = payoutAccess && bankPayoutAvailable();
+  const scope = tracking || finance ? await readScope(req.user) : { match: { requestedBy: req.user._id } };
+  const row = await Expense.findOne({ ...scope.match, _id: req.params.id }).select(`${DETAIL_FIELDS}${reveal ? " +payout.accountNumberEnc" : ""}`);
   if (!row) throw new ApiError(404, "Expense not found");
   const users = id(row.requestedBy) ? await User.find({ _id: row.requestedBy }).select("fullName role").lean() : [];
-  const data = row.toClient({ revealAccount: false });
+  const data = row.toClient({ revealAccount: reveal });
   const vehicle = row.vehicle;
   data.vehicle = vehicle && (id(vehicle.id) || string(vehicle.number) || string(vehicle.name))
     ? { id: id(vehicle.id), number: string(vehicle.number), name: string(vehicle.name) } : null;
   // Tracking View has no separate permission to reveal payout identifiers.
   // Keep the model/mobile contract intact and mask only this read-only route.
-  maskPayout(data.payout);
+  if (!finance) maskPayout(data.payout);
+  else if (!access.effectivePermissions[PERMISSIONS.teamExpense.transfer]) maskPayout(data.payout);
+  protectExpenseAttachments(data, row, { qr: payoutAccess || !tracking && !finance });
   res.json({ success: true, data: {
     ...data,
     requester: requesterOf(row, new Map(users.map(user => [String(user._id), user]))),
+    ...(finance && { payoutIdentifiersRevealed: Boolean(payoutAccess && (row.payout?.method !== "bank" || reveal && /^\d{6,32}$/.test(data.payout?.accountNumber || ""))) }),
     updatedAt: row.updatedAt ?? null,
     // Expenses → Expense only: the recorded wallet debit / refund for the owner's
     // own wallet and collected-cash spending. Tracking keeps its existing shape.
-    ...(!tracking && { funding: await fundingOf(row, req.user._id) }),
+    ...(!tracking && { funding: await fundingOf(row, finance ? row.requestedBy : req.user._id) }),
   } });
+});
+
+export const getExpenseAttachment = asyncHandler(async (req, res) => {
+  onlyQuery(req.query, new Set());
+  if (!id(req.params.id) || !["receipt", "qr"].includes(req.params.kind)) throw new ApiError(404, "Attachment not found");
+  const access = (await resolveRequestPermissions(req)).effectivePermissions;
+  const companyRead = access[PERMISSIONS.teamExpense.view] || access[PERMISSIONS.trackExpenses.view];
+  const matches = [];
+  if (access[PERMISSIONS.expense.view]) matches.push({ requestedBy: req.user._id });
+  if (companyRead) matches.push((await readScope(req.user)).match);
+  const row = await Expense.findOne({ $or: matches, _id: req.params.id }).select("requestedBy receipt payout.qrUrl");
+  if (!row) throw new ApiError(404, "Attachment not found");
+  const own = String(row.requestedBy) === String(req.user._id) && access[PERMISSIONS.expense.view];
+  if (req.params.kind === "qr" && !own && !(access[PERMISSIONS.teamExpense.view] && access[PERMISSIONS.teamExpense.transfer])) throw new ApiError(403, "Payout review permission is required");
+  const asset = await readExpenseAsset(row, req.params.kind);
+  res.set({ "Content-Type": asset.contentType, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store", "Content-Security-Policy": "default-src 'none'; sandbox", "Referrer-Policy": "no-referrer" });
+  res.send(asset.bytes);
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -272,7 +300,7 @@ const toNumber = v => (v === undefined || v === null || v === "" ? NaN : Number(
 const formatRupees = n => `₹${round2(n).toLocaleString("en-IN")}`;
 const displayName = user => user?.fullName || user?.name || [user?.firstName, user?.lastName].filter(Boolean).join(" ") || user?.mobileNumber || user?.email || "Unknown";
 const me = req => ({ user: req.user._id, name: displayName(req.user) });
-const bankPayoutAvailable = () => Boolean(process.env.EXPENSE_ENC_KEY);
+const bankPayoutAvailable = expenseEncryptionAvailable;
 const CATEGORY_LABEL = CATEGORY_LABELS;
 const MAIN_LABEL = MAIN_LABELS;
 
@@ -302,11 +330,12 @@ function onlyQuery(query, allowed) {
 const uploaded = (req, field) => req.files?.[field]?.[0];
 function removeUploadedFiles(req, fields = ["qr", "receipt"]) {
   for (const field of fields) {
-    const publicId = uploaded(req, field)?.filename;
+    const file = uploaded(req, field);
+    const publicId = file?.filename;
     if (!publicId) continue;
     delete req.files[field];
     Promise.resolve()
-      .then(() => cloudinary.uploader.destroy(publicId, { resource_type: "image" }))
+      .then(() => cloudinary.uploader.destroy(publicId, { resource_type: "image", type: file.path?.includes("/image/authenticated/") ? "authenticated" : "upload" }))
       .catch(() => console.error(`[expense] could not delete an uploaded ${field} image`));
   }
 }
@@ -446,7 +475,7 @@ const customMainFilter = main => ({ kind: "main", $or: [{ key: main }, { labelNo
 const ownClient = doc => {
   const data = doc.toClient({ revealAccount: false });
   maskPayout(data.payout);
-  return data;
+  return protectExpenseAttachments(data, doc, { qr: true });
 };
 
 // ─────────────────────────────────────────────────────────────
@@ -903,6 +932,7 @@ export const getMyLastPayout = asyncHandler(async (req, res) => {
   const last = await Expense.findOne({ requestedBy: req.user._id, payTo: "self", "payout.method": { $exists: true } }).sort({ createdAt: -1, _id: -1 });
   if (!last) return res.json({ success: true, data: null });
   const payout = last.toClient({ revealAccount: false }).payout;
+  protectExpenseAttachments({ payout }, last, { qr: true });
   // Own UPI mobile is returned in full so the form can be pre-filled.
   if (payout?.accountNumber) payout.accountNumber = `••••${String(payout.accountNumber).slice(-4)}`;
   res.json({ success: true, data: payout });
@@ -935,6 +965,7 @@ export const getMyWalletTransactions = asyncHandler(async (req, res) => {
   onlyQuery(req.query, new Set(["limit", "before", "beforeId", "direction"]));
   const limit = txLimit(req.query.limit);
   const filter = { user: req.user._id };
+  if (req.expenseTeamHistorySince) filter.createdAt = { $gte: req.expenseTeamHistorySince };
   const { before: rawBefore, beforeId, direction } = req.query;
   if (direction !== undefined) {
     if (!TX_DIRECTIONS[direction]) throw new ApiError(400, "Invalid direction");
@@ -944,23 +975,370 @@ export const getMyWalletTransactions = asyncHandler(async (req, res) => {
   if (rawBefore !== undefined) {
     const before = typeof rawBefore === "string" ? new Date(rawBefore) : new Date(NaN);
     if (Number.isNaN(before.getTime())) throw new ApiError(400, "Invalid before");
-    if (beforeId === undefined) filter.createdAt = { $lt: before };
+    if (beforeId === undefined) filter.createdAt = { ...filter.createdAt, $lt: before };
     else filter.$or = [{ createdAt: { $lt: before } }, { createdAt: before, _id: { $lt: new mongoose.Types.ObjectId(beforeId) } }];
   }
   const [wallet, rows, collectedCash] = await Promise.all([
     Wallet.findOne({ user: req.user._id }),
     WalletTransaction.find(filter).sort({ createdAt: -1, _id: -1 }).limit(limit + 1),
-    collectedCashOf(req.user._id),
+    req.expenseTeamHistory ? Promise.resolve(null) : collectedCashOf(req.user._id),
   ]);
   const list = rows.slice(0, limit);
   const last = list.at(-1);
   const hasMore = rows.length > limit;
   res.json({
     success: true,
-    wallet: { ...(wallet ? wallet.toClient() : emptyWallet(req.user._id, displayName(req.user))), collectedCash },
+    wallet: { ...(wallet ? wallet.toClient() : emptyWallet(req.user._id, displayName(req.user))), ...(!req.expenseTeamHistory && { collectedCash }) },
     count: list.length,
     hasMore,
     nextCursor: hasMore && last?.createdAt ? { before: last.createdAt.toISOString(), beforeId: String(last._id) } : null,
     data: list.map(tx => tx.toClient()),
   });
+});
+
+// Team Expense ports the supplied finance workflow; all money remains in the
+// existing Expense / Wallet / WalletTransaction records. No payment is sent.
+const teamUserMatch = user => user.role === "SUPER_ADMIN" ? {} : { businessName: user.businessName };
+const financeActor = req => ({ user: req.user._id, name: displayName(req.user).slice(0, 60) });
+const teamDecisionClient = doc => {
+  const data = doc.toClient();
+  maskPayout(data.payout);
+  return protectExpenseAttachments(data, doc);
+};
+const allowTeamSelf = () => ["test", "development"].includes(process.env.NODE_ENV) && process.env.EXPENSE_ALLOW_SELF_APPROVE === "true";
+async function teamCapability() {
+  const result = await rentalTransactionCapability(Expense.db, Expense.collection.name);
+  return { available: result.available, reason: result.available ? null : "Financial actions require verified MongoDB transaction support (replica set or sharded cluster)." };
+}
+async function requireTeamTransactions() {
+  const capability = await teamCapability();
+  if (!capability.available) throw new ApiError(503, capability.reason);
+}
+const teamTransaction = callback => Expense.db.transaction(callback, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" }, readPreference: "primary" });
+async function teamStaff(req, userId, session, { active = false, lock = false } = {}) {
+  if (!id(userId)) throw new ApiError(400, "Invalid staff identifier");
+  const owner = (await expenseWalletOwners(req.user, session)).find(user => String(user._id) === String(userId));
+  const wallet = await Wallet.findOne({ user: userId }).session(session ?? null).lean();
+  if (req.user.role !== "SUPER_ADMIN" && (!owner || owner.missing && !wallet || !verifiableWallet(wallet, owner))) throw new ApiError(404, "Staff wallet not found in your verified company scope");
+  const filter = { ...teamUserMatch(req.user), _id: userId };
+  const user = lock
+    ? await User.findOneAndUpdate(filter, { $inc: { __v: 1 } }, { returnDocument: "after", session })
+    : await User.findOne(filter).session(session ?? null);
+  if (!user && req.user.role === "SUPER_ADMIN" && !active && !lock) return { _id: userId, fullName: "Former staff" };
+  if (!user && owner?.missing && !active && !lock) return { ...owner, fullName: wallet.userName || "Former staff" };
+  if (!user) throw new ApiError(404, "Staff member not found in your authorized scope");
+  if (active && (user.accountStatus !== "ACTIVE" || user.deletedAt)) throw new ApiError(409, "Money can only be added to an active, non-deleted staff member's wallet");
+  return Object.assign(user, { ownershipSince: owner?.ownershipSince ?? null });
+}
+async function teamExpense(req, session) {
+  if (!id(req.params.id)) throw new ApiError(400, "Invalid expense identifier");
+  const scope = await readScope(req.user, session);
+  const doc = await Expense.findOne({ ...scope.match, _id: req.params.id }).select("+payout.accountNumberEnc").session(session);
+  if (!doc) throw new ApiError(404, "Expense not found");
+  if (!allowTeamSelf() && String(doc.requestedBy) === String(req.user._id)) throw new ApiError(403, "You cannot process your own expense request");
+  return doc;
+}
+const checkedText = (value, name, maximum = 200) => {
+  if (value !== undefined && typeof value !== "string") throw new ApiError(400, `Invalid ${name}`);
+  const text = (value || "").trim();
+  if (text.length > maximum) throw new ApiError(400, `${name} is too long`);
+  return text;
+};
+const teamAmount = value => {
+  if (!["number", "string"].includes(typeof value) || value === "" || !Number.isFinite(Number(value)) || Number(value) <= 0 || Number(value) > 500000 || Math.abs(Number(value) * 100 - Math.round(Number(value) * 100)) > 0.000001) throw new ApiError(400, "Enter an amount from 0.01 to 500000 with at most two decimals");
+  return round2(Number(value));
+};
+// The user document serializes first-wallet creation and operation replay even
+// when the mobile-owned unique indexes have not yet been installed. Existing
+// wallet debits also conflict on the wallet document within the transaction.
+async function moveTeamMoney({ req, userId, type, value, method, ref, note, expense, clientRequestId, session }) {
+  const user = await teamStaff(req, userId, session, { active: type === "topup", lock: true });
+  if (clientRequestId) {
+    const old = await WalletTransaction.findOne({ user: userId, clientRequestId }).session(session);
+    if (old) {
+      if (old.type !== type || old.amount !== value || old.method !== method || (old.ref || "") !== (ref || "") || (old.note || "") !== (note || "") || String(old.by?.user) !== String(req.user._id)) throw new ApiError(409, "This operation identifier was already used with different details");
+      return { duplicate: true, transaction: old.toClient(), wallet: (await Wallet.findOne({ user: userId }).session(session))?.toClient() };
+    }
+  }
+  const credit = type === "topup" || type === "refund";
+  const wallet = await Wallet.findOneAndUpdate(
+    { user: userId, ...(!credit && { balance: { $gte: value } }) },
+    { $inc: { balance: credit ? value : -value, [{ topup: "credited", deduct: "deducted", refund: "refunded" }[type]]: value }, $set: { userName: displayName(user), lastTxAt: new Date(), ...(type === "topup" && { lastTopUp: { amount: value, at: new Date(), by: displayName(req.user) } }) } },
+    { upsert: credit, returnDocument: "after", session, runValidators: true },
+  );
+  if (!wallet) throw new ApiError(409, "Not enough money in this wallet. Refresh the balance before taking money back.");
+  const tx = new WalletTransaction({ user: userId, userName: displayName(user), type, amount: value, balanceAfter: wallet.balance, method, ref, note, expense, by: financeActor(req), clientRequestId });
+  await tx.save({ session });
+  return { duplicate: false, wallet: wallet.toClient(), transaction: tx.toClient() };
+}
+async function returnTeamPrepaid(req, doc, value, note, session) {
+  if (!(value > 0)) return;
+  if (doc.source === "wallet") {
+    await moveTeamMoney({ req, userId: doc.requestedBy, type: "refund", value, note: note.slice(0, 200), expense: { id: doc._id, refNo: doc.refNo, payeeName: doc.payee?.name }, session });
+  } else if (doc.source === "cash") {
+    const user = await User.updateOne({ ...teamUserMatch(req.user), _id: doc.requestedBy }, { $inc: { "collectionStats.cash.amount": value } }, { session, strict: false });
+    if (user.matchedCount !== 1) throw new ApiError(409, "The collected-cash owner is unavailable");
+  }
+}
+
+// Team-only additions keep personal expense / tracking query contracts intact.
+// Period means request submission (createdAt); fromDate/toDate remain the
+// previous website's spent-date aliases for existing deep links and clients.
+async function teamFilter(query, user) {
+  const { period, from, to, spentFrom, spentTo, method, permissionFrom, minAmount, maxAmount, vehicleId, ...legacy } = query;
+  onlyQuery(query, new Set([...QUERY_KEYS, "period", "from", "to", "spentFrom", "spentTo", "method", "permissionFrom", "minAmount", "maxAmount", "vehicleId"]));
+  const base = await buildFilter(legacy, user, { includeStatus: false, team: true });
+  const clauses = [base.match];
+  const validateDates = (start, end) => validateQuery({ ...(start && { fromDate: start }), ...(end && { toDate: end }) });
+  if (period !== undefined) {
+    if (period === "custom") validateDates(from, to);
+    const range = periodRange({ period, from, to });
+    if (range) clauses.push({ createdAt: { ...range, ...(!range.$lt && { $lt: new Date(istStartOfDay(new Date()).getTime() + DAY) }) } });
+  } else if (from || to) throw new ApiError(400, "Choose a custom request period for from/to");
+  validateDates(spentFrom, spentTo);
+  const spent = spentRange({ spentFrom, spentTo });
+  if (spent) clauses.push({ $or: [{ expenseAt: spent }, { expenseAt: null, createdAt: spent }] });
+  if (vehicleId && vehicleId !== "all") {
+    if (!id(vehicleId)) throw new ApiError(400, "Invalid vehicleId");
+    clauses.push({ "vehicle.id": new mongoose.Types.ObjectId(vehicleId) });
+  }
+  if (method && method !== "all") {
+    if (!PAYOUT_METHODS.includes(method)) throw new ApiError(400, "Invalid payout method");
+    clauses.push({ "payout.method": method });
+  }
+  if (permissionFrom?.trim()) clauses.push({ "permissionFrom.name": new RegExp(`^${escapeRegex(permissionFrom.trim())}$`, "i") });
+  const minimum = amountParam(minAmount, "minAmount"), maximum = amountParam(maxAmount, "maxAmount");
+  if (minimum !== undefined && maximum !== undefined && minimum > maximum) throw new ApiError(400, "Minimum amount must not exceed maximum amount");
+  if (minimum !== undefined || maximum !== undefined) clauses.push({ amount: { ...(minimum !== undefined && { $gte: minimum }), ...(maximum !== undefined && { $lte: maximum }) } });
+  return { ...base, match: { $and: clauses } };
+}
+const TEAM_LIST_FIELDS = `${LIST_FIELDS} payout.method receipt.url`;
+function teamListRecord(row, users) {
+  return protectExpenseAttachments(listRecord(row, users), row, { qr: false });
+}
+function teamMemberPages(value) {
+  if (value === undefined) return {};
+  if (typeof value !== "string" || value.length > 6000) throw new ApiError(400, "Invalid member pages");
+  let parsed;
+  try { parsed = JSON.parse(value); } catch { throw new ApiError(400, "Invalid member pages"); }
+  if (!parsed || Array.isArray(parsed) || typeof parsed !== "object" || Object.keys(parsed).length > 100
+    || Object.entries(parsed).some(([key, page]) => !id(key) || !Number.isInteger(page) || page < 1 || page > 100000)) throw new ApiError(400, "Invalid member pages");
+  return parsed;
+}
+
+export const getTeamExpenseMeta = asyncHandler(async (req, res) => {
+  onlyQuery(req.query, new Set());
+  const scope = await readScope(req.user);
+  const [catalogue, access, transactions, pendingApprovalCount, staff, [options = {}]] = await Promise.all([
+    categories(scope), resolveRequestPermissions(req), teamCapability(),
+    Expense.countDocuments({ ...scope.match, status: "requested" }),
+    expenseOwners(req.user),
+    Expense.aggregate([{ $match: scope.match }, { $facet: {
+      vehicles: [{ $match: { "vehicle.id": { $type: "objectId" } } }, { $sort: { createdAt: -1, _id: -1 } }, { $group: { _id: "$vehicle.id", number: { $first: "$vehicle.number" }, name: { $first: "$vehicle.name" } } }, { $sort: { number: 1, _id: 1 } }],
+      permissionFrom: [{ $match: { "permissionFrom.name": { $type: "string", $ne: "" } } }, { $group: { _id: "$permissionFrom.name" } }, { $sort: { _id: 1 } }],
+    } }]),
+  ]);
+  res.json({ success: true, data: { mainCategories: catalogue.mains, categoryList: catalogue.subs, statuses: STATUSES, sources: EXPENSE_SOURCES, payTo: PAY_TO, payoutMethods: PAYOUT_METHODS, transferMethods: TRANSFER_METHODS, walletMethods: WALLET_METHODS,
+    filterOptions: { staff: staff.map(user => ({ id: String(user._id), name: user.fullName })).sort((a,b) => (a.name || "").localeCompare(b.name || "") || a.id.localeCompare(b.id)), vehicles: (options.vehicles || []).map(vehicle => ({ id: String(vehicle._id), number: vehicle.number, name: vehicle.name })), permissionFrom: (options.permissionFrom || []).map(person => person._id) },
+    actions: Object.fromEntries(["approve", "reject", "transfer", "manageWallet"].map(action => [action, access.effectivePermissions[PERMISSIONS.teamExpense[action]] === true])), allowSelf: allowTeamSelf(), userId: String(req.user._id), pendingApprovalCount, ownershipWarning: scope.ownershipWarning ?? null, transactions, bankPayoutAvailable: bankPayoutAvailable() } });
+});
+
+export const getTeamExpenses = asyncHandler(async (req, res) => {
+  const { memberId, paginationMode, memberPages: pagesValue, ...query } = req.query;
+  if (memberId !== undefined && !id(memberId)) throw new ApiError(400, "Invalid member filter");
+  if (paginationMode !== undefined && !["groups", "records"].includes(paginationMode)) throw new ApiError(400, "Invalid pagination mode");
+  const memberPages = teamMemberPages(pagesValue);
+  const base = await teamFilter(query, req.user);
+  const { search, ...summaryFilters } = query;
+  const summaryBase = search?.trim() ? await teamFilter(summaryFilters, req.user) : base;
+  // Holder-name search is part of the supplied team contract, but payout
+  // identifiers and images never appear in the dashboard list.
+  const match = memberId ? { $and: [base.match, { requestedBy: new mongoose.Types.ObjectId(memberId) }] } : base.match;
+  const summaryMatch = memberId ? { $and: [summaryBase.match, { requestedBy: new mongoose.Types.ObjectId(memberId) }] } : summaryBase.match;
+  const rowsMatch = query.status && query.status !== "all" ? { $and: [match, { status: query.status }] } : match;
+  if (paginationMode === "groups") {
+    const [buckets, matchingBuckets, matchingMembers] = await Promise.all([
+      Expense.aggregate([{ $match: summaryMatch }, totalsGroup]),
+      Expense.aggregate([{ $match: match }, totalsGroup]),
+      Expense.aggregate([{ $match: rowsMatch }, { $group: { _id: "$requestedBy", count: { $sum: 1 } } }]),
+    ]);
+    const matching = new Map(matchingMembers.map(member => [String(member._id), member.count]));
+    const [facet = { members: [], total: [] }] = await Expense.aggregate([
+      { $match: { $and: [summaryMatch, { requestedBy: { $in: matchingMembers.map(member => member._id) } }] } },
+      { $group: { _id: "$requestedBy", pending: { $sum: { $cond: [{ $eq: ["$status", "requested"] }, 1, 0] } }, requested: { $sum: "$amount" } } },
+      { $sort: { pending: -1, requested: -1, _id: 1 } },
+      { $facet: { members: [{ $skip: (base.page - 1) * base.limit }, { $limit: base.limit }], total: [{ $count: "count" }] } },
+    ]);
+    const people = facet.members.map(member => member._id);
+    const [users, groups, pageRows] = await Promise.all([
+      User.find({ ...teamUserMatch(req.user), _id: { $in: people } }).select("fullName role").lean(),
+      Expense.aggregate([{ $match: { $and: [summaryMatch, { requestedBy: { $in: people } }] } }, { $group: { ...totalsGroup.$group, _id: { member: "$requestedBy", status: "$status" } } }]),
+      Promise.all(people.map(member => {
+        const page = Math.min(memberPages[String(member)] || 1, Math.max(1, Math.ceil((matching.get(String(member)) || 0) / 10)));
+        return Expense.find({ $and: [rowsMatch, { requestedBy: member }] }).select(TEAM_LIST_FIELDS).sort(SORTS[base.sort]).skip((page - 1) * 10).limit(10).lean();
+      })),
+    ]);
+    const userMap = new Map(users.map(user => [String(user._id), user]));
+    const members = people.map((member, index) => {
+      const key = String(member), total = matching.get(key) || 0, page = Math.min(memberPages[key] || 1, Math.max(1, Math.ceil(total / 10)));
+      return { member: { id: key, name: userMap.get(key)?.fullName || pageRows[index][0]?.requestedByName || "Employee unavailable" }, totals: totalsOfGroups(groups.filter(group => String(group._id.member) === key)), items: pageRows[index].map(row => teamListRecord(row, userMap)), pagination: { page, limit: 10, total, totalPages: Math.max(1, Math.ceil(total / 10)), hasMore: page * 10 < total } };
+    });
+    const matchingTotals = totalsOfGroups(matchingBuckets), totalMembers = facet.total[0]?.count || 0;
+    const total = matchingMembers.reduce((sum, member) => sum + member.count, 0);
+    return res.json({ success: true, summary: totalsOfGroups(buckets), counts: { all: matchingTotals.requested.count, requested: matchingTotals.pending.count, approved: matchingTotals.toTransfer.count, transferred: matchingTotals.transferred.count, rejected: matchingTotals.rejected.count }, members,
+      summaryScope: "before_search_and_status", countsScope: "search_matching_all_statuses", groupTotalsScope: "before_search_and_status", pagination: { mode: "groups", page: base.page, limit: base.limit, total, totalMembers, totalPages: Math.max(1, Math.ceil(totalMembers / base.limit)), hasMore: base.page * base.limit < totalMembers } });
+  }
+  const summaryRead = Expense.aggregate([{ $match: summaryMatch }, totalsGroup]).exec();
+  const [buckets, matchingBuckets, total, rows] = await Promise.all([
+    summaryRead, search?.trim() ? Expense.aggregate([{ $match: match }, totalsGroup]).exec() : summaryRead, Expense.countDocuments(rowsMatch),
+    Expense.find(rowsMatch).select(TEAM_LIST_FIELDS).sort(SORTS[base.sort]).skip((base.page - 1) * base.limit).limit(base.limit).lean(),
+  ]);
+  const people = [...new Set(rows.map(row => String(row.requestedBy)))];
+  const [users, groups] = await Promise.all([
+    User.find({ ...teamUserMatch(req.user), _id: { $in: people } }).select("fullName role").lean(),
+    Expense.aggregate([{ $match: { $and: [summaryMatch, { requestedBy: { $in: people.map(id => new mongoose.Types.ObjectId(id)) } }] } }, { $group: { ...totalsGroup.$group, _id: { member: "$requestedBy", status: "$status" } } }]),
+  ]);
+  const userMap = new Map(users.map(user => [String(user._id), user]));
+  const members = people.map(key => ({ member: requesterOf(rows.find(row => String(row.requestedBy) === key), userMap), totals: totalsOfGroups(groups.filter(group => String(group._id.member) === key)), items: rows.filter(row => String(row.requestedBy) === key).map(row => teamListRecord(row, userMap)) }));
+  const summary = totalsOfGroups(buckets);
+  const matching = totalsOfGroups(matchingBuckets);
+  const counts = { all: matching.requested.count, requested: matching.pending.count, approved: matching.toTransfer.count, transferred: matching.transferred.count, rejected: matching.rejected.count };
+  res.json({ success: true, summary, counts, members, summaryScope: "before_search_and_status", countsScope: "search_matching_all_statuses", groupTotalsScope: "before_search_and_status", pagination: { page: base.page, limit: base.limit, total, totalPages: Math.max(1, Math.ceil(total / base.limit)), hasMore: base.page * base.limit < total } });
+});
+
+export const approveExpense = asyncHandler(async (req, res) => {
+  const note = checkedText(req.body?.note, "note");
+  await requireTeamTransactions();
+  const data = await teamTransaction(async session => {
+    const doc = await teamExpense(req, session);
+    if (doc.status !== "requested") throw new ApiError(409, `Already ${doc.status}. Refresh this request.`);
+    const approvedAmount = req.body?.approvedAmount === undefined || req.body.approvedAmount === "" ? doc.amount : teamAmount(req.body.approvedAmount);
+    if (approvedAmount > doc.amount) throw new ApiError(400, "Cannot approve more than the requested amount");
+    if (approvedAmount < doc.amount && note.length < 3) throw new ApiError(400, "Explain why less than the requested amount is approved");
+    const prepaid = ["wallet", "cash"].includes(doc.source);
+    const set = { status: prepaid ? "transferred" : "approved", approvedAmount, approveNote: note, approvedBy: financeActor(req), approvedAt: new Date(), ...(prepaid && { transferredAmount: approvedAmount, transferredBy: financeActor(req), transferredAt: new Date(), transferMethod: doc.source === "cash" ? "collected_cash" : "wallet" }) };
+    const result = await Expense.findOneAndUpdate({ _id: doc._id, status: "requested" }, { $set: set }, { session, returnDocument: "after", runValidators: true });
+    if (!result) throw new ApiError(409, "This expense was updated by someone else");
+    if (prepaid) await returnTeamPrepaid(req, doc, round2(doc.amount - approvedAmount), note || "Partial approval", session);
+    return teamDecisionClient(result);
+  });
+  res.json({ success: true, data, message: "Expense approved" });
+});
+export const rejectExpense = asyncHandler(async (req, res) => {
+  const reason = checkedText(req.body?.reason, "reason");
+  if (reason.length < 3) throw new ApiError(400, "Enter a reason for rejecting this expense");
+  await requireTeamTransactions();
+  const data = await teamTransaction(async session => {
+    const doc = await teamExpense(req, session);
+    if (doc.status !== "requested") throw new ApiError(409, `Already ${doc.status}. Refresh this request.`);
+    const result = await Expense.findOneAndUpdate({ _id: doc._id, status: "requested" }, { $set: { status: "rejected", rejectReason: reason, rejectedBy: financeActor(req), rejectedAt: new Date() } }, { session, returnDocument: "after", runValidators: true });
+    if (!result) throw new ApiError(409, "This expense was updated by someone else");
+    await returnTeamPrepaid(req, doc, doc.amount, `Rejected - ${reason}`, session);
+    return teamDecisionClient(result);
+  });
+  res.json({ success: true, data, message: "Expense rejected" });
+});
+export const transferExpense = asyncHandler(async (req, res) => {
+  const method = req.body?.method;
+  const ref = checkedText(req.body?.ref, "reference", 60), note = checkedText(req.body?.note, "note");
+  if (!TRANSFER_METHODS.includes(method) || req.body?.confirmed !== true || method !== "cash" && ref.length < 4) throw new ApiError(400, "Choose a method, enter the UPI/UTR reference and confirm that the payment has been made");
+  await requireTeamTransactions();
+  const data = await teamTransaction(async session => {
+    const doc = await teamExpense(req, session);
+    if (doc.status !== "approved" || ["wallet", "cash"].includes(doc.source)) throw new ApiError(409, "Only an approved payment request can be marked transferred");
+    if (!Number.isFinite(doc.approvedAmount) || doc.approvedAmount <= 0) throw new ApiError(409, "The recorded approved amount is unavailable");
+    if (doc.payout?.method === "bank" && (!bankPayoutAvailable() || !/^\d{6,32}$/.test(doc.toClient({ revealAccount: true }).payout?.accountNumber || ""))) throw new ApiError(503, "The shared bank-account encryption key must be configured and decrypt this account before recording the payout");
+    const result = await Expense.findOneAndUpdate({ _id: doc._id, status: "approved" }, { $set: { status: "transferred", transferredAmount: doc.approvedAmount, transferMethod: method, transferRef: ref, transferNote: note, transferredBy: financeActor(req), transferredAt: new Date() } }, { session, returnDocument: "after", runValidators: true });
+    if (!result) throw new ApiError(409, "This expense was updated by someone else");
+    return teamDecisionClient(result);
+  });
+  res.json({ success: true, data, message: "Transfer recorded" });
+});
+
+export const getTeamWallets = asyncHandler(async (req, res) => {
+  onlyQuery(req.query, new Set(["search", "fromDate", "toDate", "sort", "page", "limit", "role", "balance", "minBalance", "maxBalance", "accountStatus", "lastFrom", "lastTo"]));
+  const { role, balance, minBalance, maxBalance, accountStatus, lastFrom, lastTo, ...base } = req.query;
+  const parsed = validateQuery({ ...base, sort: "newest" });
+  const activity = validateQuery({ ...(lastFrom && { fromDate: lastFrom }), ...(lastTo && { toDate: lastTo }) });
+  if (req.query.sort && !["balanceDesc", "balanceAsc", "name", "latest"].includes(req.query.sort)) throw new ApiError(400, "Invalid wallet sort");
+  if (role && !User.schema.path("role").enumValues.includes(role)) throw new ApiError(400, "Invalid staff role");
+  if (accountStatus && !User.schema.path("accountStatus").enumValues.includes(accountStatus)) throw new ApiError(400, "Invalid staff account status");
+  if (balance && !["positive", "zero"].includes(balance)) throw new ApiError(400, "Invalid wallet balance filter");
+  const amount = value => {
+    if (value === undefined || value === "") return null;
+    if (!/^\d{1,9}(\.\d{1,2})?$/.test(value)) throw new ApiError(400, "Use a nonnegative balance with at most two decimals");
+    return Number(value);
+  };
+  const minimum = amount(minBalance), maximum = amount(maxBalance);
+  if (minimum !== null && maximum !== null && minimum > maximum) throw new ApiError(400, "Minimum balance must not exceed maximum balance");
+  const users = await expenseWalletOwners(req.user);
+  const ids = users.map(user => user._id);
+  const match = { user: { $in: ids } };
+  if (req.user.role === "SUPER_ADMIN") delete match.user;
+  const storedWallets = await Wallet.find(match).lean();
+  const storedMap = new Map(storedWallets.map(wallet => [String(wallet.user), wallet]));
+  const verifiedUsers = users.filter(user => {
+    const wallet = storedMap.get(String(user._id));
+    return (!user.missing || wallet) && verifiableWallet(wallet, user) && (wallet || !user.deletedAt && user.accountStatus !== "DELETED");
+  });
+  const verifiedIds = new Set(verifiedUsers.map(user => String(user._id)));
+  const wallets = req.user.role === "SUPER_ADMIN" ? storedWallets : storedWallets.filter(wallet => verifiedIds.has(String(wallet.user)));
+  const txScope = req.user.role === "SUPER_ADMIN" ? {} : ownedMoneyMatch(verifiedUsers, "user");
+  const dateMatch = parsed.from !== null || parsed.to !== null ? { createdAt: { ...(parsed.from !== null && { $gte: new Date(parsed.from) }), ...(parsed.to !== null && { $lt: new Date(parsed.to + 86400000) }) } } : {};
+  const [transactions] = await WalletTransaction.aggregate([{ $match: txScope }, { $facet: {
+    period: [{ $match: dateMatch }, { $group: { _id: { user: "$user", type: "$type" }, amount: { $sum: "$amount" } } }],
+    latest: [{ $group: { _id: "$user", at: { $max: "$createdAt" } } }],
+  } }]);
+  const people = new Map(verifiedUsers.map(user => {
+    const deleted = Boolean(user.deletedAt || user.accountStatus === "DELETED" || user.missing);
+    const active = !deleted && user.accountStatus === "ACTIVE";
+    return [String(user._id), { id: String(user._id), name: user.fullName || storedMap.get(String(user._id))?.userName || "Former staff", phone: user.mobileNumber || null, role: user.role || null, accountStatus: deleted ? "DELETED" : user.accountStatus || null, deleted, active, historical: !active, canTopUp: active, canDeduct: !user.missing }];
+  }));
+  for (const wallet of wallets) if (!people.has(String(wallet.user))) people.set(String(wallet.user), { id: String(wallet.user), name: wallet.userName || "Former staff", phone: null, role: null, accountStatus: "DELETED", deleted: true, active: false, historical: true, canTopUp: false, canDeduct: false });
+  const walletMap = new Map(wallets.map(wallet => [String(wallet.user), wallet]));
+  const period = new Map();
+  for (const sum of transactions?.period || []) { const key = String(sum._id.user); if (!period.has(key)) period.set(key, {}); period.get(key)[sum._id.type] = sum.amount; }
+  const latest = new Map((transactions?.latest || []).map(row => [String(row._id), row.at]));
+  const rows = [...people.values()].map(user => {
+    const w = walletMap.get(user.id), p = period.get(user.id) || {};
+    const at = [latest.get(user.id), w?.lastTxAt].filter(value => value instanceof Date && Number.isFinite(value.getTime())).sort((a, b) => b - a)[0];
+    return { user, hasWallet: Boolean(w), balance: round2(w?.balance ?? 0), credited: round2(p.topup || 0), spent: round2((p.expense || 0) - (p.refund || 0)), deducted: round2(p.deduct || 0), lastTxAt: at || null };
+  });
+  const filterOptions = { roles: [...new Set(rows.map(row => row.user.role).filter(Boolean))].sort(), accountStatuses: [...new Set(rows.map(row => row.user.accountStatus).filter(Boolean))].sort() };
+  const query = normalize(req.query.search || "");
+  const filtered = rows.filter(row => (!query || [row.user.name, row.user.phone].some(value => typeof value === "string" && normalize(value).includes(query)))
+    && (!role || row.user.role === role) && (!accountStatus || row.user.accountStatus === accountStatus)
+    && (!balance || (balance === "positive" ? row.balance > 0 : row.balance === 0))
+    && (minimum === null || row.balance >= minimum) && (maximum === null || row.balance <= maximum)
+    && (activity.from === null || row.lastTxAt && row.lastTxAt >= new Date(activity.from)) && (activity.to === null || row.lastTxAt && row.lastTxAt < new Date(activity.to + 86400000)));
+  filtered.sort((a, b) => (req.query.sort === "name" ? (a.user.name || "").localeCompare(b.user.name || "") : req.query.sort === "latest" ? (b.lastTxAt?.getTime() ?? -Infinity) - (a.lastTxAt?.getTime() ?? -Infinity) : req.query.sort === "balanceAsc" ? a.balance - b.balance : b.balance - a.balance) || a.user.id.localeCompare(b.user.id));
+  const summary = filtered.reduce((total, row) => ({ members: total.members + 1, balance: round2(total.balance + row.balance), credited: round2(total.credited + row.credited), spent: round2(total.spent + row.spent), deducted: round2(total.deducted + row.deducted) }), { members: 0, balance: 0, credited: 0, spent: 0, deducted: 0 });
+  res.json({ success: true, summary, filterOptions, members: filtered.slice((parsed.page - 1) * parsed.limit, parsed.page * parsed.limit), pagination: { page: parsed.page, limit: parsed.limit, total: filtered.length, totalPages: Math.max(1, Math.ceil(filtered.length / parsed.limit)), hasMore: parsed.page * parsed.limit < filtered.length } });
+});
+export const getUserWalletTransactions = asyncHandler(async (req, res) => {
+  const user = await teamStaff(req, req.params.userId);
+  // Reuse the existing stable timestamp + ID cursor and direction filters.
+  const ownerReq = Object.create(req);
+  ownerReq.user = user;
+  ownerReq.expenseTeamHistory = true;
+  ownerReq.expenseTeamHistorySince = user.ownershipSince;
+  return getMyWalletTransactions(ownerReq, res, error => { throw error; });
+});
+const teamWalletAction = type => asyncHandler(async (req, res) => {
+  const userId = req.body?.userId, value = teamAmount(req.body?.amount), method = req.body?.method;
+  const note = checkedText(req.body?.note, "note"), ref = checkedText(req.body?.ref, "reference", 60), clientRequestId = checkedText(req.body?.clientRequestId, "operation identifier", 100);
+  if (!id(userId) || !WALLET_METHODS.includes(method) || req.body?.confirmed !== true || method !== "cash" && ref.length < 4 || type === "deduct" && note.length < 3 || !/^[a-zA-Z0-9_-]{16,100}$/.test(clientRequestId)) throw new ApiError(400, "Choose a member, method, reference and a confirmed money movement with a stable operation identifier");
+  if (!allowTeamSelf() && String(userId) === String(req.user._id)) throw new ApiError(403, "You cannot change your own wallet");
+  await requireTeamTransactions();
+  const data = await teamTransaction(session => moveTeamMoney({ req, userId, type, value, method, ref, note, clientRequestId, session }));
+  res.status(data.duplicate ? 200 : 201).json({ success: true, duplicate: data.duplicate, data, message: type === "topup" ? "Wallet money added" : "Wallet money taken back" });
+});
+export const topUpWallet = teamWalletAction("topup");
+export const deductWallet = teamWalletAction("deduct");
+export const getTeamWalletOperation = asyncHandler(async (req, res) => {
+  onlyQuery(req.query, new Set(["userId"]));
+  const user = await teamStaff(req, req.query.userId);
+  if (!/^[a-zA-Z0-9_-]{16,100}$/.test(req.params.operationId)) throw new ApiError(400, "Invalid operation identifier");
+  const tx = await WalletTransaction.findOne({ user: user._id, clientRequestId: req.params.operationId, "by.user": req.user._id, ...(user.ownershipSince && { createdAt: { $gte: user.ownershipSince } }) });
+  res.json({ success: true, found: Boolean(tx), data: tx ? tx.toClient() : null });
 });
