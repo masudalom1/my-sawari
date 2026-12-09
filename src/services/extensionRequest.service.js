@@ -35,13 +35,18 @@ function filters(query) {
 
 // ExtendBooking has no company field. Only the linked Booking proves tenant
 // ownership; a customer, employee or vehicle reference cannot grant access.
-function relationships(scope, admin) {
+function bookingRelationship(scope, admin) {
   return [
     { $lookup: { from: Booking.collection.name, localField: "bookingId", foreignField: "_id", as: "_booking", pipeline: [
       { $match: scope.records }, { $project: { company: 1, bookingCode: 1, customerName: 1, mobileNumber: 1, vehicleId: 1, vehicleName: 1, vehicleNumber: 1, vehicleColor: 1, fromDate: 1, toDate: 1, dropTime: 1, status: 1, isDeleted: 1, handover: 1 } },
     ] } },
     ...(!admin ? [{ $match: { "_booking.0": { $exists: true } } }] : []),
     { $set: { _booking: { $arrayElemAt: ["$_booking", 0] } } },
+  ];
+}
+
+function rentalRelationships(scope) {
+  return [
     { $lookup: { from: Handover.collection.name, let: { handover: { $ifNull: ["$handoverId", "$_booking.handover"] }, booking: "$bookingId", bookingHandover: "$_booking.handover" }, as: "_handover", pipeline: [
       { $match: { ...scope.records, $expr: { $and: [{ $eq: ["$_id", "$$handover"] }, { $or: [
         { $eq: ["$bookingId", "$$booking"] },
@@ -61,6 +66,10 @@ function relationships(scope, admin) {
     // Explicit projection: no identities, documents, wallet, bill or user data.
     { $project: { bookingId: 1, status: 1, requestedDropDate: 1, requestedDropTime: 1, newToDate: 1, additionalDays: 1, additionalAmount: 1, reason: 1, rejectReason: 1, createdAt: 1, updatedAt: 1, processedAt: 1, approval: 1, _booking: 1, _handover: 1, _vehicle: 1, _processor: 1, _requested: 1 } },
   ];
+}
+
+function relationships(scope, admin) {
+  return [...bookingRelationship(scope, admin), ...rentalRelationships(scope)];
 }
 
 function dto(row) {
@@ -86,8 +95,8 @@ function dto(row) {
   };
 }
 
-export async function extensionRequests(user, query = {}) {
-  const f = filters(query), scope = await fleetReadScope(user, "Extension requests"), match = {};
+export function buildExtensionListPipeline(f, scope, admin, { eagerRelationships = false } = {}) {
+  const match = {};
   if (statuses[f.status]) match.status = { $in: statuses[f.status] };
   if (f.category !== "all") match.$or = [{ "_vehicle.category": f.category }, { "_vehicle.category": { $exists: false }, "_vehicle.vehicleType": f.category }];
   if (f.start || f.end) match.createdAt = { ...(f.start ? { $gte: f.start } : {}), ...(f.end ? { $lt: new Date(+f.end + 86400000) } : {}) };
@@ -96,11 +105,20 @@ export async function extensionRequests(user, query = {}) {
     const re = new RegExp(literal(f.search), "i"), plate = f.search.replace(/[\s-]/g, "");
     search.push({ $match: { $or: ["_booking.bookingCode", "_booking.customerName", "_booking.mobileNumber", "_booking.vehicleName", "_handover.customer.fullName", "_handover.customer.mobileNumber", "_handover.vehicle.vehicleName", "_vehicle.vehicleName", "reason", "_processor.fullName"].map(key => ({ [key]: re })).concat(plate ? ["_booking.vehicleNumber", "_handover.vehicle.vehicleNumber", "_vehicle.vehicleNumber"].map(key => ({ [key]: new RegExp(plate.split("").map(literal).join("[\\s-]*"), "i") })) : []) } });
   }
-  const [result] = await ExtendBooking.aggregate([...relationships(scope, user.role === "SUPER_ADMIN"), { $facet: {
+  // Booking establishes ownership before counts or pagination. Optional display
+  // relationships need only the visible page unless search/category uses them.
+  const joined = eagerRelationships || Boolean(f.search) || f.category !== "all";
+  return [...bookingRelationship(scope, admin),
+    ...(joined ? rentalRelationships(scope) : [{ $set: { _requested: { $ifNull: ["$requestedDropDate", "$newToDate"] } } }]), { $facet: {
     stats: [{ $group: { _id: null, total: { $sum: 1 }, pending: { $sum: { $cond: [{ $eq: ["$status", "pending"] }, 1, 0] } }, approved: { $sum: { $cond: [{ $in: ["$status", ["approved", "accepted"]] }, 1, 0] } }, rejected: { $sum: { $cond: [{ $in: ["$status", ["rejected", "declined"]] }, 1, 0] } } } }],
-    rows: [{ $match: match }, ...search, { $sort: sorts[f.sort] }, { $skip: (f.page - 1) * f.limit }, { $limit: f.limit }],
+    rows: [{ $match: match }, ...search, { $sort: sorts[f.sort] }, { $skip: (f.page - 1) * f.limit }, { $limit: f.limit }, ...(joined ? [] : rentalRelationships(scope))],
     count: [{ $match: match }, ...search, { $count: "total" }],
-  } }]);
+  } }];
+}
+
+export async function extensionRequests(user, query = {}) {
+  const f = filters(query), scope = await fleetReadScope(user, "Extension requests");
+  const [result] = await ExtendBooking.aggregate(buildExtensionListPipeline(f, scope, user.role === "SUPER_ADMIN"));
   const total = result.count[0]?.total || 0, { _id, ...stats } = result.stats[0] || { total: 0, pending: 0, approved: 0, rejected: 0 };
   return { success: true, data: result.rows.map(dto), stats, pagination: { page: f.page, limit: f.limit, total, pages: Math.max(1, Math.ceil(total / f.limit)), hasMore: f.page * f.limit < total }, meta: { scope: "global_authorized", timezone: "Asia/Kolkata", approvalEffect: "booking_and_rental_extension" } };
 }

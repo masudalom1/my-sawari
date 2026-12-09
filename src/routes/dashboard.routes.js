@@ -23,7 +23,11 @@ import { cacheResponse } from "../realtime/responseCache.js";
 // 30 s, the old polling interval; the rest after 5 min as a safety net.
 const TIME_DEPENDENT_MS = 30_000;
 const DATA_ONLY_MS = 5 * 60_000;
-const tenantCacheKey = (req) => `${req.user?._id}:${req.originalUrl}`;
+const tenantCacheKey = (req) => JSON.stringify([req.user?._id, req.user?.company?._id || req.user?.company, req.user?.businessName, req.user?.role, req.originalUrl]);
+// These projections contain no employee fields. User balance/lock updates do
+// not change them; authentication still runs afresh before every cache lookup.
+const catalog = cacheResponse({ maxAgeMs: 15_000, cacheKey: tenantCacheKey, topics: ["vehicles", "permissions"] });
+const maintenance = cacheResponse({ maxAgeMs: 30_000, cacheKey: tenantCacheKey, topics: ["maintenances", "vehicles", "permissions"] });
 const untilChanged = cacheResponse({ maxAgeMs: DATA_ONLY_MS, cacheKey: tenantCacheKey });
 const timeDependent = cacheResponse({ maxAgeMs: TIME_DEPENDENT_MS, cacheKey: tenantCacheKey });
 const timeline = cacheResponse({
@@ -34,14 +38,15 @@ const timeline = cacheResponse({
 
 
 const router = express.Router();
+router.use((_req, res, next) => { res.set("Cache-Control", "private, no-store"); next(); });
 
-router.get("/import", protect, requirePermission(PERMISSIONS.dashboard.view), untilChanged, getVehiclesForImport);
+router.get("/import", protect, requirePermission(PERMISSIONS.dashboard.view), catalog, getVehiclesForImport);
 router.get("/bookings/import", protect, requirePermission(PERMISSIONS.dashboard.view), untilChanged, getBookingsForImport);
 router.get("/bookings/timeline", protect, requirePermission(PERMISSIONS.dashboard.view), timeline, getTimelineBookings); // fast: live / range
 router.get("/payments/import", protect, requirePermission(PERMISSIONS.revenue.view), getPaymentsForImport);
 router.post("/maintenance", protect, requirePermission(PERMISSIONS.dashboard.create), createMaintenance);
 router.get("/maintenance", protect, requirePermission(PERMISSIONS.dashboard.view), getMaintenances);
-router.get("/maintenance/timeline", protect, requirePermission(PERMISSIONS.dashboard.view), untilChanged, getTimelineMaintenances); // fast: no populate
+router.get("/maintenance/timeline", protect, requirePermission(PERMISSIONS.dashboard.view), maintenance, getTimelineMaintenances); // fast: no populate
 router.get("/stats", protect, requirePermission(PERMISSIONS.dashboard.view), timeDependent, getDashboardStats);
 router.get("/revenue/vehicles", protect, requirePermission(PERMISSIONS.vehicleRevenue.view), getVehicleRevenue);
 router.get("/bookingrevenue", protect, requirePermission(PERMISSIONS.revenue.view), getBookingDashboardRevenue);

@@ -1,0 +1,2928 @@
+{
+  "capturedAt": "2026-12-08T18:42:17.642Z",
+  "environment": "isolated MongoMemoryReplSet; 6000 synthetic documents per measured collection; all pre-existing schema indexes installed; no live DB writes",
+  "mongoVersion": "7.0.14",
+  "inventory": [
+    {
+      "model": "User",
+      "collection": "users",
+      "fields": [
+        "fullName",
+        "mobileNumber",
+        "email",
+        "businessName",
+        "password",
+        "role",
+        "accountStatus",
+        "isEmailVerified",
+        "isMobileVerified",
+        "failedLoginAttempts",
+        "lockUntil",
+        "refreshToken",
+        "lastLoginAt",
+        "lastLoginIP",
+        "profileImage",
+        "permissions",
+        "permissionOverrides",
+        "permissionOverridesUpdatedBy",
+        "permissionOverridesUpdatedAt",
+        "branchId",
+        "createdBy",
+        "deletedAt",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "mobileNumber_1",
+          "key": {
+            "mobileNumber": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "email_1",
+          "key": {
+            "email": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "role_1",
+          "key": {
+            "role": 1
+          }
+        }
+      ]
+    },
+    {
+      "model": "RbacAuditLog",
+      "collection": "rbacauditlogs",
+      "fields": [
+        "businessName",
+        "actor",
+        "action",
+        "targetType",
+        "targetUser",
+        "targetRole",
+        "changes",
+        "_id",
+        "createdAt",
+        "updatedAt"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "businessName_1_createdAt_-1__id_-1",
+          "key": {
+            "businessName": 1,
+            "createdAt": -1,
+            "_id": -1
+          }
+        },
+        {
+          "name": "businessName_1_targetType_1_targetUser_1_createdAt_-1",
+          "key": {
+            "businessName": 1,
+            "targetType": 1,
+            "targetUser": 1,
+            "createdAt": -1
+          }
+        }
+      ]
+    },
+    {
+      "model": "UserManagementLock",
+      "collection": "usermanagementlocks",
+      "fields": [
+        "_id",
+        "lockId",
+        "lockedUntil"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        }
+      ]
+    },
+    {
+      "model": "RolePermission",
+      "collection": "rolepermissions",
+      "fields": [
+        "businessName",
+        "role",
+        "permissions",
+        "updatedBy",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "businessName_1_role_1",
+          "key": {
+            "businessName": 1,
+            "role": 1
+          },
+          "unique": true
+        }
+      ]
+    },
+    {
+      "model": "Handover",
+      "collection": "handovers",
+      "fields": [
+        "company",
+        "createdBy",
+        "bookingId",
+        "customer.fullName",
+        "customer.mobileNumber",
+        "customer.alternateMobileNumber",
+        "customer.occupation",
+        "customer.destination",
+        "identity.aadhaarNumber",
+        "identity.drivingLicenseNumber",
+        "vehicle.vehicleId",
+        "vehicle.vehicleName",
+        "vehicle.vehicleNumber",
+        "vehicle.vehicleColor",
+        "vehicle.handoverKm",
+        "vehicle.spareAvailable",
+        "vehicle.toolkitAvailable",
+        "vehicleHistory",
+        "trip.tripType",
+        "trip.numberOfDays",
+        "trip.pickupDateTime",
+        "trip.dropDateTime",
+        "membershipDiscount",
+        "sawariCashUsed",
+        "payment.membershipDiscount",
+        "payment.sawariCashUsed",
+        "payment.fuelLevel",
+        "payment.fastTagBalance",
+        "payment.fastTagPayableAmount",
+        "payment.totalFare",
+        "payment.securityDeposit",
+        "payment.extraCharges",
+        "payment.discountAmount",
+        "payment.totalAmount",
+        "payment.bookingAmountPaid",
+        "payment.amountReceivedNow",
+        "payment.refundedAmount",
+        "payment.refundDue",
+        "payment.refundBreakdown.cash",
+        "payment.refundBreakdown.phonePe",
+        "payment.balanceAmount",
+        "payment.paymentMethod",
+        "payment.paymentBreakdown.gpay",
+        "payment.paymentBreakdown.cash",
+        "payment.paymentBreakdown.phonePe",
+        "payment.paymentBreakdown.razorpay",
+        "payment.paymentStatus",
+        "payment.billSummary.driverCharge",
+        "payment.billSummary.membershipDiscount",
+        "payment.billSummary.couponDiscount",
+        "payment.billSummary.manualDiscount",
+        "payment.billSummary.sawariCashUsed",
+        "payment.billSummary.refundedAmount",
+        "payment.billSummary.refundDue",
+        "payment.billSummary.totalFare",
+        "payment.billSummary.fastTagPayable",
+        "payment.billSummary.pickupCharge",
+        "payment.billSummary.dropCharge",
+        "payment.billSummary.securityDeposit",
+        "payment.billSummary.extraCharges",
+        "payment.billSummary.discountAmount",
+        "payment.billSummary.totalAmount",
+        "payment.billSummary.bookingAmountPaid",
+        "payment.billSummary.amountReceivedNow",
+        "payment.billSummary.totalCollected",
+        "payment.billSummary.balanceAmount",
+        "extensionBills",
+        "rentalRequests",
+        "rentalRevision",
+        "notes",
+        "images.customerPhoto",
+        "images.customerProfileImage",
+        "images.customerWithVehicle",
+        "images.idCardFront",
+        "images.idCardBack",
+        "images.drivingLicenseFront",
+        "images.drivingLicenseBack",
+        "images.toolkit",
+        "images.spareTyre",
+        "images.odometer",
+        "images.fuelGauge",
+        "images.interior",
+        "images.roofTop",
+        "images.vehicleFront",
+        "images.vehicleRear",
+        "images.vehicleLeft",
+        "images.vehicleRight",
+        "images.damageImages",
+        "hasUploadedImages",
+        "bookingStatus",
+        "handoverStatus",
+        "returnDetails.returnedAt",
+        "returnDetails.returnedBy",
+        "returnDetails.remarks",
+        "returnDetails.vehicleCondition",
+        "isDeleted",
+        "assignedDriver",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          }
+        },
+        {
+          "name": "bookingId_1",
+          "key": {
+            "bookingId": 1
+          }
+        },
+        {
+          "name": "bookingStatus_1",
+          "key": {
+            "bookingStatus": 1
+          }
+        }
+      ]
+    },
+    {
+      "model": "ServiceTask",
+      "collection": "servicetasks",
+      "fields": [
+        "company",
+        "booking",
+        "bookingCode",
+        "type",
+        "customerName",
+        "mobileNumber",
+        "vehicleName",
+        "vehicleNumber",
+        "address",
+        "landmark",
+        "pickupCharge",
+        "dropCharge",
+        "scheduledAt",
+        "status",
+        "assignedTo",
+        "assignedBy",
+        "assignedAt",
+        "startedAt",
+        "startLocation",
+        "reachedAt",
+        "reachLocation",
+        "completedAt",
+        "completeLocation",
+        "cancelledAt",
+        "cancelledBy",
+        "cancelReason",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "booking_1_type_1",
+          "key": {
+            "booking": 1,
+            "type": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "company_1_status_1_scheduledAt_1",
+          "key": {
+            "company": 1,
+            "status": 1,
+            "scheduledAt": 1
+          }
+        },
+        {
+          "name": "assignedTo_1_status_1_scheduledAt_1",
+          "key": {
+            "assignedTo": 1,
+            "status": 1,
+            "scheduledAt": 1
+          }
+        }
+      ]
+    },
+    {
+      "model": "Booking",
+      "collection": "bookings",
+      "fields": [
+        "lead",
+        "company",
+        "createdBy",
+        "bookingSource",
+        "bookingCode",
+        "bookingId",
+        "customerName",
+        "mobileNumber",
+        "alternateMobileNumber",
+        "occupation",
+        "aadhaarNumber",
+        "drivingLicenseNumber",
+        "destination",
+        "tripType",
+        "fromDate",
+        "toDate",
+        "originalEndDate",
+        "pickupTime",
+        "flexibleTime",
+        "dropTime",
+        "totalDays",
+        "residents",
+        "vehicleId",
+        "vehicleName",
+        "vehicleNumber",
+        "vehicleColor",
+        "paymentDate",
+        "paymentTime",
+        "customPaymentDate",
+        "transactionId",
+        "quotationAmount",
+        "bookingAmount",
+        "discountAmount",
+        "securityDeposit",
+        "fastagBalance",
+        "paymentMethod",
+        "payment.paymentDate",
+        "payment.paymentTime",
+        "payment.customPaymentDate",
+        "payment.transactionId",
+        "payment.rentalRate",
+        "payment.vehicleRent",
+        "payment.pickupCharge",
+        "payment.dropCharge",
+        "payment.fastagAmount",
+        "payment.totalAmount",
+        "payment.discountAmount",
+        "payment.membershipDiscount",
+        "payment.manualDiscount",
+        "payment.securityDeposit",
+        "payment.bookingAmountPaid",
+        "payment.balanceAmount",
+        "payment.totalCollected",
+        "payment.paymentMethod",
+        "payment.paymentBreakdown.cash",
+        "payment.paymentBreakdown.phonePe",
+        "payment.paymentBreakdown.gpay",
+        "payment.paymentBreakdown.razorpay",
+        "payment.paymentStatus",
+        "vehicleHistory",
+        "pickupDropRequired",
+        "assignedDriver",
+        "serviceType",
+        "pickup.location",
+        "pickup.landmark",
+        "pickup.mapLink",
+        "pickup.charge",
+        "drop.location",
+        "drop.landmark",
+        "drop.mapLink",
+        "drop.charge",
+        "pickupDropNotes",
+        "status",
+        "cancellationReason",
+        "cancelledAt",
+        "cancelledBy",
+        "handover",
+        "vehicleReturn",
+        "remarks",
+        "isDeleted",
+        "deletedAt",
+        "deletedBy",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "lead_1",
+          "key": {
+            "lead": 1
+          }
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          }
+        },
+        {
+          "name": "bookingSource_1",
+          "key": {
+            "bookingSource": 1
+          }
+        },
+        {
+          "name": "bookingCode_1",
+          "key": {
+            "bookingCode": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "bookingId_1",
+          "key": {
+            "bookingId": 1
+          }
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          }
+        },
+        {
+          "name": "isDeleted_1",
+          "key": {
+            "isDeleted": 1
+          }
+        },
+        {
+          "name": "company_1_status_1",
+          "key": {
+            "company": 1,
+            "status": 1
+          }
+        },
+        {
+          "name": "company_1_lead_1",
+          "key": {
+            "company": 1,
+            "lead": 1
+          }
+        },
+        {
+          "name": "company_1_vehicleId_1",
+          "key": {
+            "company": 1,
+            "vehicleId": 1
+          }
+        },
+        {
+          "name": "company_1_mobileNumber_1",
+          "key": {
+            "company": 1,
+            "mobileNumber": 1
+          }
+        },
+        {
+          "name": "company_1_fromDate_1",
+          "key": {
+            "company": 1,
+            "fromDate": 1
+          }
+        },
+        {
+          "name": "company_1_toDate_1",
+          "key": {
+            "company": 1,
+            "toDate": 1
+          }
+        },
+        {
+          "name": "company_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "createdAt": -1
+          }
+        },
+        {
+          "name": "company_1_bookingSource_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "bookingSource": 1,
+            "createdAt": -1
+          }
+        },
+        {
+          "name": "company_1_vehicleId_1_status_1_fromDate_1_toDate_1",
+          "key": {
+            "company": 1,
+            "vehicleId": 1,
+            "status": 1,
+            "fromDate": 1,
+            "toDate": 1
+          }
+        }
+      ]
+    },
+    {
+      "model": "Vehicle",
+      "collection": "vehicles",
+      "fields": [
+        "company",
+        "createdBy",
+        "vehicleName",
+        "displayName",
+        "vehicleNumber",
+        "manufacturer",
+        "model",
+        "variant",
+        "modelYear",
+        "pricePerDay",
+        "bookingAvailabilityVersion",
+        "category",
+        "payments",
+        "vehicleType",
+        "fuelType",
+        "transmission",
+        "seatingCapacity",
+        "color",
+        "chassisNumber",
+        "engineNumber",
+        "registrationDate",
+        "insuranceValidUpto",
+        "pucValidUpto",
+        "fitnessValidUpto",
+        "notes",
+        "images",
+        "status",
+        "maintenance.required",
+        "maintenance.currentMaintenance",
+        "maintenance.maintenanceHistory",
+        "maintenance.reason",
+        "maintenance.estimatedDays",
+        "maintenance.estimatedCompletionDate",
+        "maintenance.markedBy",
+        "maintenance.markedAt",
+        "deactivation.date",
+        "deactivation.deactivatedBy",
+        "deactivation.deactivatedAt",
+        "deactivation.reason",
+        "deactivation.notes",
+        "deactivation.previousStatus",
+        "deactivationHistory",
+        "isDeleted",
+        "deletedAt",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          }
+        },
+        {
+          "name": "vehicleNumber_1",
+          "key": {
+            "vehicleNumber": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "category_1",
+          "key": {
+            "category": 1
+          }
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          }
+        },
+        {
+          "name": "isDeleted_1",
+          "key": {
+            "isDeleted": 1
+          }
+        },
+        {
+          "name": "company_1_vehicleNumber_1",
+          "key": {
+            "company": 1,
+            "vehicleNumber": 1
+          }
+        }
+      ]
+    },
+    {
+      "model": "PaymentHistory",
+      "collection": "paymenthistories",
+      "fields": [
+        "company",
+        "customPaymentDate",
+        "paymentDate",
+        "paymentTime",
+        "bookingId",
+        "refundRequestId",
+        "handoverId",
+        "rentalOperation",
+        "customer.fullName",
+        "customer.mobileNumber",
+        "vehicle.vehicleId",
+        "vehicle.vehicleName",
+        "vehicle.vehicleNumber",
+        "booking.fromDate",
+        "booking.toDate",
+        "booking.bookingAmount",
+        "amount",
+        "paymentMethod",
+        "upiLast4",
+        "transactionId",
+        "paymentBreakdown.cash",
+        "paymentBreakdown.phonePe",
+        "paymentBreakdown.gpay",
+        "paymentBreakdown.razorpay",
+        "type",
+        "note",
+        "createdBy",
+        "isCollected",
+        "isPhonePeCollected",
+        "collectedAmount",
+        "collectedPhonePe",
+        "lastCollectedAt",
+        "lastCollectedBy",
+        "lastCollectedByName",
+        "collectionHistory",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          }
+        },
+        {
+          "name": "handoverId_1",
+          "key": {
+            "handoverId": 1
+          }
+        },
+        {
+          "name": "isCollected_1",
+          "key": {
+            "isCollected": 1
+          }
+        },
+        {
+          "name": "isPhonePeCollected_1",
+          "key": {
+            "isPhonePeCollected": 1
+          }
+        },
+        {
+          "name": "paymentMethod_1_isCollected_1_createdAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "isCollected": 1,
+            "createdAt": -1
+          }
+        },
+        {
+          "name": "paymentMethod_1_isCollected_1_lastCollectedAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "isCollected": 1,
+            "lastCollectedAt": -1
+          }
+        },
+        {
+          "name": "paymentMethod_1_isPhonePeCollected_1_createdAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "isPhonePeCollected": 1,
+            "createdAt": -1
+          }
+        },
+        {
+          "name": "paymentMethod_1_isPhonePeCollected_1_lastCollectedAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "isPhonePeCollected": 1,
+            "lastCollectedAt": -1
+          }
+        },
+        {
+          "name": "paymentMethod_1_createdAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "createdAt": -1
+          }
+        },
+        {
+          "name": "paymentMethod_1_lastCollectedAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "lastCollectedAt": -1
+          }
+        },
+        {
+          "name": "type_1_createdAt_-1",
+          "key": {
+            "type": 1,
+            "createdAt": -1
+          }
+        },
+        {
+          "name": "createdAt_-1__id_-1",
+          "key": {
+            "createdAt": -1,
+            "_id": -1
+          }
+        },
+        {
+          "name": "bookingId_1_createdAt_-1",
+          "key": {
+            "bookingId": 1,
+            "createdAt": -1
+          }
+        },
+        {
+          "name": "refundRequestId_1",
+          "key": {
+            "refundRequestId": 1
+          },
+          "unique": true,
+          "partialFilterExpression": {
+            "refundRequestId": {
+              "$type": "objectId"
+            }
+          }
+        },
+        {
+          "name": "paymentDate_-1",
+          "key": {
+            "paymentDate": -1
+          }
+        },
+        {
+          "name": "customPaymentDate_-1",
+          "key": {
+            "customPaymentDate": -1
+          }
+        }
+      ]
+    },
+    {
+      "model": "CashHandover",
+      "collection": "cashhandovers",
+      "fields": [
+        "company",
+        "collectorId",
+        "collectorName",
+        "receivedBy",
+        "receivedByName",
+        "amount",
+        "note",
+        "handedOverAt",
+        "balanceBefore",
+        "balanceAfter",
+        "seq",
+        "status",
+        "voidedAt",
+        "voidedBy",
+        "voidedByName",
+        "voidReason",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          }
+        },
+        {
+          "name": "collectorId_1_seq_1",
+          "key": {
+            "collectorId": 1,
+            "seq": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "collectorId_1_status_1_handedOverAt_-1",
+          "key": {
+            "collectorId": 1,
+            "status": 1,
+            "handedOverAt": -1
+          }
+        },
+        {
+          "name": "status_1_handedOverAt_-1",
+          "key": {
+            "status": 1,
+            "handedOverAt": -1
+          }
+        },
+        {
+          "name": "handedOverAt_-1",
+          "key": {
+            "handedOverAt": -1
+          }
+        }
+      ]
+    },
+    {
+      "model": "Maintenance",
+      "collection": "maintenances",
+      "fields": [
+        "vehicle",
+        "startDate",
+        "endDate",
+        "maintenanceType",
+        "title",
+        "description",
+        "garage.name",
+        "garage.contact",
+        "garage.address",
+        "garage.gstin",
+        "costs.partsCost",
+        "costs.labourCost",
+        "costs.totalCost",
+        "odometer",
+        "expectedCompletionDate",
+        "completedDate",
+        "completionProof.billImage",
+        "completionProof.cardImage",
+        "completionProof.note",
+        "images",
+        "additionalNotes",
+        "status",
+        "statusHistory",
+        "createdBy",
+        "createdByName",
+        "createdFrom",
+        "isDeleted",
+        "_id",
+        "createdAt",
+        "updatedAt"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "vehicle_1",
+          "key": {
+            "vehicle": 1
+          }
+        },
+        {
+          "name": "startDate_1",
+          "key": {
+            "startDate": 1
+          }
+        },
+        {
+          "name": "endDate_1",
+          "key": {
+            "endDate": 1
+          }
+        },
+        {
+          "name": "isDeleted_1",
+          "key": {
+            "isDeleted": 1
+          }
+        },
+        {
+          "name": "vehicle_1_startDate_1_endDate_1",
+          "key": {
+            "vehicle": 1,
+            "startDate": 1,
+            "endDate": 1
+          }
+        },
+        {
+          "name": "vehicle_1_createdAt_-1",
+          "key": {
+            "vehicle": 1,
+            "createdAt": -1
+          }
+        }
+      ]
+    },
+    {
+      "model": "VehicleReturn",
+      "collection": "vehiclereturns",
+      "fields": [
+        "company",
+        "createdBy",
+        "handover",
+        "vehicle",
+        "customerName",
+        "fuelLevel",
+        "kilometersAtReturn",
+        "hasDamage",
+        "damageNotes",
+        "inspection",
+        "images.vehicleFront",
+        "images.vehicleRear",
+        "images.vehicleLeft",
+        "images.vehicleRight",
+        "images.tyreFrontLeft",
+        "images.tyreFrontRight",
+        "images.tyreRearLeft",
+        "images.tyreRearRight",
+        "images.spareTyre",
+        "images.toolkit",
+        "damageImages",
+        "additionalImages",
+        "damageCostDetails",
+        "settlementDetails",
+        "returnStatus",
+        "receivedBy",
+        "receivingTime",
+        "scheduledReturnTime",
+        "timeStatus",
+        "delayInMinutes",
+        "delayText",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          }
+        },
+        {
+          "name": "handover_1",
+          "key": {
+            "handover": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "vehicle_1",
+          "key": {
+            "vehicle": 1
+          }
+        },
+        {
+          "name": "settlementDetails.status_1",
+          "key": {
+            "settlementDetails.status": 1
+          }
+        },
+        {
+          "name": "settlementDetails.finalBalance_1",
+          "key": {
+            "settlementDetails.finalBalance": 1
+          }
+        },
+        {
+          "name": "damageCostDetails.status_1",
+          "key": {
+            "damageCostDetails.status": 1
+          }
+        },
+        {
+          "name": "company_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "createdAt": -1
+          }
+        },
+        {
+          "name": "vehicle_1_createdAt_-1",
+          "key": {
+            "vehicle": 1,
+            "createdAt": -1
+          }
+        },
+        {
+          "name": "customerName_1",
+          "key": {
+            "customerName": 1
+          }
+        }
+      ]
+    },
+    {
+      "model": "Membership",
+      "collection": "memberships",
+      "fields": [
+        "membershipId",
+        "customerId",
+        "customerName",
+        "createdBy",
+        "createdByUser",
+        "createdByName",
+        "plan",
+        "activatedAt",
+        "expiresAt",
+        "totalSaved",
+        "payment.amount",
+        "payment.paymentMethod",
+        "payment.paymentBreakdown",
+        "payment.upiLastFour",
+        "payment.paymentId",
+        "payment.transactionId",
+        "payment.status",
+        "payment.paidAt",
+        "revokedAt",
+        "revokedBy",
+        "revokedByName",
+        "revokeReason",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "membershipId_1",
+          "key": {
+            "membershipId": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "customerId_1",
+          "key": {
+            "customerId": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "createdAt_-1",
+          "key": {
+            "createdAt": -1
+          }
+        },
+        {
+          "name": "expiresAt_-1",
+          "key": {
+            "expiresAt": -1
+          }
+        }
+      ]
+    },
+    {
+      "model": "Customer",
+      "collection": "customers",
+      "fields": [
+        "customerName",
+        "mobileNumber",
+        "status",
+        "email",
+        "walletBalance",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        }
+      ]
+    },
+    {
+      "model": "Lead",
+      "collection": "leads",
+      "fields": [
+        "leadId",
+        "leadDate",
+        "leadTime",
+        "customerName",
+        "mobileNumber",
+        "customerId",
+        "isCustomerInterestLead",
+        "interestStatus",
+        "interestAssignedTo",
+        "interestNextFollowupDate",
+        "vehicleType",
+        "vehicleName",
+        "fromDate",
+        "toDate",
+        "totalDays",
+        "residents",
+        "whatsappSent",
+        "whatsappSentAt",
+        "priority",
+        "leadOwner",
+        "missedCalls",
+        "cabService",
+        "source",
+        "campaignName",
+        "utmSource",
+        "utmMedium",
+        "status",
+        "conversationSummary",
+        "detailedConversation",
+        "lastContactedDate",
+        "lastFollowupDate",
+        "nextFollowupDate",
+        "nextActionItem",
+        "mondayLead",
+        "longBookingLead",
+        "strategyForClosing",
+        "strategyPreparedBy",
+        "quotationSent",
+        "quotationSentAt",
+        "quotationAmount",
+        "bookingConfirmedAt",
+        "bookingId",
+        "reasonForDealLoss",
+        "remarksFeedback",
+        "feedbackBy",
+        "notes",
+        "company",
+        "isBookingCreated",
+        "booking.alternateMobileNumber",
+        "booking.occupation",
+        "booking.destination",
+        "booking.aadhaarNumber",
+        "booking.drivingLicenseNumber",
+        "booking.tripType",
+        "booking.vehicleId",
+        "booking.vehicleName",
+        "booking.bookingAmount",
+        "booking.discountAmount",
+        "booking.createdAt",
+        "createdBy",
+        "isDeleted",
+        "deletedAt",
+        "deletedBy",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "leadId_1",
+          "key": {
+            "leadId": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "customerName_1",
+          "key": {
+            "customerName": 1
+          }
+        },
+        {
+          "name": "mobileNumber_1",
+          "key": {
+            "mobileNumber": 1
+          }
+        },
+        {
+          "name": "isCustomerInterestLead_1",
+          "key": {
+            "isCustomerInterestLead": 1
+          }
+        },
+        {
+          "name": "priority_1",
+          "key": {
+            "priority": 1
+          }
+        },
+        {
+          "name": "leadOwner_1",
+          "key": {
+            "leadOwner": 1
+          }
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          }
+        },
+        {
+          "name": "nextFollowupDate_1",
+          "key": {
+            "nextFollowupDate": 1
+          }
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          }
+        },
+        {
+          "name": "isBookingCreated_1",
+          "key": {
+            "isBookingCreated": 1
+          }
+        },
+        {
+          "name": "isDeleted_1",
+          "key": {
+            "isDeleted": 1
+          }
+        },
+        {
+          "name": "customerName_text_mobileNumber_text_conversationSummary_text_detailedConversation_text_remarksFeedback_text",
+          "key": {
+            "_fts": "text",
+            "_ftsx": 1
+          }
+        },
+        {
+          "name": "company_1_status_1",
+          "key": {
+            "company": 1,
+            "status": 1
+          }
+        },
+        {
+          "name": "company_1_priority_1",
+          "key": {
+            "company": 1,
+            "priority": 1
+          }
+        },
+        {
+          "name": "company_1_leadOwner_1",
+          "key": {
+            "company": 1,
+            "leadOwner": 1
+          }
+        },
+        {
+          "name": "company_1_source_1",
+          "key": {
+            "company": 1,
+            "source": 1
+          }
+        },
+        {
+          "name": "company_1_createdBy_1",
+          "key": {
+            "company": 1,
+            "createdBy": 1
+          }
+        },
+        {
+          "name": "company_1_leadDate_-1",
+          "key": {
+            "company": 1,
+            "leadDate": -1
+          }
+        },
+        {
+          "name": "company_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "createdAt": -1
+          }
+        },
+        {
+          "name": "company_1_nextFollowupDate_1",
+          "key": {
+            "company": 1,
+            "nextFollowupDate": 1
+          }
+        },
+        {
+          "name": "company_1_lastFollowupDate_-1",
+          "key": {
+            "company": 1,
+            "lastFollowupDate": -1
+          }
+        },
+        {
+          "name": "company_1_isDeleted_1",
+          "key": {
+            "company": 1,
+            "isDeleted": 1
+          }
+        },
+        {
+          "name": "company_1_mobileNumber_1",
+          "key": {
+            "company": 1,
+            "mobileNumber": 1
+          }
+        },
+        {
+          "name": "company_1_customerName_1",
+          "key": {
+            "company": 1,
+            "customerName": 1
+          }
+        },
+        {
+          "name": "company_1_vehicleType_1",
+          "key": {
+            "company": 1,
+            "vehicleType": 1
+          }
+        },
+        {
+          "name": "company_1_whatsappSent_1",
+          "key": {
+            "company": 1,
+            "whatsappSent": 1
+          }
+        },
+        {
+          "name": "company_1_quotationSent_1",
+          "key": {
+            "company": 1,
+            "quotationSent": 1
+          }
+        },
+        {
+          "name": "company_1_mondayLead_1",
+          "key": {
+            "company": 1,
+            "mondayLead": 1
+          }
+        },
+        {
+          "name": "company_1_longBookingLead_1",
+          "key": {
+            "company": 1,
+            "longBookingLead": 1
+          }
+        },
+        {
+          "name": "company_1_bookingConfirmedAt_-1",
+          "key": {
+            "company": 1,
+            "bookingConfirmedAt": -1
+          }
+        },
+        {
+          "name": "company_1_fromDate_1_toDate_1",
+          "key": {
+            "company": 1,
+            "fromDate": 1,
+            "toDate": 1
+          }
+        },
+        {
+          "name": "company_1_updatedAt_-1",
+          "key": {
+            "company": 1,
+            "updatedAt": -1
+          }
+        },
+        {
+          "name": "unique_customer_interest_lead",
+          "key": {
+            "company": 1,
+            "customerId": 1
+          },
+          "unique": true,
+          "partialFilterExpression": {
+            "isCustomerInterestLead": true,
+            "customerId": {
+              "$type": "objectId"
+            },
+            "isDeleted": false
+          }
+        }
+      ]
+    },
+    {
+      "model": "LeadHistory",
+      "collection": "leadhistories",
+      "fields": [
+        "lead",
+        "company",
+        "field",
+        "oldValue",
+        "newValue",
+        "action",
+        "changedBy",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "lead_1",
+          "key": {
+            "lead": 1
+          }
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          }
+        },
+        {
+          "name": "lead_1_createdAt_-1",
+          "key": {
+            "lead": 1,
+            "createdAt": -1
+          }
+        }
+      ]
+    },
+    {
+      "model": "Refund",
+      "collection": "refunds",
+      "fields": [
+        "customerId",
+        "refundSource",
+        "refundType",
+        "upiId",
+        "accountDetails.accountNumber",
+        "accountDetails.ifscCode",
+        "accountDetails.accountHolderName",
+        "accountDetails.bankName",
+        "transactionReference",
+        "statusHistory",
+        "company",
+        "bookingId",
+        "requestKey",
+        "source",
+        "customerName",
+        "customerMobile",
+        "vehicleName",
+        "vehicleNumber",
+        "bookingAmount",
+        "amount",
+        "method",
+        "customerUpiId",
+        "proofImageUrl",
+        "reason",
+        "utr",
+        "completionProofImageUrl",
+        "status",
+        "requestedBy",
+        "approvedBy",
+        "approvedAt",
+        "rejectedBy",
+        "rejectedAt",
+        "rejectionReason",
+        "refundedBy",
+        "refundedAt",
+        "requestedAt",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          }
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          }
+        },
+        {
+          "name": "requestKey_1",
+          "key": {
+            "requestKey": 1
+          },
+          "unique": true,
+          "partialFilterExpression": {
+            "requestKey": {
+              "$type": "string"
+            }
+          }
+        },
+        {
+          "name": "bookingId_1_status_1",
+          "key": {
+            "bookingId": 1,
+            "status": 1
+          }
+        },
+        {
+          "name": "company_1_status_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "status": 1,
+            "createdAt": -1
+          }
+        }
+      ]
+    },
+    {
+      "model": "CustomerActivity",
+      "collection": "customer_activity",
+      "fields": [
+        "customerId",
+        "mobileNumber",
+        "sessionId",
+        "action",
+        "screen",
+        "details",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        }
+      ]
+    },
+    {
+      "model": "LeadActivity",
+      "collection": "leadactivities",
+      "fields": [
+        "lead",
+        "company",
+        "contactType",
+        "direction",
+        "duration",
+        "activitySummary",
+        "outcome",
+        "followUpRequired",
+        "nextFollowUpDate",
+        "leadStatusAfterContact",
+        "createdBy",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "lead_1",
+          "key": {
+            "lead": 1
+          }
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          }
+        },
+        {
+          "name": "lead_1_createdAt_-1",
+          "key": {
+            "lead": 1,
+            "createdAt": -1
+          }
+        }
+      ]
+    },
+    {
+      "model": "ApiActivityLog",
+      "collection": "apiactivitylogs",
+      "fields": [
+        "_id"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        }
+      ]
+    },
+    {
+      "model": "ExpenseCounter",
+      "collection": "expensecounters",
+      "fields": [
+        "_id",
+        "seq"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        }
+      ]
+    },
+    {
+      "model": "Expense",
+      "collection": "expenses",
+      "fields": [
+        "refNo",
+        "clientRequestId",
+        "requestedBy",
+        "requestedByName",
+        "category",
+        "categoryLabel",
+        "mainCategory",
+        "mainCategoryLabel",
+        "subCategory",
+        "vehicle",
+        "expenseAt",
+        "amount",
+        "note",
+        "permissionFrom",
+        "permissionFromCustom",
+        "payTo",
+        "payee",
+        "source",
+        "walletTx",
+        "payout",
+        "receipt",
+        "status",
+        "approvedAmount",
+        "approveNote",
+        "approvedBy",
+        "approvedAt",
+        "rejectReason",
+        "rejectedBy",
+        "rejectedAt",
+        "transferredAmount",
+        "transferMethod",
+        "transferRef",
+        "transferNote",
+        "transferredBy",
+        "transferredAt",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "refNo_1",
+          "key": {
+            "refNo": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "requestedBy_1",
+          "key": {
+            "requestedBy": 1
+          }
+        },
+        {
+          "name": "category_1",
+          "key": {
+            "category": 1
+          }
+        },
+        {
+          "name": "mainCategory_1",
+          "key": {
+            "mainCategory": 1
+          }
+        },
+        {
+          "name": "expenseAt_1",
+          "key": {
+            "expenseAt": 1
+          }
+        },
+        {
+          "name": "payTo_1",
+          "key": {
+            "payTo": 1
+          }
+        },
+        {
+          "name": "source_1",
+          "key": {
+            "source": 1
+          }
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          }
+        },
+        {
+          "name": "createdAt_-1",
+          "key": {
+            "createdAt": -1
+          }
+        },
+        {
+          "name": "requestedBy_1_createdAt_-1",
+          "key": {
+            "requestedBy": 1,
+            "createdAt": -1
+          }
+        },
+        {
+          "name": "status_1_createdAt_-1",
+          "key": {
+            "status": 1,
+            "createdAt": -1
+          }
+        },
+        {
+          "name": "mainCategory_1_createdAt_-1",
+          "key": {
+            "mainCategory": 1,
+            "createdAt": -1
+          }
+        },
+        {
+          "name": "vehicle.id_1_createdAt_-1",
+          "key": {
+            "vehicle.id": 1,
+            "createdAt": -1
+          }
+        },
+        {
+          "name": "requestedBy_1_clientRequestId_1",
+          "key": {
+            "requestedBy": 1,
+            "clientRequestId": 1
+          },
+          "unique": true,
+          "partialFilterExpression": {
+            "clientRequestId": {
+              "$type": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "model": "Wallet",
+      "collection": "wallets",
+      "fields": [
+        "user",
+        "userName",
+        "balance",
+        "credited",
+        "spent",
+        "refunded",
+        "deducted",
+        "lastTopUp.amount",
+        "lastTopUp.at",
+        "lastTopUp.by",
+        "lastTxAt",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "user_1",
+          "key": {
+            "user": 1
+          },
+          "unique": true
+        }
+      ]
+    },
+    {
+      "model": "WalletTransaction",
+      "collection": "wallettransactions",
+      "fields": [
+        "refNo",
+        "user",
+        "userName",
+        "type",
+        "amount",
+        "balanceAfter",
+        "method",
+        "ref",
+        "note",
+        "expense.id",
+        "expense.refNo",
+        "expense.payeeName",
+        "by",
+        "clientRequestId",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "refNo_1",
+          "key": {
+            "refNo": 1
+          },
+          "unique": true,
+          "sparse": true
+        },
+        {
+          "name": "user_1",
+          "key": {
+            "user": 1
+          }
+        },
+        {
+          "name": "type_1",
+          "key": {
+            "type": 1
+          }
+        },
+        {
+          "name": "user_1_createdAt_-1",
+          "key": {
+            "user": 1,
+            "createdAt": -1
+          }
+        },
+        {
+          "name": "createdAt_-1_type_1",
+          "key": {
+            "createdAt": -1,
+            "type": 1
+          }
+        },
+        {
+          "name": "user_1_clientRequestId_1",
+          "key": {
+            "user": 1,
+            "clientRequestId": 1
+          },
+          "unique": true,
+          "partialFilterExpression": {
+            "clientRequestId": {
+              "$type": "string"
+            }
+          }
+        },
+        {
+          "name": "expense.id_1_type_1",
+          "key": {
+            "expense.id": 1,
+            "type": 1
+          },
+          "unique": true,
+          "partialFilterExpression": {
+            "expense.id": {
+              "$exists": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "model": "ExpenseCategory",
+      "collection": "expensecategories",
+      "fields": [
+        "key",
+        "kind",
+        "label",
+        "labelNormalized",
+        "mainCategory",
+        "createdBy",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "key_1",
+          "key": {
+            "key": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "kind_1",
+          "key": {
+            "kind": 1
+          }
+        },
+        {
+          "name": "mainCategory_1",
+          "key": {
+            "mainCategory": 1
+          }
+        },
+        {
+          "name": "mainCategory_1_labelNormalized_1",
+          "key": {
+            "mainCategory": 1,
+            "labelNormalized": 1
+          },
+          "unique": true
+        }
+      ]
+    },
+    {
+      "model": "ExtendBooking",
+      "collection": "extend_booking",
+      "fields": [
+        "bookingId",
+        "handoverId",
+        "vehicleId",
+        "customerId",
+        "mobileNumber",
+        "additionalDays",
+        "newToDate",
+        "additionalAmount",
+        "requestedDropDate",
+        "requestedDropTime",
+        "status",
+        "rejectReason",
+        "reason",
+        "createdAt",
+        "processedBy",
+        "processedAt",
+        "approval",
+        "_id",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "bookingId_1",
+          "key": {
+            "bookingId": 1
+          }
+        }
+      ]
+    },
+    {
+      "model": "ReferralQR",
+      "collection": "referralqrs",
+      "fields": [
+        "token",
+        "batchName",
+        "status",
+        "partnerId",
+        "claimDetails",
+        "claimedAt",
+        "assignedAt",
+        "executiveId",
+        "executiveName",
+        "assignedBy",
+        "templateId",
+        "history",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "token_1",
+          "key": {
+            "token": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "batchName_1",
+          "key": {
+            "batchName": 1
+          }
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          }
+        },
+        {
+          "name": "partnerId_1",
+          "key": {
+            "partnerId": 1
+          }
+        },
+        {
+          "name": "executiveId_1",
+          "key": {
+            "executiveId": 1
+          }
+        }
+      ]
+    },
+    {
+      "model": "QrTemplate",
+      "collection": "qrtemplates",
+      "fields": [
+        "name",
+        "isDefault",
+        "width",
+        "height",
+        "background.color",
+        "background.gradientTo",
+        "background.gradientAngle",
+        "background.image",
+        "background.imageFit",
+        "background.imageOpacity",
+        "border.color",
+        "border.width",
+        "border.radius",
+        "qr.cx",
+        "qr.cy",
+        "qr.size",
+        "qr.fg",
+        "qr.bg",
+        "qr.padding",
+        "qr.radius",
+        "qr.centerLogo",
+        "qr.centerLogoSize",
+        "texts",
+        "shapes",
+        "images",
+        "createdBy",
+        "updatedBy",
+        "_id",
+        "createdAt",
+        "updatedAt",
+        "__v"
+      ],
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          }
+        },
+        {
+          "name": "isDefault_1",
+          "key": {
+            "isDefault": 1
+          }
+        }
+      ]
+    }
+  ],
+  "candidatePlan": [
+    {
+      "collection": "apiactivitylogs",
+      "name": "read_activity_created_id",
+      "key": {
+        "createdAt": -1,
+        "_id": -1
+      },
+      "action": "create"
+    },
+    {
+      "collection": "customers",
+      "name": "read_customer_mobile",
+      "key": {
+        "mobileNumber": 1
+      },
+      "action": "create"
+    },
+    {
+      "collection": "customers",
+      "name": "read_customer_created_id",
+      "key": {
+        "createdAt": -1,
+        "_id": -1
+      },
+      "action": "create"
+    },
+    {
+      "collection": "users",
+      "name": "read_user_business",
+      "key": {
+        "businessName": 1
+      },
+      "action": "create"
+    },
+    {
+      "collection": "rbacauditlogs",
+      "name": "read_audit_user_history",
+      "key": {
+        "targetType": 1,
+        "targetUser": 1
+      },
+      "action": "create"
+    }
+  ],
+  "measurements": [
+    {
+      "query": "activity-default-page",
+      "collection": "apiactivitylogs",
+      "before": {
+        "executionTimeMillis": 22,
+        "documentsExamined": 6000,
+        "keysExamined": 0,
+        "returned": 25,
+        "stages": [
+          "SORT",
+          "COLLSCAN"
+        ],
+        "indexes": [],
+        "collectionScan": true,
+        "blockingSort": true,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 4,
+        "documentsExamined": 25,
+        "keysExamined": 25,
+        "returned": 25,
+        "stages": [
+          "LIMIT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "read_activity_created_id"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      }
+    },
+    {
+      "query": "customer-exact-mobile",
+      "collection": "customers",
+      "before": {
+        "executionTimeMillis": 11,
+        "documentsExamined": 6000,
+        "keysExamined": 0,
+        "returned": 1,
+        "stages": [
+          "LIMIT",
+          "COLLSCAN"
+        ],
+        "indexes": [],
+        "collectionScan": true,
+        "blockingSort": false,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 2,
+        "documentsExamined": 1,
+        "keysExamined": 1,
+        "returned": 1,
+        "stages": [
+          "LIMIT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "read_customer_mobile"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      }
+    },
+    {
+      "query": "app-users-page",
+      "collection": "customers",
+      "before": {
+        "executionTimeMillis": 23,
+        "documentsExamined": 6000,
+        "keysExamined": 0,
+        "returned": 20,
+        "stages": [
+          "SORT",
+          "COLLSCAN"
+        ],
+        "indexes": [],
+        "collectionScan": true,
+        "blockingSort": true,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 7,
+        "documentsExamined": 20,
+        "keysExamined": 20,
+        "returned": 20,
+        "stages": [
+          "LIMIT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "read_customer_created_id"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      }
+    },
+    {
+      "query": "company-employees",
+      "collection": "users",
+      "before": {
+        "executionTimeMillis": 10,
+        "documentsExamined": 6000,
+        "keysExamined": 0,
+        "returned": 100,
+        "stages": [
+          "COLLSCAN"
+        ],
+        "indexes": [],
+        "collectionScan": true,
+        "blockingSort": false,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 4,
+        "documentsExamined": 100,
+        "keysExamined": 100,
+        "returned": 100,
+        "stages": [
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "read_user_business"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      }
+    },
+    {
+      "query": "ownership-audit-history",
+      "collection": "rbacauditlogs",
+      "before": {
+        "executionTimeMillis": 19,
+        "documentsExamined": 6000,
+        "keysExamined": 0,
+        "returned": 200,
+        "stages": [
+          "COLLSCAN"
+        ],
+        "indexes": [],
+        "collectionScan": true,
+        "blockingSort": false,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 4,
+        "documentsExamined": 200,
+        "keysExamined": 200,
+        "returned": 200,
+        "stages": [
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "read_audit_user_history"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      }
+    },
+    {
+      "query": "booking-availability",
+      "collection": "bookings",
+      "before": {
+        "executionTimeMillis": 4,
+        "documentsExamined": 19,
+        "keysExamined": 19,
+        "returned": 4,
+        "stages": [
+          "LIMIT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "company_1_toDate_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 4,
+        "documentsExamined": 19,
+        "keysExamined": 19,
+        "returned": 4,
+        "stages": [
+          "LIMIT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "company_1_toDate_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      }
+    },
+    {
+      "query": "vehicle-company-registration",
+      "collection": "vehicles",
+      "before": {
+        "executionTimeMillis": 0,
+        "documentsExamined": 1,
+        "keysExamined": 1,
+        "returned": 1,
+        "stages": [
+          "LIMIT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "vehicleNumber_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 0,
+        "documentsExamined": 1,
+        "keysExamined": 1,
+        "returned": 1,
+        "stages": [
+          "LIMIT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "vehicleNumber_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      }
+    },
+    {
+      "query": "handover-company",
+      "collection": "handovers",
+      "before": {
+        "executionTimeMillis": 2,
+        "documentsExamined": 100,
+        "keysExamined": 100,
+        "returned": 20,
+        "stages": [
+          "SORT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "company_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": true,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 1,
+        "documentsExamined": 100,
+        "keysExamined": 100,
+        "returned": 20,
+        "stages": [
+          "SORT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "company_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": true,
+        "lookups": []
+      }
+    },
+    {
+      "query": "return-handover-lookup",
+      "collection": "vehiclereturns",
+      "before": {
+        "executionTimeMillis": 0,
+        "documentsExamined": 1,
+        "keysExamined": 1,
+        "returned": 1,
+        "stages": [
+          "LIMIT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "handover_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 0,
+        "documentsExamined": 1,
+        "keysExamined": 1,
+        "returned": 1,
+        "stages": [
+          "LIMIT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "handover_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      }
+    },
+    {
+      "query": "membership-customer",
+      "collection": "memberships",
+      "before": {
+        "executionTimeMillis": 0,
+        "documentsExamined": 1,
+        "keysExamined": 1,
+        "returned": 1,
+        "stages": [
+          "LIMIT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "customerId_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 0,
+        "documentsExamined": 1,
+        "keysExamined": 1,
+        "returned": 1,
+        "stages": [
+          "LIMIT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "customerId_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      }
+    },
+    {
+      "query": "personal-expense-page",
+      "collection": "expenses",
+      "before": {
+        "executionTimeMillis": 3,
+        "documentsExamined": 100,
+        "keysExamined": 100,
+        "returned": 20,
+        "stages": [
+          "SORT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "requestedBy_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": true,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 21,
+        "documentsExamined": 100,
+        "keysExamined": 100,
+        "returned": 20,
+        "stages": [
+          "SORT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "requestedBy_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": true,
+        "lookups": []
+      }
+    },
+    {
+      "query": "expense-categories",
+      "collection": "expensecategories",
+      "before": {
+        "executionTimeMillis": 14,
+        "documentsExamined": 6000,
+        "keysExamined": 0,
+        "returned": 100,
+        "stages": [
+          "SORT",
+          "COLLSCAN"
+        ],
+        "indexes": [],
+        "collectionScan": true,
+        "blockingSort": true,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 17,
+        "documentsExamined": 6000,
+        "keysExamined": 0,
+        "returned": 100,
+        "stages": [
+          "SORT",
+          "COLLSCAN"
+        ],
+        "indexes": [],
+        "collectionScan": true,
+        "blockingSort": true,
+        "lookups": []
+      }
+    },
+    {
+      "query": "staff-wallet",
+      "collection": "wallets",
+      "before": {
+        "executionTimeMillis": 0,
+        "documentsExamined": 1,
+        "keysExamined": 1,
+        "returned": 1,
+        "stages": [
+          "LIMIT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "user_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 0,
+        "documentsExamined": 1,
+        "keysExamined": 1,
+        "returned": 1,
+        "stages": [
+          "LIMIT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "user_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      }
+    },
+    {
+      "query": "wallet-transactions",
+      "collection": "wallettransactions",
+      "before": {
+        "executionTimeMillis": 2,
+        "documentsExamined": 100,
+        "keysExamined": 100,
+        "returned": 21,
+        "stages": [
+          "SORT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "user_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": true,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 5,
+        "documentsExamined": 100,
+        "keysExamined": 100,
+        "returned": 21,
+        "stages": [
+          "SORT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "user_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": true,
+        "lookups": []
+      }
+    },
+    {
+      "query": "booking-payment-history",
+      "collection": "paymenthistories",
+      "before": {
+        "executionTimeMillis": 0,
+        "documentsExamined": 100,
+        "keysExamined": 100,
+        "returned": 100,
+        "stages": [
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "bookingId_1_createdAt_-1"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 1,
+        "documentsExamined": 100,
+        "keysExamined": 100,
+        "returned": 100,
+        "stages": [
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "bookingId_1_createdAt_-1"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      }
+    },
+    {
+      "query": "service-task-active-page",
+      "collection": "servicetasks",
+      "before": {
+        "executionTimeMillis": 1,
+        "documentsExamined": 100,
+        "keysExamined": 100,
+        "returned": 20,
+        "stages": [
+          "SORT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "company_1_status_1_scheduledAt_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": true,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 4,
+        "documentsExamined": 100,
+        "keysExamined": 100,
+        "returned": 20,
+        "stages": [
+          "SORT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "company_1_status_1_scheduledAt_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": true,
+        "lookups": []
+      }
+    },
+    {
+      "query": "extension-booking",
+      "collection": "extend_booking",
+      "before": {
+        "executionTimeMillis": 0,
+        "documentsExamined": 20,
+        "keysExamined": 20,
+        "returned": 20,
+        "stages": [
+          "LIMIT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "bookingId_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 1,
+        "documentsExamined": 20,
+        "keysExamined": 20,
+        "returned": 20,
+        "stages": [
+          "LIMIT",
+          "FETCH",
+          "IXSCAN"
+        ],
+        "indexes": [
+          "bookingId_1"
+        ],
+        "collectionScan": false,
+        "blockingSort": false,
+        "lookups": []
+      }
+    },
+    {
+      "query": "customer-activity",
+      "collection": "customer_activity",
+      "before": {
+        "executionTimeMillis": 19,
+        "documentsExamined": 6000,
+        "keysExamined": 0,
+        "returned": 20,
+        "stages": [
+          "SORT",
+          "COLLSCAN"
+        ],
+        "indexes": [],
+        "collectionScan": true,
+        "blockingSort": true,
+        "lookups": []
+      },
+      "after": {
+        "executionTimeMillis": 11,
+        "documentsExamined": 6000,
+        "keysExamined": 0,
+        "returned": 20,
+        "stages": [
+          "SORT",
+          "COLLSCAN"
+        ],
+        "indexes": [],
+        "collectionScan": true,
+        "blockingSort": true,
+        "lookups": []
+      }
+    }
+  ],
+  "expenseSummary": {
+    "executionTimeMillis": 6,
+    "documentsExamined": 100,
+    "keysExamined": 100,
+    "returned": 1,
+    "stages": [
+      "GROUP",
+      "FETCH",
+      "IXSCAN"
+    ],
+    "indexes": [
+      "requestedBy_1"
+    ],
+    "collectionScan": false,
+    "blockingSort": false,
+    "lookups": []
+  },
+  "exactExpenseTotalsEqual": true
+}

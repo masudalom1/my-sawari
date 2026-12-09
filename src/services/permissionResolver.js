@@ -7,6 +7,7 @@ import {
 } from "../config/rbacPermissions.js";
 import { USER_ROLES } from "../models/user.model.js";
 import ApiError from "../utils/ApiError.js";
+import { findRolePolicy } from "../realtime/authCache.js";
 
 const requestResolutions = new WeakMap();
 
@@ -26,12 +27,15 @@ export async function resolveUserPermissions(user) {
 
   let policy = null;
   if (!isSuperAdmin) {
-    policy = await RolePermission.findOne({
-      businessName,
-      role: user.role,
-    })
-      .select("permissions")
-      .lean();
+    policy = await findRolePolicy(businessName, user.role, async () => {
+      const found = await RolePermission.findOne({
+        businessName,
+        role: user.role,
+      })
+        .select("permissions")
+        .lean();
+      return found ? { permissions: found.permissions ?? null } : null;
+    });
   }
 
   const rolePermissions = isSuperAdmin

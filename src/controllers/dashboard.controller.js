@@ -623,11 +623,15 @@ export const getBookingsForImport = async (req, res) => {
 export const getPaymentsForImport = async (req, res) => {
   try {
     const { from, to } = req.query;
+    const reportView = req.query.view === "revenue";
 
     // ---------------------------------------
     // Step 1: are there any payments at all?
     // ---------------------------------------
-    const anyPayment = await PaymentHistory.exists({});
+    const [anyPayment, vehicles] = await Promise.all([
+      PaymentHistory.exists({}),
+      Vehicle.find({ isDeleted: false }).select("_id payments").lean(),
+    ]);
 
     if (!anyPayment) {
       return res.status(200).json({
@@ -642,10 +646,6 @@ export const getPaymentsForImport = async (req, res) => {
     // ---------------------------------------
     // Step 2: active vehicles and the payment ids they point to
     // ---------------------------------------
-    const vehicles = await Vehicle.find({ isDeleted: false })
-      .select("_id payments")
-      .lean();
-
     if (vehicles.length === 0) {
       return res.status(200).json({
         success: true,
@@ -727,12 +727,11 @@ export const getPaymentsForImport = async (req, res) => {
         collectedAmount
         collectedPhonePe
         collectionHistory.amount
-        collectionHistory.channel
-        collectionHistory.collectedAt
+        ${reportView ? "" : "collectionHistory.channel collectionHistory.collectedAt"}
         bookingId
-        booking
-        customer
-        vehicle
+        booking.bookingAmount ${reportView ? "" : "booking.fromDate booking.toDate"}
+        customer.fullName ${reportView ? "" : "customer.mobileNumber"}
+        vehicle.vehicleId vehicle.vehicleName vehicle.vehicleNumber
         note
         createdAt
       `,
@@ -768,9 +767,9 @@ export const getPaymentsForImport = async (req, res) => {
       );
       const amount = revenuePaymentAmount(payment) +
         (Number(payment.amount) > 0 ? 0 : gpay);
-      const channelSplit = allocateRevenuePayment({ ...payment, paymentMethod: payment.paymentMethod || "cash" }, amount);
+      const channelSplit = reportView ? undefined : allocateRevenuePayment({ ...payment, paymentMethod: payment.paymentMethod || "cash" }, amount);
 
-      formattedPayments.push({
+      const formatted = {
         _id: payment._id,
         vehicleId,
 
@@ -807,7 +806,17 @@ export const getPaymentsForImport = async (req, res) => {
 
         note: payment.note || "",
         createdAt: payment.createdAt,
-      });
+      };
+      if (reportView) {
+        // normalizeData reads only these snapshot/history members. Keep every
+        // receipt and history amount; limiting by date would change snapshots.
+        delete formatted.channelSplit;
+        formatted.booking = { bookingAmount: formatted.booking.bookingAmount };
+        formatted.customer = { fullName: formatted.customer.fullName };
+        formatted.collectionHistory = Array.isArray(formatted.collectionHistory)
+          ? formatted.collectionHistory.map(entry => ({ amount: entry.amount })) : formatted.collectionHistory;
+      }
+      formattedPayments.push(formatted);
     }
 
     if (unlinkedCount > 0) {
@@ -3502,21 +3511,40 @@ export const getBookingPayments = async (req, res) => {
 
     // Full export ("All"): every row, read as parallel parts and put back in
     // the same order (the sort ends with _id, so the order is exact).
+    const sheetFields = "_id bookingId createdAt bookingMonth customer.fullName customer.mobileNumber " +
+      "vehicle.vehicleName vehicle.vehicleNumber booking.fromDate booking.toDate booking.bookingAmount " +
+      "amount paymentMethod paymentBreakdown upiLast4 isCollected collectedAmount collectedPhonePe lastCollectedAt createdBy note";
     const query = exportAll
       ? parallelFind(PaymentHistory, filter, {
-        select: "-collectionHistory -__v",
+        select: sheetFields,
         populate: { path: "createdBy", select: "name" },
         sort,
       })
       : PaymentHistory.find(filter)
-        .select("-collectionHistory -__v")
+        .select(sheetFields)
         .populate("createdBy", "name")
         .sort(sort)
         .skip((pageNum - 1) * limitNum)
         .limit(limitNum)
         .lean();
 
-    const [payments, total, summaryAgg, filteredBookingIds] = await Promise.all(
+    // Start the ledger as soon as its distinct booking IDs are available. The
+    // page query, count and summary are independent of that dependency chain.
+    const bookingIdsRead = PaymentHistory.distinct("bookingId", filter).exec();
+    const ledgerRead = bookingIdsRead.then(async filteredBookingIds => {
+      try {
+        const ledgerKey = "ledger:" + JSON.stringify([req.user?._id, req.user?.businessName, req.user?.role, String(filter.company || "")]) + ":" +
+          createHash("sha1").update(filteredBookingIds.filter(Boolean).map(String).sort().join(",")).digest("hex");
+        const ledgers = await cachedValue(ledgerKey,
+          () => buildBookingLedgers(filteredBookingIds, filter.company),
+          { maxAgeMs: 5 * 60_000 });
+        return { ledgers, ledgerError: false, ledgerErrorMessage: "" };
+      } catch (err) {
+        console.error("getBookingPayments ledger error:", err);
+        return { ledgers: new Map(), ledgerError: true, ledgerErrorMessage: err.message };
+      }
+    });
+    const [payments, total, summaryAgg, , ledgerResult] = await Promise.all(
       [
         query,
         PaymentHistory.countDocuments(filter),
@@ -3536,35 +3564,13 @@ export const getBookingPayments = async (req, res) => {
           },
         ]),
         // Every distinct booking in the filtered set (for ledger + footer totals)
-        PaymentHistory.distinct("bookingId", filter),
+        bookingIdsRead,
+        ledgerRead,
       ],
     );
 
     // ---------- Booking ledger (bill + all payment types) ----------
-    let ledgers = new Map();
-    let ledgerError = false;
-    let ledgerErrorMessage = "";
-    try {
-      // The ledger depends only on the booking set, not on page / sort /
-      // limit, so paging through the same filter reuses it until data changes.
-      const ledgerKey =
-        "ledger:" +
-        String(filter.company || "") +
-        ":" +
-        createHash("sha1")
-          .update(filteredBookingIds.filter(Boolean).map(String).sort().join(","))
-          .digest("hex");
-      ledgers = await cachedValue(
-        ledgerKey,
-        () => buildBookingLedgers(filteredBookingIds, filter.company),
-        { maxAgeMs: 5 * 60_000 },
-      );
-    } catch (err) {
-      // Never break the existing sheet if the ledger fails
-      console.error("getBookingPayments ledger error:", err);
-      ledgerError = true;
-      ledgerErrorMessage = err.message;
-    }
+    const { ledgers, ledgerError, ledgerErrorMessage } = ledgerResult;
 
     // ---------- Flatten for sheet ----------
     const rows = payments.map((p) => {

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { startTestApp, client, createUserAndLogin } from "./helpers/harness.mjs";
 
 test("payment import uses the established revenue allocation without changing source records", async (t) => {
@@ -106,6 +107,25 @@ test("payment import uses the established revenue allocation without changing so
     assert.deepEqual(optional.customer, { fullName: "", mobileNumber: "" });
     assert.deepEqual(optional.booking, { fromDate: null, toDate: null, bookingAmount: 0 });
     assert.deepEqual(optional.collectionHistory, []);
+  });
+
+  await t.test("opt-in Revenue view keeps every amount and snapshot while leaving the legacy contract intact", async () => {
+    const full = await getImport();
+    const compact = await api("GET", "/dashboard/payments/import?view=revenue");
+    assert.equal(compact.status, 200);
+    assert.equal(compact.json.count, full.json.count);
+    assert.deepEqual(compact.json.payments.map(row => row._id), full.json.payments.map(row => row._id));
+    const expected = full.json.payments.map(row => {
+      const { channelSplit, ...rest } = row;
+      return { ...rest, booking: { bookingAmount: row.booking.bookingAmount }, customer: { fullName: row.customer.fullName },
+        collectionHistory: row.collectionHistory.map(entry => ({ amount: entry.amount })) };
+    });
+    assert.deepEqual(compact.json.payments, expected);
+    assert.equal(full.json.payments[0].channelSplit !== undefined, true);
+    const result = { fixture: "isolated payment allocation fixtures; full and compact endpoints, identical complete receipt set", records: full.json.count,
+      legacyJsonBytes: Buffer.byteLength(JSON.stringify(full.json)), compactJsonBytes: Buffer.byteLength(JSON.stringify(compact.json)) };
+    if (process.env.PERF_REVENUE_OUT) fs.writeFileSync(process.env.PERF_REVENUE_OUT, JSON.stringify(result, null, 2));
+    console.log(JSON.stringify(result));
   });
 
   await t.test("multiple booking payments and duplicate links yield unique receipts and unchanged Revenue totals", async () => {

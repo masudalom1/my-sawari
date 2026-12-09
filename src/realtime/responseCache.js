@@ -1,132 +1,88 @@
-// Change-invalidated cache for the heavy dashboard reads.
-//
-// The Atlas cluster is bandwidth-limited (~90 KB/s), so re-reading the same
-// documents for every request / every open dashboard is what makes the pages
-// slow. Results are reused only while NOTHING has changed:
-//   - active only while the MongoDB change stream is running (changeFeed.js),
-//     so writes from every backend instance are seen;
-//   - any change bumps the generation and drops every entry;
-//   - a result computed while a change happened is never stored;
-//   - entries also expire after `maxAgeMs` (shorter for responses that depend
-//     on the current time, e.g. "on rent now").
-// Concurrent identical requests share one database read.
-// Set DASHBOARD_CACHE=off to disable.
+// Private server memory only. Reuse requires a healthy cross-instance change
+// stream, explicit expiry and matching dependency versions. HTTP caches run
+// after authentication/authorization; personalized responses never reach a CDN.
+import { serialize } from "node:v8";
+import { getGeneration, isChangeStreamActive, onInvalidate } from "./changeFeed.js";
 
-import {
-  getGeneration,
-  isChangeStreamActive,
-  onInvalidate,
-} from "./changeFeed.js";
+const MAX_ENTRIES = 200, MAX_ENTRY_BYTES = 25 * 1024 * 1024, MAX_TOTAL_BYTES = 64 * 1024 * 1024;
+const store = new Map(), inflight = new Map(), topicVersions = new Map();
+let bytes = 0, epoch = 0;
+const enabled = () => process.env.DASHBOARD_CACHE !== "off" && isChangeStreamActive();
+const versionFor = topics => topics ? JSON.stringify([epoch, topics.map(topic => topicVersions.get(topic) || 0)]) : `all:${getGeneration()}`;
+function remove(key) { const entry = store.get(key); if (entry) bytes -= entry.bytes; store.delete(key); }
 
-const MAX_ENTRIES = 200;
-const MAX_ENTRY_BYTES = 25 * 1024 * 1024;
-
-const store = new Map(); // key -> { value, gen, at }
-const inflight = new Map(); // key -> Promise<entry | null>
-
-onInvalidate(() => store.clear());
-
-const enabled = () =>
-  process.env.DASHBOARD_CACHE !== "off" && isChangeStreamActive();
-
+onInvalidate(topics => {
+  if (!topics) { epoch++; store.clear(); bytes = 0; inflight.clear(); return; }
+  for (const topic of topics) topicVersions.set(topic, (topicVersions.get(topic) || 0) + 1);
+  for (const [key, entry] of store) if (!entry.topics || entry.topics.some(topic => topics.includes(topic))) remove(key);
+  // Versioned flights prevent post-write reads joining pre-write computations.
+});
+function valid(entry) { return entry && enabled() && entry.version === versionFor(entry.topics); }
 function getFresh(key, maxAgeMs) {
   const hit = store.get(key);
   if (!hit) return null;
-  if (hit.gen !== getGeneration() || Date.now() - hit.at >= maxAgeMs) {
-    store.delete(key);
-    return null;
-  }
-  // refresh LRU position
-  store.delete(key);
-  store.set(key, hit);
-  return hit;
+  if (!valid(hit) || Date.now() - hit.at >= maxAgeMs) { remove(key); return null; }
+  store.delete(key); store.set(key, hit); return hit;
 }
-
-function put(key, value, gen) {
-  if (gen !== getGeneration() || !enabled()) return null;
-  const entry = { value, gen, at: Date.now() };
-  store.set(key, entry);
-  while (store.size > MAX_ENTRIES) store.delete(store.keys().next().value);
+function put(key, value, version, topics) {
+  if (!enabled() || version !== versionFor(topics)) return null;
+  let size;
+  try { size = typeof value === "string" ? Buffer.byteLength(value) : serialize(value).byteLength; } catch { return null; }
+  if (size > MAX_ENTRY_BYTES) return null;
+  remove(key);
+  const entry = { value, version, topics, at: Date.now(), bytes: size };
+  store.set(key, entry); bytes += size;
+  while (store.size > MAX_ENTRIES || bytes > MAX_TOTAL_BYTES) remove(store.keys().next().value);
   return entry;
 }
+export const getResponseCacheStats = () => ({ entries: store.size, bytes, pending: inflight.size, maxBytes: MAX_TOTAL_BYTES });
 
-// Cache any async computation (e.g. the booking ledger).
-export async function cachedValue(key, compute, { maxAgeMs }) {
-  if (!enabled()) return compute();
-
-  const hit = getFresh(key, maxAgeMs);
-  if (hit) return hit.value;
-
-  const pending = inflight.get(key);
+export async function cachedValue(key, compute, { maxAgeMs, topics } = {}) {
+  if (!enabled() || !(maxAgeMs > 0)) return compute();
+  const scopedKey = JSON.stringify(["value", key, topics || null]);
+  const hit = getFresh(scopedKey, maxAgeMs); if (hit) return hit.value;
+  const version = versionFor(topics), flightKey = JSON.stringify([scopedKey, version]);
+  const pending = inflight.get(flightKey);
   if (pending) {
     const entry = await pending;
-    if (entry) return entry.value;
-    return compute();
+    return valid(entry) ? entry.value : cachedValue(key, compute, { maxAgeMs, topics });
   }
-
-  const gen = getGeneration();
   let resolveShared;
-  const shared = new Promise((r) => (resolveShared = r));
-  inflight.set(key, shared);
-  try {
-    const value = await compute();
-    resolveShared(put(key, value, gen));
-    return value;
-  } catch (err) {
-    resolveShared(null);
-    throw err;
-  } finally {
-    inflight.delete(key);
-  }
+  const shared = new Promise(resolve => { resolveShared = resolve; });
+  inflight.set(flightKey, shared);
+  try { const value = await compute(); resolveShared(put(scopedKey, value, version, topics)); return value; }
+  catch (error) { resolveShared(null); throw error; }
+  finally { if (inflight.get(flightKey) === shared) inflight.delete(flightKey); }
 }
 
-function sendEntry(res, entry) {
-  res.set("X-Dashboard-Cache", "hit");
-  res.type("application/json").send(entry.value);
-}
-
-// Express middleware for GET routes. Only successful JSON responses
-// (HTTP 200 and success !== false) are stored, as the exact bytes sent.
-// `maxAgeMs` may be a number or (req) => number.
-export function cacheResponse({ maxAgeMs: maxAge, cacheKey = (req) => req.originalUrl }) {
+function sendEntry(res, entry) { res.set("X-Dashboard-Cache", "hit"); res.type("application/json").send(entry.value); }
+export function cacheResponse({ maxAgeMs: maxAge, cacheKey = req => JSON.stringify([req.user?._id, req.user?.company?._id || req.user?.company, req.user?.businessName, req.user?.role, req.originalUrl]), topics } = {}) {
   return (req, res, next) => {
-    if (req.method !== "GET" || !enabled()) return next();
-
+    res.set("Cache-Control", "private, no-store");
+    if (req.method !== "GET" || !req.user?._id || !enabled()) return next();
     const maxAgeMs = typeof maxAge === "function" ? maxAge(req) : maxAge;
-    const key = cacheKey(req);
-    const hit = getFresh(key, maxAgeMs);
-    if (hit) return sendEntry(res, hit);
-
-    const pending = inflight.get(key);
-    if (pending) {
-      pending.then((entry) => (entry ? sendEntry(res, entry) : next()));
-      return;
-    }
-
-    const gen = getGeneration();
-    let resolveShared;
-    let settled = false;
-    const settle = (entry) => {
-      if (settled) return;
-      settled = true;
-      inflight.delete(key);
+    if (!(maxAgeMs > 0)) return next();
+    const key = JSON.stringify(["http", cacheKey(req), topics || null]);
+    const hit = getFresh(key, maxAgeMs); if (hit) return sendEntry(res, hit);
+    const version = versionFor(topics), flightKey = JSON.stringify([key, version]);
+    const pending = inflight.get(flightKey);
+    if (pending) { pending.then(entry => valid(entry) && Date.now() - entry.at < maxAgeMs ? sendEntry(res, entry) : next()); return; }
+    let resolveShared, settled = false;
+    const shared = new Promise(resolve => { resolveShared = resolve; });
+    inflight.set(flightKey, shared);
+    const settle = entry => {
+      if (settled) return; settled = true;
+      if (inflight.get(flightKey) === shared) inflight.delete(flightKey);
       resolveShared(entry);
     };
-    inflight.set(key, new Promise((r) => (resolveShared = r)));
-
     const originalJson = res.json.bind(res);
-    res.json = (body) => {
+    res.json = body => {
       res.set("X-Dashboard-Cache", "miss");
-      if (res.statusCode !== 200 || body?.success === false) {
-        settle(null);
-        return originalJson(body);
-      }
-      // Same bytes res.json would send (no json replacer/spaces are set)
+      if (res.statusCode !== 200 || body?.success === false) { settle(null); return originalJson(body); }
       const text = JSON.stringify(body);
-      settle(text.length <= MAX_ENTRY_BYTES ? put(key, text, gen) : null);
+      settle(put(key, text, version, topics));
       return res.type("application/json").send(text);
     };
-    res.on("close", () => settle(null));
-    next();
+    res.on("close", () => settle(null)); next();
   };
 }

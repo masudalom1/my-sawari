@@ -12,7 +12,7 @@ import {
   hashRefreshToken,
   cookieOptions,
 } from "../services/token.service.js";
-import { normalizeUserPermissionOverrideMap } from "../config/rbacPermissions.js";
+import { normalizeUserPermissionOverrideMap, toPlainPermissionMap } from "../config/rbacPermissions.js";
 import { recordRbacAudit } from "../services/rbacAudit.service.js";
 import {
   assertNotLastActiveSuperAdmin,
@@ -521,17 +521,23 @@ export const getAllEmployees = asyncHandler(async (req, res) => {
   }
 
   // Scope to the same business, exclude the requester themself and soft-deleted users
+  const directory = req.query.view === "directory";
   const employees = await User.find({
     businessName: requester.businessName,
     _id: { $ne: requester._id },
     deletedAt: null,
   })
-    .select("fullName email mobileNumber role accountStatus createdAt")
+    .select(`fullName email mobileNumber role accountStatus createdAt${directory ? " permissionOverrides" : ""}`)
     .sort({ createdAt: -1 });
 
   res.status(200).json({
     success: true,
     message: "Employees fetched successfully",
-    data: employees,
+    // Directory badges need only the override count, not every employee's full
+    // effective permission matrix. The legacy/mobile response stays unchanged.
+    data: directory ? employees.map(employee => {
+      const { permissionOverrides, ...profile } = employee.toObject();
+      return { ...profile, accessOverrideCount: Object.keys(toPlainPermissionMap(permissionOverrides)).length };
+    }) : employees,
   });
 });

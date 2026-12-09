@@ -1,0 +1,34 @@
+{
+  "fixture": "isolated 2520 expenses, 20 displayed employees plus one excluded employee, ten records per independent page, existing schema indexes",
+  "beforeCommands": {
+    "find": 20,
+    "aggregate": 0
+  },
+  "afterCommands": {
+    "find": 0,
+    "aggregate": 1
+  },
+  "samples": [
+    {
+      "beforeMillis": 46.45440000000053,
+      "afterMillis": 60.21179999999913
+    },
+    {
+      "beforeMillis": 58.81380000000172,
+      "afterMillis": 59.748999999999796
+    },
+    {
+      "beforeMillis": 39.394500000000335,
+      "afterMillis": 55.487600000000384
+    },
+    {
+      "beforeMillis": 35.54869999999937,
+      "afterMillis": 54.97410000000127
+    },
+    {
+      "beforeMillis": 40.467899999999645,
+      "afterMillis": 58.48289999999906
+    }
+  ],
+  "parityCases": 6
+}

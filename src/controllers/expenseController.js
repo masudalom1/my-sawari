@@ -1157,9 +1157,12 @@ export const getTeamExpenses = asyncHandler(async (req, res) => {
   const summaryMatch = memberId ? { $and: [summaryBase.match, { requestedBy: new mongoose.Types.ObjectId(memberId) }] } : summaryBase.match;
   const rowsMatch = query.status && query.status !== "all" ? { $and: [match, { status: query.status }] } : match;
   if (paginationMode === "groups") {
+    // Search changes visible counts, not the global summary. Without search,
+    // both totals are identical: execute the aggregate once, share its result.
+    const summaryRead = Expense.aggregate([{ $match: summaryMatch }, totalsGroup]).exec();
     const [buckets, matchingBuckets, matchingMembers] = await Promise.all([
-      Expense.aggregate([{ $match: summaryMatch }, totalsGroup]),
-      Expense.aggregate([{ $match: match }, totalsGroup]),
+      summaryRead,
+      search?.trim() ? Expense.aggregate([{ $match: match }, totalsGroup]).exec() : summaryRead,
       Expense.aggregate([{ $match: rowsMatch }, { $group: { _id: "$requestedBy", count: { $sum: 1 } } }]),
     ]);
     const matching = new Map(matchingMembers.map(member => [String(member._id), member.count]));

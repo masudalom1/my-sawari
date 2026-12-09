@@ -148,7 +148,7 @@ test("a token for a user missing from this database is refused (same rule as RES
 
 test("a failed account lookup is 503 (retry), not a rejected login", async () => {
   const original = User.findById;
-  User.findById = () => Promise.reject(new Error("server selection timed out"));
+  User.findById = () => ({ lean: () => Promise.reject(new Error("server selection timed out")) });
   try {
     await assert.rejects(
       open(admin.token),
@@ -421,4 +421,26 @@ test("a write request through the API invalidates the cache before it responds",
   // Any write request (even a rejected one) clears cached reads up front
   await fetchAsAdmin("/dashboard/maintenance", { method: "POST" });
   assert.equal((await fetchAsAdmin(url)).headers.get("x-dashboard-cache"), "miss");
+});
+
+test("private catalog cache survives unrelated expense changes and revalidates vehicle dependencies", async () => {
+  const url = "/dashboard/import";
+  const first = await fetchAsAdmin(url); await first.json();
+  assert.equal(first.headers.get("cache-control"), "private, no-store");
+  assert.equal((await fetchAsAdmin(url)).headers.get("x-dashboard-cache"), "hit");
+  realtime.markChanged(["expenses"]);
+  assert.equal((await fetchAsAdmin(url)).headers.get("x-dashboard-cache"), "hit");
+  realtime.markChanged(["users"]);
+  assert.equal((await fetchAsAdmin(url)).headers.get("x-dashboard-cache"), "hit", "unrelated user balance/lock fields do not alter the catalog; auth still runs");
+  realtime.markChanged(["vehicles"]);
+  assert.equal((await fetchAsAdmin(url)).headers.get("x-dashboard-cache"), "miss");
+});
+
+test("external wallet changes publish only an expense invalidation, with no balance or user data", async () => {
+  const changed = nextChange(socket, "expenses");
+  await ctx.mongoose.model("Wallet").collection.insertOne({ user: new ctx.mongoose.Types.ObjectId(), balance: 123.45 });
+  const event = await changed;
+  assert.ok(event.topics.includes("expenses"));
+  assert.deepEqual(Object.keys(event).sort(), ["at", "companyId", "seq", "topics"]);
+  assert.ok(!JSON.stringify(event).includes("123.45"));
 });

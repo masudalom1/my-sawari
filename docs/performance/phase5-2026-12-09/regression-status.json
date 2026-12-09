@@ -1,0 +1,22 @@
+[
+  {
+    "suite": "regression-extension-requests-final.log",
+    "exitCode": 0
+  },
+  {
+    "suite": "regression-team-expense.log",
+    "exitCode": 0
+  },
+  {
+    "suite": "regression-expense-tracking.log",
+    "exitCode": 0
+  },
+  {
+    "suite": "regression-membership-performance.log",
+    "exitCode": 0
+  },
+  {
+    "suite": "regression-api-read-performance.log",
+    "exitCode": 0
+  }
+]

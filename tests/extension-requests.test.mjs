@@ -150,7 +150,9 @@ test("read APIs perform no writes and use bounded aggregate results", async () =
   await reader("GET", route); await reader("GET", `${route}/${rows[0]._id}`);
   assert.ok(!commands.some(event => ["insert", "update", "delete", "findAndModify"].includes(event.commandName)));
   const list = commands.find(event => event.commandName === "aggregate" && event.command.aggregate === "extend_booking" && event.command.pipeline.some(v => v.$facet));
-  assert.equal(list.command.pipeline.at(-1).$facet.rows.at(-1).$limit, 20);
+  const page = list.command.pipeline.at(-1).$facet.rows;
+  assert.equal(page.find(stage => stage.$limit)?.$limit, 20);
+  assert.ok(page.findIndex(stage => stage.$limit) < page.findIndex(stage => stage.$lookup), "display lookups follow the page limit");
 });
 test("approval atomically extends Booking and Handover, preserves receipts and notifies once", async () => {
   const response = await editor("PATCH", `${route}/${rows[0]._id}/status`, { status: "approved", processedBy: foreignOwner._id, company: foreignOwner._id });

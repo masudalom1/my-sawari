@@ -42,6 +42,7 @@ export const getApiActivityLogs = async (req, res) => {
   } = req.query;
   const page = parsePositiveInteger(req.query.page, "page", 1);
   const limit = parsePositiveInteger(req.query.limit, "limit", 25, MAX_LIMIT);
+  const summaryView = req.query.view === "summary";
 
   if (typeof sortBy !== "string" || !SORTABLE_FIELDS.has(sortBy)) {
     throw new ApiError(400, "Invalid sortBy field");
@@ -111,7 +112,17 @@ export const getApiActivityLogs = async (req, res) => {
   const skip = (page - 1) * limit;
   const [total, data] = await Promise.all([
     ApiActivityLog.countDocuments(filter),
-    ApiActivityLog.find(filter).sort(sort).skip(skip).limit(limit).lean(),
+    summaryView
+      ? ApiActivityLog.aggregate([
+        { $match: filter }, { $sort: sort }, { $skip: skip }, { $limit: limit },
+        { $project: {
+          _id: 1, createdAt: 1, actorName: 1, actorRole: 1, action: 1,
+          entityType: 1, entityId: 1, outcome: 1, statusCode: 1, method: 1,
+          path: 1, summary: 1,
+          changeCount: { $size: { $cond: [{ $isArray: "$changes" }, "$changes", []] } },
+        } },
+      ])
+      : ApiActivityLog.find(filter).sort(sort).skip(skip).limit(limit).lean(),
   ]);
   const totalPages = Math.ceil(total / limit);
 
@@ -128,4 +139,14 @@ export const getApiActivityLogs = async (req, res) => {
       hasPrev: page > 1 && total > 0,
     },
   });
+};
+
+// Same Super Admin boundary as the list. Only the expandable changes are
+// needed; arbitrary historical request/response payloads are not returned.
+export const getApiActivityLogChanges = async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw new ApiError(400, "Invalid activity ID");
+  const log = await ApiActivityLog.findById(req.params.id).select("_id changes").lean();
+  if (!log) throw new ApiError(404, "Activity log not found");
+  res.set("Cache-Control", "private, no-store");
+  return res.status(200).json({ success: true, data: { _id: log._id, changes: Array.isArray(log.changes) ? log.changes : [] } });
 };

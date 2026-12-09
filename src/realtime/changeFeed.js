@@ -53,6 +53,12 @@ const TOPIC_BY_COLLECTION = {
   // ("created by") and re-checking connected accounts.
   users: "users",
   rolepermissions: "permissions",
+  // No direct company field: publish only a data-free invalidation globally.
+  // Historical ownership is enforced by the existing HTTP read endpoints.
+  expenses: "expenses",
+  expensecategories: "expenses",
+  wallets: "expenses",
+  wallettransactions: "expenses",
 };
 const ALL_TOPICS = [
   ...new Set(
@@ -94,6 +100,11 @@ const pendingTopicsByCompany = new Map();
 const pendingGlobalTopics = new Set();
 let debounceTimer = null;
 let maxWaitTimer = null;
+let supervisorPromise = null;
+let retryTimer = null;
+let wakeRetry = null;
+let beginWhenOpen = null;
+const sessionChecks = new Set();
 
 // ---------- Public state ----------
 
@@ -128,9 +139,11 @@ function flushEmit() {
     globalTopics.has("users") ||
     [...pendingByCompany.values()].some((topics) => topics.has("users"));
   if (hasUserChanges) {
-    revalidateSockets(io).catch((err) =>
+    const check = revalidateSockets(io).catch((err) =>
       console.error("[realtime] session re-check failed:", err.message),
     );
+    sessionChecks.add(check);
+    check.finally(() => sessionChecks.delete(check));
   }
 
   const companyIds = new Set(pendingByCompany.keys());
@@ -174,11 +187,14 @@ function scheduleEmit(topics, companyId) {
   if (!maxWaitTimer) maxWaitTimer = setTimeout(flushEmit, EMIT_MAX_WAIT_MS);
 }
 
-function invalidate() {
+// `topics` names what changed; undefined means "anything may have changed"
+// (stream lost or restarted). Listeners that cache only some kinds of data
+// (realtime/authCache.js) use it to keep unrelated entries.
+function invalidate(topics) {
   generation += 1;
   for (const fn of invalidationListeners) {
     try {
-      fn();
+      fn(topics);
     } catch (err) {
       console.error("[realtime] invalidate listener error:", err);
     }
@@ -187,7 +203,7 @@ function invalidate() {
 
 // Something changed: drop cached data now, tell browsers shortly.
 export function markChanged(topics = ALL_TOPICS, companyId = null) {
-  invalidate();
+  invalidate(topics);
   scheduleEmit(topics, companyId);
 }
 
@@ -199,6 +215,12 @@ export function markChanged(topics = ALL_TOPICS, companyId = null) {
 // Failed requests (4xx/5xx) never produce an event.
 export function topicsForWriteRequest(originalUrl) {
   if (/^\/api\/v1\/expenses(?:[/?]|$)/.test(originalUrl)) return ["expenses"];
+  if (/^\/api\/v1\/vehicles(?:[/?]|$)/.test(originalUrl)) return ["vehicles", "maintenances", "bookings", "handovers", "returns"];
+  if (/^\/api\/v1\/dashboard\/maintenance(?:[/?]|$)/.test(originalUrl)) return ["maintenances", "vehicles"];
+  // Approval's committed controller/stream events name changed dependencies;
+  // a rejection must not evict an unchanged vehicle catalog.
+  if (/^\/api\/v1\/extend-booking(?:[/?]|$)/.test(originalUrl)) return ["extensions"];
+  if (/^\/api\/v1\/service(?:[/?]|$)/.test(originalUrl)) return ["serviceTasks"];
   const isAccountWrite = ACCOUNT_WRITE_PREFIXES.some((p) =>
     originalUrl.startsWith(p),
   );
@@ -220,13 +242,13 @@ export function trackWriteRequests(req, res, next) {
   // invalidate caches or announce a rental/payment change on every keystroke.
   if (req.method === "POST" && /^\/api\/v1\/handover\/rentals\/[^/]+\/quote\/?$/i.test(String(req.originalUrl).split("?")[0])) return next();
   const topics = topicsForWriteRequest(req.originalUrl);
-  invalidate();
+  invalidate(topics);
   res.on("finish", () => {
     if (res.statusCode >= 400) return;
     // Expense ownership uses audited User relationships, not a document company
     // field, so its successful API writes signal the existing authenticated room
     // even while the stream watches other collections. No payout data is emitted.
-    if (mode === "changeStream" && !topics.includes("expenses")) invalidate();
+    if (mode === "changeStream" && !topics.includes("expenses")) invalidate(topics);
     else markChanged(topics, companyIdForUser(req.user));
   });
   next();
@@ -349,6 +371,7 @@ async function runChangeStream() {
 
   // First round-trip: throws right away on a standalone server.
   const first = await stream.tryNext();
+  if (stopped) return;
 
   const wasInactive = mode !== "changeStream";
   mode = "changeStream";
@@ -361,11 +384,13 @@ async function runChangeStream() {
   }
 
   for await (const change of stream) {
+    if (stopped) return;
     await publishChange(change);
   }
 }
 
 async function publishChange(change) {
+  if (stopped) return;
   const topics = topicsFor(change);
   // Memberships and their customer/creator references are shared across apps.
   // Broadcast only an invalidation; each browser re-fetches through its permissions.
@@ -373,8 +398,12 @@ async function publishChange(change) {
   // Task owners and assignees can be different staff in one business. Mobile
   // writes must invalidate both dashboards; events contain no task records.
   if (topics.includes("serviceTasks")) markChanged(["serviceTasks"]);
-  const scopedTopics = topics.filter((topic) => !["memberships", "serviceTasks"].includes(topic));
-  if (scopedTopics.length) markChanged(scopedTopics, await companyIdForChange(change));
+  if (topics.includes("expenses")) markChanged(["expenses"]);
+  const scopedTopics = topics.filter((topic) => !["memberships", "serviceTasks", "expenses"].includes(topic));
+  if (scopedTopics.length) {
+    const companyId = await companyIdForChange(change);
+    if (!stopped) markChanged(scopedTopics, companyId);
+  }
 }
 
 async function superviseChangeStream() {
@@ -402,7 +431,8 @@ async function superviseChangeStream() {
         // already closed
       }
       stream = null;
-      await new Promise((r) => setTimeout(r, retryMs).unref());
+      await new Promise((resolve) => { wakeRetry = resolve; retryTimer = setTimeout(resolve, retryMs); retryTimer.unref(); });
+      retryTimer = null; wakeRetry = null;
       retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
     }
   }
@@ -411,6 +441,7 @@ async function superviseChangeStream() {
 // ---------- Bootstrap ----------
 
 export function startRealtime(httpServer) {
+  if (io) return io;
   io = new Server(httpServer, {
     // Same origins as the REST API (app.js). Access is decided by the Bearer
     // token checked below, not by the origin or cookies.
@@ -441,12 +472,13 @@ export function startRealtime(httpServer) {
   stopped = false;
 
   const begin = () => {
-    superviseChangeStream().catch((err) =>
+    if (stopped) return;
+    supervisorPromise = superviseChangeStream().catch((err) =>
       console.error("[realtime] supervisor crashed:", err),
     );
   };
   if (mongoose.connection.readyState === 1) begin();
-  else mongoose.connection.once("open", begin);
+  else { beginWhenOpen = begin; mongoose.connection.once("open", begin); }
 
   return io;
 }
@@ -454,12 +486,21 @@ export function startRealtime(httpServer) {
 export async function stopRealtime() {
   stopped = true;
   mode = "off";
-  flushEmit();
+  invalidate();
+  clearTimeout(debounceTimer); clearTimeout(maxWaitTimer); clearTimeout(retryTimer);
+  debounceTimer = null; maxWaitTimer = null; retryTimer = null;
+  pendingTopicsByCompany.clear(); pendingGlobalTopics.clear();
+  if (beginWhenOpen) mongoose.connection.off("open", beginWhenOpen);
+  beginWhenOpen = null;
+  wakeRetry?.(); wakeRetry = null;
   try {
     await stream?.close();
   } catch {
     // ignore
   }
+  await supervisorPromise;
+  supervisorPromise = null;
+  await Promise.allSettled([...sessionChecks]);
   stream = null;
   // Not io.close(): that would also close the HTTP server, which the caller
   // shuts down itself.

@@ -13,6 +13,7 @@ import { isMembershipRequest, safeRequestLogPath, trustedBrowserOrigin } from ".
 
 import authRoutes from "./routes/auth.routes.js";
 import notFound from "./middlewares/notFound.middleware.js";
+import serverTiming from "./middlewares/serverTiming.middleware.js";
 import errorHandler from "./middlewares/error.middleware.js";
 import handoverRoutes from "./routes/handover.routes.js";
 import vehicleRoutes from "./routes/vehicle.routes.js";
@@ -43,8 +44,14 @@ app.use(
   cors({
     origin: (origin, callback) => callback(trustedBrowserOrigin(origin) ? null : new ApiError(403, "Browser origin is not allowed."), true),
     credentials: true,
+    // Cache only the existing allowlisted preflight policy; authorization and
+    // token verification still run independently on every actual API request.
+    maxAge: 600,
   }),
 );
+
+// Opt-in Server-Timing diagnostics (PERF_SERVER_TIMING=on); no-op otherwise
+app.use(serverTiming);
 
 // security headers
 app.use(helmet());

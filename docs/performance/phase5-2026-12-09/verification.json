@@ -1,0 +1,82 @@
+{
+  "capturedAt": "2026-12-08T18:53:44.980Z",
+  "suites": [
+    {
+      "log": "query-tests-final.log",
+      "tests": 2,
+      "passed": 2,
+      "failed": 0,
+      "cancelled": 0
+    },
+    {
+      "log": "extension-query-tests.log",
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "cancelled": 0
+    },
+    {
+      "log": "summary-sharing-verified.log",
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "cancelled": 0
+    },
+    {
+      "log": "team-page-batch-tests.log",
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "cancelled": 0
+    },
+    {
+      "log": "regression-extension-requests-final.log",
+      "tests": 26,
+      "passed": 26,
+      "failed": 0,
+      "cancelled": 0
+    },
+    {
+      "log": "regression-team-expense.log",
+      "tests": 17,
+      "passed": 17,
+      "failed": 0,
+      "cancelled": 0
+    },
+    {
+      "log": "regression-expense-tracking.log",
+      "tests": 28,
+      "passed": 28,
+      "failed": 0,
+      "cancelled": 0
+    },
+    {
+      "log": "regression-membership-performance.log",
+      "tests": 2,
+      "passed": 2,
+      "failed": 0,
+      "cancelled": 0
+    },
+    {
+      "log": "regression-api-read-performance.log",
+      "tests": 2,
+      "passed": 2,
+      "failed": 0,
+      "cancelled": 0
+    },
+    {
+      "log": "index-planner-tests.log",
+      "tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "cancelled": 0
+    }
+  ],
+  "allListedSuitesPass": true,
+  "notes": [
+    "Index planner-only run overlaps the main query suite; do not add it as distinct test coverage.",
+    "Employee-page batching prototype is test-only and not shipped because its latency regressed.",
+    "Earlier failing development logs are superseded by these final logs.",
+    "Configured-database audit and index planning were read-only; no approved index builds have been run."
+  ]
+}

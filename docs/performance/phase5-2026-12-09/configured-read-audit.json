@@ -1,0 +1,4809 @@
+{
+  "capturedAt": "2026-12-08T18:38:30.143Z",
+  "mode": "configured database; read-only metadata and bounded executionStats; no mutation/index/profiler commands",
+  "inventory": [
+    {
+      "collection": "vehiclereturns",
+      "estimatedDocuments": 2945,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "handover_1",
+          "key": {
+            "handover": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicle_1",
+          "key": {
+            "vehicle": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "damageCostDetails.status_1",
+          "key": {
+            "damageCostDetails.status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicle_1_createdAt_-1",
+          "key": {
+            "vehicle": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "settlementDetails.status_1",
+          "key": {
+            "settlementDetails.status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "settlementDetails.finalBalance_1",
+          "key": {
+            "settlementDetails.finalBalance": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "customerName_1",
+          "key": {
+            "customerName": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleCategory_1",
+          "key": {
+            "vehicleCategory": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "ai_model_registry",
+      "estimatedDocuments": 0,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "modelKey_1",
+          "key": {
+            "modelKey": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "paymenthistories",
+      "estimatedDocuments": 5529,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "paymentMethod_1_isCollected_1_lastCollectedAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "isCollected": 1,
+            "lastCollectedAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "paymentDate_-1",
+          "key": {
+            "paymentDate": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "paymentMethod_1_isPhonePeCollected_1_lastCollectedAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "isPhonePeCollected": 1,
+            "lastCollectedAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "membershipId_1",
+          "key": {
+            "membershipId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "paymentMethod_1_isCollected_1_createdAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "isCollected": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "paymentMethod_1_lastCollectedAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "lastCollectedAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "createdAt_-1",
+          "key": {
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "paymentMethod_1_isPhonePeCollected_1_createdAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "isPhonePeCollected": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "bookingId_1",
+          "key": {
+            "bookingId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "handoverId_1",
+          "key": {
+            "handoverId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isCollected_1",
+          "key": {
+            "isCollected": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "paymentMethod_1_createdAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isPhonePeCollected_1",
+          "key": {
+            "isPhonePeCollected": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "ai_inspection_processing_jobs",
+      "estimatedDocuments": 0,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleId_1",
+          "key": {
+            "vehicleId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "inspectionId_1",
+          "key": {
+            "inspectionId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "idempotencyKey_1",
+          "key": {
+            "idempotencyKey": 1
+          },
+          "unique": true,
+          "sparse": true,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1_nextRetryAt_1_priority_1",
+          "key": {
+            "status": 1,
+            "nextRetryAt": 1,
+            "priority": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "otps",
+      "estimatedDocuments": 0,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "expiresAt_1",
+          "key": {
+            "expiresAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "expireAfterSeconds": 0
+        },
+        {
+          "name": "phoneHash_1",
+          "key": {
+            "phoneHash": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "phoneHash_1_status_1",
+          "key": {
+            "phoneHash": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "mobileNumber_1",
+          "key": {
+            "mobileNumber": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "perf_otps_phonehash_created",
+          "key": {
+            "phoneHash": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "perf_otps_mobile_created",
+          "key": {
+            "mobileNumber": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "ai_inspection_images",
+      "estimatedDocuments": 156,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "inspectionId_1",
+          "key": {
+            "inspectionId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleId_1",
+          "key": {
+            "vehicleId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_inspectionId_1_viewTag_1",
+          "key": {
+            "company": 1,
+            "inspectionId": 1,
+            "viewTag": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "refunds",
+      "estimatedDocuments": 154,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "handoverId_1",
+          "key": {
+            "handoverId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "bookingId_1",
+          "key": {
+            "bookingId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "requestKey_1",
+          "key": {
+            "requestKey": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": true
+        },
+        {
+          "name": "bookingId_1_status_1",
+          "key": {
+            "bookingId": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_status_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "status": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "customerappleads",
+      "estimatedDocuments": 144,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "mobileNumber_1",
+          "key": {
+            "mobileNumber": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "notifications",
+      "estimatedDocuments": 1221,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "customerId_1",
+          "key": {
+            "customerId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "target_1_createdAt_-1",
+          "key": {
+            "target": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "customerId_1_createdAt_-1",
+          "key": {
+            "customerId": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "createdAt_-1",
+          "key": {
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "signupbonusclaims",
+      "estimatedDocuments": 118,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "phoneHash_1",
+          "key": {
+            "phoneHash": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "customer_activity",
+      "estimatedDocuments": 32191,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "action_1_details.bookingId_1",
+          "key": {
+            "action": 1,
+            "details.bookingId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "customerId_1",
+          "key": {
+            "customerId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "sessionId_1",
+          "key": {
+            "sessionId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "offerclaims",
+      "estimatedDocuments": 4,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "customerId_1_status_1",
+          "key": {
+            "customerId": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "expiresAt_1",
+          "key": {
+            "expiresAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "offerId_1_customerId_1",
+          "key": {
+            "offerId": 1,
+            "customerId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "offerId_1",
+          "key": {
+            "offerId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "customerId_1",
+          "key": {
+            "customerId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "claimToken_1",
+          "key": {
+            "claimToken": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "couponCode_1",
+          "key": {
+            "couponCode": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "cashhandovers",
+      "estimatedDocuments": 15,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "collectorId_1_seq_1",
+          "key": {
+            "collectorId": 1,
+            "seq": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "collectorId_1_status_1_handedOverAt_-1",
+          "key": {
+            "collectorId": 1,
+            "status": 1,
+            "handedOverAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1_handedOverAt_-1",
+          "key": {
+            "status": 1,
+            "handedOverAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "handedOverAt_-1",
+          "key": {
+            "handedOverAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "leadhistories",
+      "estimatedDocuments": 126,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "lead_1",
+          "key": {
+            "lead": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "lead_1_createdAt_-1",
+          "key": {
+            "lead": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "referralcommissiontransactions",
+      "estimatedDocuments": 2,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "bookingId_1_referrerId_1",
+          "key": {
+            "bookingId": 1,
+            "referrerId": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "bookingId_1",
+          "key": {
+            "bookingId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "referrerId_1",
+          "key": {
+            "referrerId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "referredCustomerId_1",
+          "key": {
+            "referredCustomerId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "leads",
+      "estimatedDocuments": 3036,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isBookingCreated_1",
+          "key": {
+            "isBookingCreated": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "customerName_text_mobileNumber_text_conversationSummary_text_detailedConversation_text_remarksFeedback_text",
+          "key": {
+            "_fts": "text",
+            "_ftsx": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_status_1",
+          "key": {
+            "company": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_mobileNumber_1",
+          "key": {
+            "company": 1,
+            "mobileNumber": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_quotationSent_1",
+          "key": {
+            "company": 1,
+            "quotationSent": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "leadOwner_1",
+          "key": {
+            "leadOwner": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_source_1",
+          "key": {
+            "company": 1,
+            "source": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_vehicleType_1",
+          "key": {
+            "company": 1,
+            "vehicleType": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "leadId_1",
+          "key": {
+            "leadId": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_leadDate_-1",
+          "key": {
+            "company": 1,
+            "leadDate": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_nextFollowupDate_1",
+          "key": {
+            "company": 1,
+            "nextFollowupDate": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_mondayLead_1",
+          "key": {
+            "company": 1,
+            "mondayLead": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1",
+          "key": {
+            "isDeleted": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_priority_1",
+          "key": {
+            "company": 1,
+            "priority": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_customerName_1",
+          "key": {
+            "company": 1,
+            "customerName": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "customerName_1",
+          "key": {
+            "customerName": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "mobileNumber_1",
+          "key": {
+            "mobileNumber": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_whatsappSent_1",
+          "key": {
+            "company": 1,
+            "whatsappSent": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "priority_1",
+          "key": {
+            "priority": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_lastFollowupDate_-1",
+          "key": {
+            "company": 1,
+            "lastFollowupDate": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_isDeleted_1",
+          "key": {
+            "company": 1,
+            "isDeleted": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_bookingConfirmedAt_-1",
+          "key": {
+            "company": 1,
+            "bookingConfirmedAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_fromDate_1_toDate_1",
+          "key": {
+            "company": 1,
+            "fromDate": 1,
+            "toDate": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_updatedAt_-1",
+          "key": {
+            "company": 1,
+            "updatedAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "nextFollowupDate_1",
+          "key": {
+            "nextFollowupDate": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_leadOwner_1",
+          "key": {
+            "company": 1,
+            "leadOwner": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_createdBy_1",
+          "key": {
+            "company": 1,
+            "createdBy": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_longBookingLead_1",
+          "key": {
+            "company": 1,
+            "longBookingLead": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "bookingholds",
+      "estimatedDocuments": 0,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "holdExpiresAt_1",
+          "key": {
+            "holdExpiresAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "expiresAt_1",
+          "key": {
+            "expiresAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "expireAfterSeconds": 0
+        },
+        {
+          "name": "vehicleId_1",
+          "key": {
+            "vehicleId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "bookingCode_1",
+          "key": {
+            "bookingCode": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleId_1_status_1_holdExpiresAt_1_fromDate_1_toDate_1",
+          "key": {
+            "vehicleId": 1,
+            "status": 1,
+            "holdExpiresAt": 1,
+            "fromDate": 1,
+            "toDate": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "customerId_1",
+          "key": {
+            "customerId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "mobileNumber_1",
+          "key": {
+            "mobileNumber": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "perf_holds_vehicle_active",
+          "key": {
+            "vehicleId": 1,
+            "status": 1,
+            "holdExpiresAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "perf_holds_mobile_status",
+          "key": {
+            "mobileNumber": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "handovers",
+      "estimatedDocuments": 3019,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "bookingId_1",
+          "key": {
+            "bookingId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "perf_handover_customer_status",
+          "key": {
+            "customer.mobileNumber": 1,
+            "handoverStatus": 1,
+            "isDeleted": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1_trip.dropDateTime_1",
+          "key": {
+            "isDeleted": 1,
+            "trip.dropDateTime": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1_createdAt_-1",
+          "key": {
+            "isDeleted": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1_bookingStatus_1",
+          "key": {
+            "isDeleted": 1,
+            "bookingStatus": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "bookingStatus_1",
+          "key": {
+            "bookingStatus": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1_handoverStatus_1",
+          "key": {
+            "isDeleted": 1,
+            "handoverStatus": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "users",
+      "estimatedDocuments": 33,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "email_1",
+          "key": {
+            "email": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "role_1",
+          "key": {
+            "role": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "mobileNumber_1",
+          "key": {
+            "mobileNumber": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "ai_inspection_audit_logs",
+      "estimatedDocuments": 37,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "action_1",
+          "key": {
+            "action": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "entityType_1_entityId_1_createdAt_-1",
+          "key": {
+            "entityType": 1,
+            "entityId": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "referralscans",
+      "estimatedDocuments": 0,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "ip_1",
+          "key": {
+            "ip": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "createdAt_1",
+          "key": {
+            "createdAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "expireAfterSeconds": 86400
+        }
+      ]
+    },
+    {
+      "collection": "businessintelligencesettings",
+      "estimatedDocuments": 1,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "ai_damage_verifications",
+      "estimatedDocuments": 1,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleId_1",
+          "key": {
+            "vehicleId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "damageId_1",
+          "key": {
+            "damageId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_damageId_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "damageId": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "apiactivitylogs",
+      "estimatedDocuments": 7563,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "memberships",
+      "estimatedDocuments": 6,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "customerId_1",
+          "key": {
+            "customerId": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "membershipId_1",
+          "key": {
+            "membershipId": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "createdAt_-1",
+          "key": {
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "expiresAt_-1",
+          "key": {
+            "expiresAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "sawaricash_transactions",
+      "estimatedDocuments": 163,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "customerId_1_createdAt_-1",
+          "key": {
+            "customerId": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "customerId_1_status_1_expiresAt_1",
+          "key": {
+            "customerId": 1,
+            "status": 1,
+            "expiresAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "leadactivities",
+      "estimatedDocuments": 46,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "lead_1",
+          "key": {
+            "lead": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "lead_1_createdAt_-1",
+          "key": {
+            "lead": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "referrals",
+      "estimatedDocuments": 3,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "referrerId_1_referredMobile_1",
+          "key": {
+            "referrerId": 1,
+            "referredMobile": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "referredMobile_1_status_1",
+          "key": {
+            "referredMobile": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "ai_vehicle_repair_histories",
+      "estimatedDocuments": 0,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleId_1",
+          "key": {
+            "vehicleId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_vehicleId_1_repairDate_-1",
+          "key": {
+            "company": 1,
+            "vehicleId": 1,
+            "repairDate": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "wallettransactions",
+      "estimatedDocuments": 77,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "wallets",
+      "estimatedDocuments": 8,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "servicetasks",
+      "estimatedDocuments": 485,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "booking_1_type_1",
+          "key": {
+            "booking": 1,
+            "type": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_status_1_scheduledAt_1",
+          "key": {
+            "company": 1,
+            "status": 1,
+            "scheduledAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "assignedTo_1_status_1_scheduledAt_1",
+          "key": {
+            "assignedTo": 1,
+            "status": 1,
+            "scheduledAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "otpaudits",
+      "estimatedDocuments": 65,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "phoneHash_1",
+          "key": {
+            "phoneHash": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "createdAt_1",
+          "key": {
+            "createdAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "expireAfterSeconds": 172800
+        },
+        {
+          "name": "phoneHash_1_action_1_createdAt_-1",
+          "key": {
+            "phoneHash": 1,
+            "action": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "referrerrules",
+      "estimatedDocuments": 1,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "referrerId_1",
+          "key": {
+            "referrerId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "referrerId_1_status_1",
+          "key": {
+            "referrerId": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "ai_vehicle_damages",
+      "estimatedDocuments": 8,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleId_1",
+          "key": {
+            "vehicleId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "comparisonStatus_1",
+          "key": {
+            "comparisonStatus": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "verificationStatus_1",
+          "key": {
+            "verificationStatus": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isActiveOnVehicle_1",
+          "key": {
+            "isActiveOnVehicle": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_vehicleId_1_isActiveOnVehicle_1",
+          "key": {
+            "company": 1,
+            "vehicleId": 1,
+            "isActiveOnVehicle": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_damageCode_1",
+          "key": {
+            "company": 1,
+            "damageCode": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "bookings",
+      "estimatedDocuments": 3290,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_mobileNumber_1",
+          "key": {
+            "company": 1,
+            "mobileNumber": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "expiresAt_1",
+          "key": {
+            "expiresAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "expireAfterSeconds": 0
+        },
+        {
+          "name": "bookingCode_1",
+          "key": {
+            "bookingCode": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1_toDate_1_status_1",
+          "key": {
+            "isDeleted": 1,
+            "toDate": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleId_1_status_1",
+          "key": {
+            "vehicleId": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "holdExpiresAt_1",
+          "key": {
+            "holdExpiresAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_vehicleId_1",
+          "key": {
+            "company": 1,
+            "vehicleId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "mobileNumber_1_isDeleted_1_createdAt_-1",
+          "key": {
+            "mobileNumber": 1,
+            "isDeleted": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1",
+          "key": {
+            "isDeleted": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_lead_1",
+          "key": {
+            "company": 1,
+            "lead": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_status_1",
+          "key": {
+            "company": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_fromDate_1",
+          "key": {
+            "company": 1,
+            "fromDate": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "bookingSource_1",
+          "key": {
+            "bookingSource": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "lead_1",
+          "key": {
+            "lead": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_toDate_1",
+          "key": {
+            "company": 1,
+            "toDate": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "mobileNumber_1_status_1",
+          "key": {
+            "mobileNumber": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "mobileNumber_1_createdAt_-1",
+          "key": {
+            "mobileNumber": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleId_1_status_1_fromDate_1_toDate_1_isDeleted_1",
+          "key": {
+            "vehicleId": 1,
+            "status": 1,
+            "fromDate": 1,
+            "toDate": 1,
+            "isDeleted": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "handoverOtp.status_1",
+          "key": {
+            "handoverOtp.status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "bookingId_1",
+          "key": {
+            "bookingId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "perf_bookings_vehicle_conflict",
+          "key": {
+            "vehicleId": 1,
+            "status": 1,
+            "isDeleted": 1,
+            "fromDate": 1,
+            "toDate": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "bookedByCustomerId_1",
+          "key": {
+            "bookedByCustomerId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "bookedByCustomerId_1_isDeleted_1_createdAt_-1",
+          "key": {
+            "bookedByCustomerId": 1,
+            "isDeleted": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_bookingSource_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "bookingSource": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_vehicleId_1_status_1_fromDate_1_toDate_1",
+          "key": {
+            "company": 1,
+            "vehicleId": 1,
+            "status": 1,
+            "fromDate": 1,
+            "toDate": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "referralqrs",
+      "estimatedDocuments": 1853,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "batchName_1",
+          "key": {
+            "batchName": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "partnerId_1",
+          "key": {
+            "partnerId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "executiveId_1",
+          "key": {
+            "executiveId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1_partnerId_1",
+          "key": {
+            "status": 1,
+            "partnerId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "token_1",
+          "key": {
+            "token": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "rolepermissionpolicies",
+      "estimatedDocuments": 0,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "analytics_campaign_logs",
+      "estimatedDocuments": 0,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "ai_damage_comparisons",
+      "estimatedDocuments": 0,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleId_1",
+          "key": {
+            "vehicleId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "returnInspectionId_1",
+          "key": {
+            "returnInspectionId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleReturnId_1",
+          "key": {
+            "vehicleReturnId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "handoverId_1",
+          "key": {
+            "handoverId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_returnInspectionId_1_status_1",
+          "key": {
+            "company": 1,
+            "returnInspectionId": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "notificationcampaigns",
+      "estimatedDocuments": 34,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "offers",
+      "estimatedDocuments": 7,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isExclusive_1",
+          "key": {
+            "isExclusive": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "membershipEligibility_1",
+          "key": {
+            "membershipEligibility": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isTopDeal_1",
+          "key": {
+            "isTopDeal": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "code_1",
+          "key": {
+            "code": 1
+          },
+          "unique": false,
+          "sparse": true,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "active_1_approvalStatus_1_expiryDate_1_type_1",
+          "key": {
+            "active": 1,
+            "approvalStatus": 1,
+            "expiryDate": 1,
+            "type": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "code_1_type_1_active_1_expiryDate_1",
+          "key": {
+            "code": 1,
+            "type": 1,
+            "active": 1,
+            "expiryDate": 1
+          },
+          "unique": false,
+          "sparse": true,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "offerStatus_1",
+          "key": {
+            "offerStatus": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "position_1",
+          "key": {
+            "position": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isExclusive_1_active_1_approvalStatus_1",
+          "key": {
+            "isExclusive": 1,
+            "active": 1,
+            "approvalStatus": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "active_1_expiryDate_1_type_1",
+          "key": {
+            "active": 1,
+            "expiryDate": 1,
+            "type": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "approvalStatus_1",
+          "key": {
+            "approvalStatus": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "customerEligibility_1",
+          "key": {
+            "customerEligibility": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "active_1_approvalStatus_1_startDate_1",
+          "key": {
+            "active": 1,
+            "approvalStatus": 1,
+            "startDate": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "ai_vehicle_blueprints",
+      "estimatedDocuments": 1,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleId_1",
+          "key": {
+            "vehicleId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_vehicleId_1",
+          "key": {
+            "company": 1,
+            "vehicleId": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "vehicles",
+      "estimatedDocuments": 137,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1",
+          "key": {
+            "isDeleted": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_vehicleNumber_1",
+          "key": {
+            "company": 1,
+            "vehicleNumber": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1_isPublic_1_status_1",
+          "key": {
+            "isDeleted": 1,
+            "isPublic": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1_status_1",
+          "key": {
+            "isDeleted": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isPublic_1",
+          "key": {
+            "isPublic": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "category_1",
+          "key": {
+            "category": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "customers",
+      "estimatedDocuments": 137,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "mobileNumber_1",
+          "key": {
+            "mobileNumber": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "referralCode_1",
+          "key": {
+            "referralCode": 1
+          },
+          "unique": true,
+          "sparse": true,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "referralCode_1_status_1",
+          "key": {
+            "referralCode": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": true,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "lastActiveAt_1",
+          "key": {
+            "lastActiveAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "ai_damage_observations",
+      "estimatedDocuments": 1230,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "inspectionId_1",
+          "key": {
+            "inspectionId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleId_1",
+          "key": {
+            "vehicleId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "canonicalDamageId_1",
+          "key": {
+            "canonicalDamageId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_inspectionId_1_panel_1",
+          "key": {
+            "company": 1,
+            "inspectionId": 1,
+            "panel": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "rolepermissions",
+      "estimatedDocuments": 12,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "businessName_1_role_1",
+          "key": {
+            "businessName": 1,
+            "role": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "expensecounters",
+      "estimatedDocuments": 2,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "idempotencykeys",
+      "estimatedDocuments": 8,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "createdAt_1",
+          "key": {
+            "createdAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "expireAfterSeconds": 86400
+        },
+        {
+          "name": "key_1_customerId_1",
+          "key": {
+            "key": 1,
+            "customerId": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "userpermissionpolicies",
+      "estimatedDocuments": 0,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "userpermissionoverrides",
+      "estimatedDocuments": 0,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "reviews",
+      "estimatedDocuments": 11,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "carId_1",
+          "key": {
+            "carId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "bookingId_1",
+          "key": {
+            "bookingId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "tokens",
+      "estimatedDocuments": 1357,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "expiresAt_1",
+          "key": {
+            "expiresAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "expireAfterSeconds": 0
+        },
+        {
+          "name": "family_1",
+          "key": {
+            "family": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "customerId_1_family_1",
+          "key": {
+            "customerId": 1,
+            "family": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "token_1",
+          "key": {
+            "token": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "securityevents",
+      "estimatedDocuments": 449,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "riskScore_1",
+          "key": {
+            "riskScore": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "eventType_1_createdAt_-1",
+          "key": {
+            "eventType": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "severity_1",
+          "key": {
+            "severity": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "userId_1",
+          "key": {
+            "userId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "correlationKey_1",
+          "key": {
+            "correlationKey": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "resourceType_1",
+          "key": {
+            "resourceType": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "incidentId_1",
+          "key": {
+            "incidentId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "resourceId_1",
+          "key": {
+            "resourceId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "eventType_1",
+          "key": {
+            "eventType": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "source_1",
+          "key": {
+            "source": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "actorType_1",
+          "key": {
+            "actorType": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "ipAddress_1",
+          "key": {
+            "ipAddress": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "actorId_1_createdAt_-1",
+          "key": {
+            "actorId": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1_riskScore_-1",
+          "key": {
+            "status": 1,
+            "riskScore": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "createdAt_1",
+          "key": {
+            "createdAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": true,
+          "expireAfterSeconds": 7776000
+        },
+        {
+          "name": "outcome_1",
+          "key": {
+            "outcome": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "actorId_1",
+          "key": {
+            "actorId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "ipAddressHash_1",
+          "key": {
+            "ipAddressHash": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "resourceType_1_resourceId_1_createdAt_-1",
+          "key": {
+            "resourceType": 1,
+            "resourceId": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "eventId_1",
+          "key": {
+            "eventId": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "category_1",
+          "key": {
+            "category": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "deviceIdentifierHash_1",
+          "key": {
+            "deviceIdentifierHash": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "createdAt_-1_severity_1",
+          "key": {
+            "createdAt": -1,
+            "severity": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "sawaricashtransactions",
+      "estimatedDocuments": 0,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "expensecategories",
+      "estimatedDocuments": 27,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "securityincidents",
+      "estimatedDocuments": 25,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "firstObservedAt_1",
+          "key": {
+            "firstObservedAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "correlationKey_1_status_1",
+          "key": {
+            "correlationKey": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "createdAt_-1",
+          "key": {
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "lastObservedAt_1",
+          "key": {
+            "lastObservedAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "correlationKey_1",
+          "key": {
+            "correlationKey": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "relatedEventIds_1",
+          "key": {
+            "relatedEventIds": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1_severity_1_lastObservedAt_-1",
+          "key": {
+            "status": 1,
+            "severity": 1,
+            "lastObservedAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "ruleId_1_correlationKey_1_status_1",
+          "key": {
+            "ruleId": 1,
+            "correlationKey": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "updatedAt_1",
+          "key": {
+            "updatedAt": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": true,
+          "expireAfterSeconds": 15552000
+        },
+        {
+          "name": "incidentId_1",
+          "key": {
+            "incidentId": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "severity_1",
+          "key": {
+            "severity": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "ruleId_1",
+          "key": {
+            "ruleId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "incidentType_1",
+          "key": {
+            "incidentType": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "affectedAccounts_1",
+          "key": {
+            "affectedAccounts": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "qrtemplates",
+      "estimatedDocuments": 1,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "flash_screen_configs",
+      "estimatedDocuments": 1,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "approvalStatus_1",
+          "key": {
+            "approvalStatus": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "rbacauditlogs",
+      "estimatedDocuments": 180,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "businessName_1_createdAt_-1__id_-1",
+          "key": {
+            "businessName": 1,
+            "createdAt": -1,
+            "_id": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "businessName_1_targetType_1_targetUser_1_createdAt_-1",
+          "key": {
+            "businessName": 1,
+            "targetType": 1,
+            "targetUser": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "maintenances",
+      "estimatedDocuments": 301,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicle_1",
+          "key": {
+            "vehicle": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1",
+          "key": {
+            "isDeleted": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "idempotencyKey_1",
+          "key": {
+            "idempotencyKey": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": true
+        },
+        {
+          "name": "vehicle_1_createdAt_-1",
+          "key": {
+            "vehicle": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "startDate_1",
+          "key": {
+            "startDate": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "endDate_1",
+          "key": {
+            "endDate": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicle_1_startDate_1_endDate_1",
+          "key": {
+            "vehicle": 1,
+            "startDate": 1,
+            "endDate": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "customerdevices",
+      "estimatedDocuments": 180,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "customerId_1",
+          "key": {
+            "customerId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "expoPushToken_1",
+          "key": {
+            "expoPushToken": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "guestSessionId_1",
+          "key": {
+            "guestSessionId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "usermanagementlocks",
+      "estimatedDocuments": 1,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "extend_booking",
+      "estimatedDocuments": 7,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "bookingId_1",
+          "key": {
+            "bookingId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "analytics_ab_tests",
+      "estimatedDocuments": 0,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_status_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "status": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "expenses",
+      "estimatedDocuments": 258,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "app_user_booking_scores",
+      "estimatedDocuments": 0,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "ai_vehicle_inspections",
+      "estimatedDocuments": 39,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleId_1",
+          "key": {
+            "vehicleId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "handoverId_1",
+          "key": {
+            "handoverId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleReturnId_1",
+          "key": {
+            "vehicleReturnId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_vehicleId_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "vehicleId": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_handoverId_1_stage_1",
+          "key": {
+            "company": 1,
+            "handoverId": 1,
+            "stage": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_vehicleReturnId_1_stage_1",
+          "key": {
+            "company": 1,
+            "vehicleReturnId": 1,
+            "stage": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "referralsettings",
+      "estimatedDocuments": 1,
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false
+        }
+      ]
+    }
+  ],
+  "queries": [
+    {
+      "query": "activity-default-page",
+      "collection": "apiactivitylogs",
+      "executionTimeMillis": 40,
+      "documentsExamined": 7563,
+      "keysExamined": 0,
+      "returned": 25,
+      "stages": [
+        "SORT",
+        "COLLSCAN"
+      ],
+      "indexes": [],
+      "collectionScan": true,
+      "blockingSort": true,
+      "lookups": []
+    },
+    {
+      "query": "app-users-page",
+      "collection": "customers",
+      "executionTimeMillis": 0,
+      "documentsExamined": 137,
+      "keysExamined": 0,
+      "returned": 20,
+      "stages": [
+        "SORT",
+        "COLLSCAN"
+      ],
+      "indexes": [],
+      "collectionScan": true,
+      "blockingSort": true,
+      "lookups": []
+    },
+    {
+      "query": "membership-mobile-lookup",
+      "collection": "customers",
+      "executionTimeMillis": 0,
+      "documentsExamined": 1,
+      "keysExamined": 1,
+      "returned": 1,
+      "stages": [
+        "EXPRESS_IXSCAN"
+      ],
+      "indexes": [
+        "mobileNumber_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "query": "company-user-directory",
+      "collection": "users",
+      "executionTimeMillis": 0,
+      "documentsExamined": 33,
+      "keysExamined": 0,
+      "returned": 32,
+      "stages": [
+        "COLLSCAN"
+      ],
+      "indexes": [],
+      "collectionScan": true,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "query": "ownership-user-history",
+      "collection": "rbacauditlogs",
+      "executionTimeMillis": 3,
+      "documentsExamined": 180,
+      "keysExamined": 0,
+      "returned": 0,
+      "stages": [
+        "COLLSCAN"
+      ],
+      "indexes": [],
+      "collectionScan": true,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "query": "booking-overlap",
+      "collection": "bookings",
+      "executionTimeMillis": 2,
+      "documentsExamined": 1,
+      "keysExamined": 4,
+      "returned": 1,
+      "stages": [
+        "LIMIT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "company_1_vehicleId_1_status_1_fromDate_1_toDate_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "query": "vehicle-registration",
+      "collection": "vehicles",
+      "executionTimeMillis": 6,
+      "documentsExamined": 1,
+      "keysExamined": 1,
+      "returned": 1,
+      "stages": [
+        "LIMIT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "company_1_vehicleNumber_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "query": "handover-company-candidates",
+      "collection": "handovers",
+      "executionTimeMillis": 2,
+      "documentsExamined": 20,
+      "keysExamined": 20,
+      "returned": 20,
+      "stages": [
+        "LIMIT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "company_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "query": "return-handover-lookup",
+      "collection": "vehiclereturns",
+      "executionTimeMillis": 0,
+      "documentsExamined": 1,
+      "keysExamined": 1,
+      "returned": 1,
+      "stages": [
+        "LIMIT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "handover_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "query": "membership-customer-lookup",
+      "collection": "memberships",
+      "executionTimeMillis": 1,
+      "documentsExamined": 0,
+      "keysExamined": 0,
+      "returned": 0,
+      "stages": [
+        "EXPRESS_IXSCAN"
+      ],
+      "indexes": [
+        "customerId_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "query": "customer-browsing-activity",
+      "collection": "customer_activity",
+      "executionTimeMillis": 1,
+      "documentsExamined": 285,
+      "keysExamined": 285,
+      "returned": 20,
+      "stages": [
+        "SORT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "customerId_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": true,
+      "lookups": []
+    },
+    {
+      "query": "personal-expense-page",
+      "collection": "expenses",
+      "executionTimeMillis": 0,
+      "documentsExamined": 258,
+      "keysExamined": 0,
+      "returned": 9,
+      "stages": [
+        "SORT",
+        "COLLSCAN"
+      ],
+      "indexes": [],
+      "collectionScan": true,
+      "blockingSort": true,
+      "lookups": []
+    },
+    {
+      "query": "custom-expense-categories",
+      "collection": "expensecategories",
+      "executionTimeMillis": 0,
+      "documentsExamined": 27,
+      "keysExamined": 0,
+      "returned": 0,
+      "stages": [
+        "SORT",
+        "COLLSCAN"
+      ],
+      "indexes": [],
+      "collectionScan": true,
+      "blockingSort": true,
+      "lookups": []
+    },
+    {
+      "query": "staff-wallet-user",
+      "collection": "wallets",
+      "executionTimeMillis": 0,
+      "documentsExamined": 1,
+      "keysExamined": 0,
+      "returned": 1,
+      "stages": [
+        "LIMIT",
+        "COLLSCAN"
+      ],
+      "indexes": [],
+      "collectionScan": true,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "query": "wallet-user-transactions",
+      "collection": "wallettransactions",
+      "executionTimeMillis": 1,
+      "documentsExamined": 77,
+      "keysExamined": 0,
+      "returned": 4,
+      "stages": [
+        "SORT",
+        "COLLSCAN"
+      ],
+      "indexes": [],
+      "collectionScan": true,
+      "blockingSort": true,
+      "lookups": []
+    },
+    {
+      "query": "booking-payment-ledger",
+      "collection": "paymenthistories",
+      "executionTimeMillis": 0,
+      "documentsExamined": 0,
+      "keysExamined": 0,
+      "returned": 0,
+      "stages": [
+        "SORT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "bookingId_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": true,
+      "lookups": []
+    },
+    {
+      "query": "booking-extension-requests",
+      "collection": "extend_booking",
+      "executionTimeMillis": 1,
+      "documentsExamined": 0,
+      "keysExamined": 0,
+      "returned": 0,
+      "stages": [
+        "LIMIT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "bookingId_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "query": "company-active-service-tasks",
+      "collection": "servicetasks",
+      "executionTimeMillis": 0,
+      "documentsExamined": 42,
+      "keysExamined": 44,
+      "returned": 20,
+      "stages": [
+        "SORT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "company_1_status_1_scheduledAt_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": true,
+      "lookups": []
+    }
+  ]
+}

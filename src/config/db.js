@@ -24,6 +24,8 @@ const connectDB = async () => {
       minPoolSize: 2,
       serverSelectionTimeoutMS: 10000,
       socketTimeoutMS: 45000,
+      // Only for the opt-in Server-Timing diagnostics (serverTiming.middleware.js)
+      monitorCommands: process.env.PERF_SERVER_TIMING === "on",
     });
 
     mongoose.connection.on('disconnected', () => console.warn('⚠️  MongoDB disconnected — the driver will reconnect automatically.'));

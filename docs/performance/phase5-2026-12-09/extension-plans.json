@@ -1,0 +1,146 @@
+{
+  "environment": "isolated 300-request fixture, two tenants, 30 orphan bookings, 10-row page; no new indexes",
+  "beforePlan": {
+    "executionTimeMillis": 856,
+    "documentsExamined": 300,
+    "keysExamined": 0,
+    "returned": 300,
+    "stages": [
+      "PROJECTION_SIMPLE",
+      "COLLSCAN",
+      "SORT"
+    ],
+    "indexes": [],
+    "collectionScan": true,
+    "blockingSort": true,
+    "lookups": [
+      {
+        "collection": "bookings",
+        "nReturned": 300,
+        "documentsExamined": 270,
+        "keysExamined": 270,
+        "collectionScans": 0,
+        "indexes": [
+          "_id_"
+        ],
+        "executionTimeMillisEstimate": 311
+      },
+      {
+        "collection": "handovers",
+        "nReturned": 135,
+        "documentsExamined": 135,
+        "keysExamined": 135,
+        "collectionScans": 0,
+        "indexes": [
+          "_id_"
+        ],
+        "executionTimeMillisEstimate": 594
+      },
+      {
+        "collection": "vehicles",
+        "nReturned": 135,
+        "documentsExamined": 135,
+        "keysExamined": 135,
+        "collectionScans": 0,
+        "indexes": [
+          "_id_"
+        ],
+        "executionTimeMillisEstimate": 756
+      },
+      {
+        "collection": "users",
+        "nReturned": 135,
+        "documentsExamined": 135,
+        "keysExamined": 135,
+        "collectionScans": 0,
+        "indexes": [
+          "_id_"
+        ],
+        "executionTimeMillisEstimate": 852
+      }
+    ]
+  },
+  "afterPlan": {
+    "executionTimeMillis": 428,
+    "documentsExamined": 300,
+    "keysExamined": 0,
+    "returned": 300,
+    "stages": [
+      "PROJECTION_SIMPLE",
+      "COLLSCAN",
+      "SORT"
+    ],
+    "indexes": [],
+    "collectionScan": true,
+    "blockingSort": true,
+    "lookups": [
+      {
+        "collection": "bookings",
+        "nReturned": 300,
+        "documentsExamined": 270,
+        "keysExamined": 270,
+        "collectionScans": 0,
+        "indexes": [
+          "_id_"
+        ],
+        "executionTimeMillisEstimate": 351
+      },
+      {
+        "collection": "handovers",
+        "nReturned": 10,
+        "documentsExamined": 10,
+        "keysExamined": 10,
+        "collectionScans": 0,
+        "indexes": [
+          "_id_"
+        ],
+        "executionTimeMillisEstimate": 32
+      },
+      {
+        "collection": "vehicles",
+        "nReturned": 10,
+        "documentsExamined": 10,
+        "keysExamined": 10,
+        "collectionScans": 0,
+        "indexes": [
+          "_id_"
+        ],
+        "executionTimeMillisEstimate": 43
+      },
+      {
+        "collection": "users",
+        "nReturned": 10,
+        "documentsExamined": 10,
+        "keysExamined": 10,
+        "collectionScans": 0,
+        "indexes": [
+          "_id_"
+        ],
+        "executionTimeMillisEstimate": 50
+      }
+    ]
+  },
+  "samples": [
+    {
+      "beforeMillis": 960.8770000000004,
+      "afterMillis": 367.9498999999996
+    },
+    {
+      "beforeMillis": 996.9275000000052,
+      "afterMillis": 290.7040999999954
+    },
+    {
+      "beforeMillis": 1180.7626999999993,
+      "afterMillis": 370.7592000000004
+    },
+    {
+      "beforeMillis": 965.0073000000048,
+      "afterMillis": 275.4565999999977
+    },
+    {
+      "beforeMillis": 672.7814000000071,
+      "afterMillis": 304.9840999999942
+    }
+  ],
+  "parityCases": 16
+}
