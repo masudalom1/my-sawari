@@ -24,6 +24,17 @@ const collectionAdjustmentSchema = new mongoose.Schema(
 
 const collectionEntrySchema = new mongoose.Schema(
   {
+    // A later provider check of an already recorded collection. Keep the
+    // original collector, date and amount intact; this has no collection effect.
+    verification: {
+      type: new mongoose.Schema({
+        verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+        verifiedByName: { type: String, default: null },
+        verifiedAt: { type: Date, required: true },
+        note: { type: String, default: null },
+      }, { _id: false }),
+      default: undefined,
+    },
     adjustment: {
       type: collectionAdjustmentSchema,
       default: undefined,
@@ -234,6 +245,11 @@ const paymentHistorySchema = new mongoose.Schema(
       ref: "User",
       required: true,
     },
+
+    // Existing Customer App fields; absent historical values stay absent.
+    recordedByName: { type: String, default: undefined },
+    source: { type: String, default: undefined },
+    verificationStatus: { type: String, default: undefined },
 
     isCollected: {
       type: Boolean,
