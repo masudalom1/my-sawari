@@ -30,12 +30,12 @@ const monthStart = (month) => {
   return next.toISOString().slice(0, 10);
 };
 const fields =
-  "bookingId customer vehicle amount paymentMethod paymentBreakdown type transactionId upiLast4 createdBy createdAt paymentDate customPaymentDate paymentTime collectedAmount collectedPhonePe isCollected isPhonePeCollected collectionHistory lastCollectedAt lastCollectedByName __v";
+  "bookingId customer vehicle amount paymentMethod paymentBreakdown type transactionId upiLast4 createdBy createdAt paymentDate customPaymentDate paymentTime collectedAmount collectedPhonePe isCollected isPhonePeCollected collectionHistory lastCollectedAt lastCollectedByName source verificationStatus __v";
 const viewFields = fields.split(/\s+/).filter((field) => field !== "__v").join(" ");
 const fieldProjection = Object.fromEntries(viewFields.split(/\s+/).map((field) => [field, 1]));
 // Preserve allocation/audit validation, but do not transfer display snapshots,
 // receipt notes or adjustment metadata for every historical summary record.
-const summaryFields = "amount type paymentMethod paymentBreakdown collectedAmount collectedPhonePe isCollected isPhonePeCollected createdAt paymentDate customPaymentDate collectionHistory.channel collectionHistory.amount collectionHistory.collectedBy collectionHistory.collectedAt";
+const summaryFields = "amount type paymentMethod paymentBreakdown collectedAmount collectedPhonePe isCollected isPhonePeCollected createdAt paymentDate customPaymentDate source verificationStatus transactionId collectionHistory.channel collectionHistory.amount collectionHistory.collectedBy collectionHistory.collectedAt";
 const COLLECTION_READ_BATCH_SIZE = 1000;
 // A conservative Mongo candidate predicate for the same normalizer used
 // below. Include every JS whitespace character, '_' and '-' between letters
@@ -114,9 +114,15 @@ export function upiPaymentRow(payment) {
     : [];
   const sums = { cash: 0, phonepe: 0, gpay: 0, razorpay: 0 };
   const verifiedAudit = [];
+  const collectionEvidence = [];
   const verifiedSums = { phonepe: 0, gpay: 0, razorpay: 0 };
+  // These legacy markers describe the customer app's collection claim. Neither
+  // the markers nor a pay_ reference independently prove capture or staff action.
+  const gatewayRecorded = method === "razorpay" &&
+    payment.source === "customer_app" && payment.verificationStatus === "verified" &&
+    /^pay_[A-Za-z0-9]+$/.test(payment.transactionId || "");
   for (const entry of audit) {
-    const channel = entry?.channel || "cash",
+    const channel = normalizePaymentMethod(entry?.channel || "cash"),
       amount = paise(entry?.amount);
     if (
       !Object.hasOwn(sums, channel) ||
@@ -136,15 +142,27 @@ export function upiPaymentRow(payment) {
         ) {
           verifiedSums[channel] += amount;
           verifiedAudit.push(entry);
-        } else
+        } else {
+          collectionEvidence.push({ ...entry, channel });
           reasons.push(
-            "UPI verification audit is missing its staff member or timestamp; reconciliation is required.",
+            gatewayRecorded && channel === "razorpay"
+              ? "Razorpay collection was recorded by the customer app, but no valid staff verification audit is present. Confirm gateway capture before reconciliation."
+              : "UPI verification audit is missing its staff member or timestamp; reconciliation is required.",
           );
+        }
       }
     }
   }
   const cashRecorded = paise(payment.collectedAmount ?? 0);
   const phoneRecorded = paise(payment.collectedPhonePe ?? 0);
+  // Some historical writers mirrored a pure GPay/Razorpay collection into BOTH
+  // counters. Recognize only the exact, in-allocation same-channel ledger match;
+  // never reinterpret an explicit PhonePe event, a mixed split or an excess.
+  const phoneCounterIsMirror = ["gpay", "razorpay"].includes(method) &&
+    allocation.allocationValid && allocation.channels.phonepe === 0 &&
+    sums.phonepe === 0 && phoneRecorded !== null && phoneRecorded > 0 &&
+    phoneRecorded === cashRecorded && phoneRecorded === sums[method] &&
+    phoneRecorded <= allocation.channels[method];
   if (cashRecorded === null || phoneRecorded === null)
     reasons.push("Recorded verification amounts are invalid.");
   if (UPI_CHANNELS.includes(method) && sums.cash > 0)
@@ -167,7 +185,7 @@ export function upiPaymentRow(payment) {
     const amount = allocation.channels[channel] ?? 0;
     const stored =
       channel === "phonepe"
-        ? phoneRecorded
+        ? phoneCounterIsMirror ? 0 : phoneRecorded
         : method === channel
           ? cashRecorded
           : sums[channel];
@@ -193,7 +211,7 @@ export function upiPaymentRow(payment) {
       reasons.push(
         "Recorded collection is not proof of staff verification; the UPI audit needs reconciliation.",
       );
-    const history = verifiedAudit.filter((entry) => entry.channel === channel);
+    const history = verifiedAudit.filter((entry) => normalizePaymentMethod(entry.channel) === channel);
     verification[channel] = {
       amount: amount / 100,
       verifiedAmount: verifiedAmount / 100,
@@ -207,6 +225,18 @@ export function upiPaymentRow(payment) {
         collectedByName: entry.collectedByName,
         collectedAt: entry.collectedAt,
         adjustment: entry.adjustment || null,
+      })),
+      // Preserve incomplete collection evidence for review without adding it
+      // to verifiedAmount or inventing a staff member/date.
+      collectionEvidence: collectionEvidence.filter((entry) => entry.channel === channel).map((entry) => ({
+        _id: entry._id,
+        amount: entry.amount,
+        recordedByName: entry.collectedByName || "",
+        recordedAt: entry.collectedAt && Number.isFinite(new Date(entry.collectedAt).getTime())
+          ? entry.collectedAt : null,
+        note: entry.note || "",
+        source: gatewayRecorded && channel === "razorpay" ? "gateway_collection" : "collection",
+        reference: gatewayRecorded && channel === "razorpay" ? payment.transactionId : "",
       })),
     };
   }
@@ -1073,6 +1103,14 @@ export async function verifyUpi(user, id, body = {}) {
       lastCollectedBy: user._id,
       lastCollectedByName: name,
     });
+  // An eligible pure GPay/Razorpay row with a nonzero PhonePe counter has
+  // already passed the exact legacy-mirror checks above. Keep that existing
+  // mirror in sync on partial verification, without creating a PhonePe event.
+  if (["gpay", "razorpay"].includes(channel) && row.paymentMethod === channel &&
+      paise(payment.collectedPhonePe ?? 0) > 0) {
+    set.collectedPhonePe = total;
+    set.isPhonePeCollected = total === portion.amount;
+  }
   const stored = (value) => (value === undefined ? { $exists: false } : value);
   // Compare the complete snapshot that determined eligibility. Cash and UPI
   // audit appends bump __v, so concurrent actions cannot overwrite each other.

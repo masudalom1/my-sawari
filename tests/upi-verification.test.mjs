@@ -387,6 +387,76 @@ test("UPI reconciliation warnings report an over-recorded channel amount without
   ));
 });
 
+test("legacy single-channel mirrors and customer-app evidence agree across page, summary and full views without writes", async () => {
+  const marker = "Legacy mirror reconciliation fixture";
+  const now = new Date();
+  const base = { company: new ctx.mongoose.Types.ObjectId(owner), bookingId: oid(),
+    type: "booking", customer: { fullName: marker }, createdAt: now, updatedAt: now,
+    paymentDate: now, isCollected: true, isPhonePeCollected: true };
+  const fixtures = [
+    { ...base, _id: oid(), createdBy: new ctx.mongoose.Types.ObjectId(owner),
+      amount: 300, paymentMethod: "gpay", paymentBreakdown: { gpay: 300 },
+      collectedAmount: 300, collectedPhonePe: 300,
+      collectionHistory: [{ channel: "gpay", amount: 300, collectedBy: new ctx.mongoose.Types.ObjectId(owner), collectedByName: "Historical staff", collectedAt: now }] },
+    { ...base, _id: oid(), createdBy: null, amount: 1, paymentMethod: "razorpay",
+      source: "customer_app", verificationStatus: "verified", transactionId: "pay_LegacyReference",
+      paymentBreakdown: { razorpay: 1 }, collectedAmount: 1, collectedPhonePe: 1,
+      collectionHistory: [{ channel: "razorpay", amount: 1, collectedBy: "Customer name",
+        collectedByName: "Customer App (Razorpay Verified)", collectedAt: now }] },
+  ];
+  await PaymentHistory.collection.insertMany(fixtures);
+  const query = `tab=all&search=${encodeURIComponent(marker)}`;
+  const raw = () => PaymentHistory.collection.find({ _id: { $in: fixtures.map(p => p._id) } }).sort({ _id: 1 }).toArray();
+  try {
+    const before = await raw();
+    const full = (await get(query)).json;
+    const page = (await get(`${query}&section=page`)).json;
+    const summary = (await get(`${query}&section=summary`)).json;
+    assert.deepEqual(page.data, full.data);
+    assert.deepEqual(summary.summary, full.summary);
+    assert.equal(full.summary.reviewCount, 1);
+    assert.equal(full.summary.verified.amount, 300);
+    assert.equal(full.summary.pending.amount, 1);
+    const gpayRow = full.data.find(p => p._id === String(fixtures[0]._id));
+    assert.deepEqual(gpayRow.reviewReasons, []);
+    assert.equal(gpayRow.verified, true);
+    const gatewayRow = full.data.find(p => p._id === String(fixtures[1]._id));
+    assert.equal(gatewayRow.verifiedAmount, 0);
+    assert.equal(gatewayRow.remainingAmount, 1);
+    assert.equal(gatewayRow.canVerify, false);
+    assert.equal(gatewayRow.verification.razorpay.collectionEvidence[0].reference, "pay_LegacyReference");
+    assert.equal(gatewayRow.verification.razorpay.history.length, 0);
+    assert.ok(!gatewayRow.reviewReasons.some(r => r.includes("Recorded phonepe")));
+    assert.equal((await verify(fixtures[1], "razorpay", 1)).status, 409);
+    assert.deepEqual(await raw(), before);
+  } finally {
+    await PaymentHistory.collection.deleteMany({ _id: { $in: fixtures.map(p => p._id) } });
+  }
+});
+
+test("explicit partial verification keeps an existing digital mirror coherent without a PhonePe allocation or extra receipt", async () => {
+  for (const channel of ["gpay", "razorpay"]) {
+    const row = await make({ paymentMethod: channel, amount: 100,
+      collectedAmount: 40, collectedPhonePe: 40,
+      collectionHistory: [{ channel, amount: 40, collectedBy: owner }] });
+    const before = await PaymentHistory.findById(row._id).lean();
+    assert.equal((await verify(row, channel, 20, { expectedVerifiedAmount: 40 })).status, 200);
+    const saved = await PaymentHistory.findById(row._id).lean();
+    assert.equal(saved.collectedAmount, 60);
+    assert.equal(saved.collectedPhonePe, 60);
+    assert.equal(saved.amount, before.amount);
+    assert.deepEqual(saved.paymentBreakdown, before.paymentBreakdown);
+    assert.deepEqual(saved.collectionHistory[0], before.collectionHistory[0]);
+    assert.equal(saved.collectionHistory.length, 2);
+    assert.ok(saved.collectionHistory.every(entry => entry.channel === channel));
+    assert.equal(collectedOf(saved, 100), 60);
+    const result = (await get(`tab=all&search=${row._id}`)).json.data[0];
+    assert.equal(result.verifiedAmount, 60);
+    assert.equal(result.remainingAmount, 40);
+    assert.deepEqual(result.reviewReasons, []);
+  }
+});
+
 test("concurrent partial verifications and replayed submissions append exactly one event", async () => {
   const row = await make({ paymentMethod: "gpay", amount: 10 });
   const results = await Promise.all([1, 2].map(() => verify(row, "gpay", 9.99)));
