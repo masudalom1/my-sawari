@@ -2,10 +2,12 @@ import mongoose from "mongoose";
 import PaymentHistory from "../models/paymentHistory.model.js";
 import User from "../models/user.model.js";
 import ApiError from "../utils/ApiError.js";
+import { packedBatches } from "../utils/packedRead.js";
 import {
   classifyPayment,
   normalizePaymentMethod,
   PAYMENT_RECEIPT_TYPES,
+  PAYMENT_METHOD_ALIASES,
 } from "../../shared/paymentReporting.mjs";
 import {
   toDayKey,
@@ -31,6 +33,18 @@ const fields =
   "bookingId customer vehicle amount paymentMethod paymentBreakdown type transactionId upiLast4 createdBy createdAt paymentDate customPaymentDate paymentTime collectedAmount collectedPhonePe isCollected isPhonePeCollected collectionHistory lastCollectedAt lastCollectedByName __v";
 const viewFields = fields.split(/\s+/).filter((field) => field !== "__v").join(" ");
 const fieldProjection = Object.fromEntries(viewFields.split(/\s+/).map((field) => [field, 1]));
+// Preserve allocation/audit validation, but do not transfer display snapshots,
+// receipt notes or adjustment metadata for every historical summary record.
+const summaryFields = "amount type paymentMethod paymentBreakdown collectedAmount collectedPhonePe isCollected isPhonePeCollected createdAt paymentDate customPaymentDate collectionHistory.channel collectionHistory.amount collectionHistory.collectedBy collectionHistory.collectedAt";
+const COLLECTION_READ_BATCH_SIZE = 1000;
+// A conservative Mongo candidate predicate for the same normalizer used
+// below. Include every JS whitespace character, '_' and '-' between letters
+// so historical spellings remain eligible. Node still validates every row.
+// Mongo uses PCRE, which does not accept JavaScript's \\u escape syntax.
+const methodSeparator = "[\\s_\\-\\p{Z}\\x{FEFF}]*";
+const digitalMethodPattern = { $regex: `^${methodSeparator}(?:${Object.entries(PAYMENT_METHOD_ALIASES)
+  .filter(([, method]) => [...UPI_CHANNELS, "mixed"].includes(method))
+  .map(([alias]) => [...alias].join(methodSeparator)).join("|")})${methodSeparator}$`, $options: "i" };
 // Use the same deployment-owned access boundary as Cash Verification. A client
 // cannot choose the company, collector or verification time.
 export const upiScope = (user) =>
@@ -342,9 +356,9 @@ function withDateBasis(row, dateType) {
   };
 }
 
-export async function readUpiView(user, query) {
+export async function readUpiView(user, query, options = {}) {
   const filter = parseUpiQuery(query);
-  if (filter.section === "page") return readUpiPage(user, filter);
+  if (filter.section === "page") return readUpiPage(user, filter, options.signal);
   const createdAtRange = filter.dateType === "created" && filter.date
     ? { $gte: dayStartIST(filter.date), $lte: dayEndIST(filter.date) }
     : filter.dateType === "created" && filter.month
@@ -356,13 +370,14 @@ export async function readUpiView(user, query) {
   const paymentQuery = {
     ...upiScope(user),
     type: { $in: PAYMENT_RECEIPT_TYPES },
+    paymentMethod: digitalMethodPattern,
     ...(createdAtRange ? { createdAt: createdAtRange } : {}),
   };
   if (filter.section === "summary")
-    return readUpiSummary(filter, paymentQuery);
+    return readUpiSummary(filter, paymentQuery, options.signal);
   const payments = await PaymentHistory.find(paymentQuery)
     .select(viewFields)
-    .lean();
+    .setOptions({ signal: options.signal }).lean();
   const today = toDayKey(new Date()),
     yesterday = addDayKeys(today, -1);
   const search = filter.search.toLowerCase();
@@ -478,7 +493,7 @@ export async function readUpiView(user, query) {
   const creators = creatorIds.length
     ? await User.find({ _id: { $in: creatorIds } })
         .select("fullName username")
-        .lean()
+        .setOptions({ signal: options.signal }).lean()
     : [];
   const creatorsById = new Map(
     creators.map((creator) => [String(creator._id), creator]),
@@ -565,7 +580,7 @@ function matchesUpiSearch(row, search) {
   );
 }
 
-async function readUpiSummary(filter, query) {
+async function readUpiSummary(filter, query, signal) {
   const today = toDayKey(new Date());
   const yesterday = addDayKeys(today, -1);
   const search = filter.search.toLowerCase();
@@ -578,17 +593,21 @@ async function readUpiSummary(filter, query) {
     TABS.map((tab) => [tab, createSummaryAccumulator()]),
   );
   const selectedSummary = createSummaryAccumulator();
-  const cursor = PaymentHistory.find(query)
-    .select(viewFields)
-    .lean()
-    .cursor({ batchSize: 100 });
+  const cursor = packedBatches(PaymentHistory, query, {
+    select: summaryFields + (search ? " bookingId customer.fullName customer.mobileNumber vehicle.vehicleName vehicle.vehicleNumber transactionId upiLast4" : ""),
+    batchSize: COLLECTION_READ_BATCH_SIZE,
+    signal,
+  });
 
-  for await (const payment of cursor) {
+  for await (const batch of cursor) {
+   for (const payment of batch) {
     const paymentMethod = normalizePaymentMethod(payment.paymentMethod);
     if (![...UPI_CHANNELS, "mixed"].includes(paymentMethod)) continue;
     const row = upiPaymentRow(payment);
 
     for (const method of methodsToScan) {
+      if (UPI_CHANNELS.includes(method) && row.verification[method].amount <= 0) continue;
+      if (method === "mixed" && row.paymentMethod !== "mixed") continue;
       const scoped = withDateBasis(
         scopeToChannels(
           row,
@@ -634,6 +653,7 @@ async function readUpiSummary(filter, query) {
     }
   }
 
+   }
   const summary = finishSummary(selectedSummary);
   const methodTotals = Object.fromEntries(
     methodKeys.map((method) => {
@@ -670,7 +690,7 @@ async function readUpiSummary(filter, query) {
   };
 }
 
-async function readUpiPage(user, filter) {
+async function readUpiPage(user, filter, signal) {
   const today = toDayKey(new Date());
   const yesterday = addDayKeys(today, -1);
   const dateRanges = [];
@@ -698,6 +718,7 @@ async function readUpiPage(user, filter) {
   const query = {
     ...upiScope(user),
     type: { $in: PAYMENT_RECEIPT_TYPES },
+    paymentMethod: digitalMethodPattern,
     ...(dateMatches.length ? { $and: dateMatches } : {}),
   };
   const search = filter.search.toLowerCase();
@@ -721,13 +742,13 @@ async function readUpiPage(user, filter) {
         { $sort: { _upiEffectivePaymentDate: -1, _id: -1 } },
         { $project: fieldProjection },
       ])
-        .allowDiskUse(true)
-        .cursor({ batchSize: 100 })
+        .option({ signal: signal }).allowDiskUse(true)
+        .cursor({ batchSize: COLLECTION_READ_BATCH_SIZE })
     : PaymentHistory.find(query)
         .select(viewFields)
         .sort({ createdAt: -1, _id: -1 })
-        .lean()
-        .cursor({ batchSize: 100 });
+        .setOptions({ signal: signal }).lean()
+        .cursor({ batchSize: COLLECTION_READ_BATCH_SIZE });
 
   for await (const payment of cursor) {
     if (!["phonepe", "gpay", "razorpay", "mixed"].includes(normalizePaymentMethod(payment.paymentMethod))) continue;
@@ -801,7 +822,7 @@ async function readUpiPage(user, filter) {
     ),
   ];
   const creators = creatorIds.length
-    ? await User.find({ _id: { $in: creatorIds } }).select("fullName username").lean()
+    ? await User.find({ _id: { $in: creatorIds } }).select("fullName username").setOptions({ signal: signal }).lean()
     : [];
   const creatorsById = new Map(creators.map((creator) => [String(creator._id), creator]));
   const data = visible.map((row) => ({

@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 import PaymentHistory from "../models/paymentHistory.model.js";
 import User from "../models/user.model.js";
 import ApiError from "../utils/ApiError.js";
+import { packedBatches } from "../utils/packedRead.js";
+import { readAbort } from "../utils/readAbort.js";
 import { toDayKey, addDayKeys, isValidDayKey, dayStartIST, dayEndIST } from "../utils/revenue.utils.js";
 
 const AMOUNT_EPSILON = 0.01;
@@ -37,6 +39,10 @@ const CASH_COLLECTION_FIELDS = [
   "lastCollectedAt",
   "lastCollectedByName",
 ].join(" ");
+// Totals need financial inputs and dates, not trip snapshots, notes or full
+// audit display data. Keep the established JS rounding and legacy rules.
+const CASH_SUMMARY_FIELDS = "amount paymentMethod paymentBreakdown.cash collectedAmount isCollected createdAt paymentDate customPaymentDate lastCollectedAt collectionHistory.channel collectionHistory.collectedAt";
+const COLLECTION_READ_BATCH_SIZE = 1000;
 const monthStart = (month) => {
   const [year, monthNumber] = month.split("-").map(Number);
   const next = new Date(Date.UTC(year, monthNumber, 1));
@@ -228,12 +234,14 @@ async function readCashCollectionSummary(req, parsed, query) {
   const selectedSummary = createCashSummaryAccumulator();
   const groups = new Map();
   let partialCount = 0;
-  const cursor = PaymentHistory.find(query)
-    .select(CASH_COLLECTION_FIELDS)
-    .lean()
-    .cursor({ batchSize: 100 });
+  const cursor = packedBatches(PaymentHistory, query, {
+    select: CASH_SUMMARY_FIELDS + (normalizedSearch ? " customer.fullName customer.mobileNumber vehicle.vehicleName vehicle.vehicleNumber" : ""),
+    batchSize: COLLECTION_READ_BATCH_SIZE,
+    signal: req.signal,
+  });
 
-  for await (const rawPayment of cursor) {
+  for await (const batch of cursor) {
+   for (const rawPayment of batch) {
     const payment = computePaymentFields(rawPayment);
     if (
       (month && !cashDateDay(payment, dateType)?.startsWith(`${month}-`)) ||
@@ -307,6 +315,7 @@ async function readCashCollectionSummary(req, parsed, query) {
     addCashPayment(groups.get(groupDate), payment);
   }
 
+   }
   const summary = finishCashSummary(selectedSummary);
   const total = summary.count;
   const totalPages =
@@ -665,7 +674,7 @@ async function readCashCollectionView(req) {
         return readCashCollectionSummary(req, parsed, paymentQuery);
     const payments = await PaymentHistory.find(paymentQuery)
         .select(CASH_COLLECTION_FIELDS)
-        .lean();
+        .setOptions({ signal: req.signal }).lean();
 
     const computed = payments.map(computePaymentFields);
 
@@ -799,7 +808,7 @@ async function readCashCollectionView(req) {
     const creators = creatorIds.length
       ? await User.find({ _id: { $in: creatorIds } })
           .select("name fullName username")
-          .lean()
+          .setOptions({ signal: req.signal }).lean()
       : [];
     const creatorsById = new Map(
       creators.map((creator) => [String(creator._id), creator]),
@@ -962,8 +971,8 @@ async function readCashCollectionPage(req, filter) {
       },
     },
   ])
-    .allowDiskUse(true)
-    .cursor({ batchSize: 100 });
+    .option({ signal: req.signal }).allowDiskUse(true)
+    .cursor({ batchSize: COLLECTION_READ_BATCH_SIZE });
 
   for await (const raw of cursor) {
     const payment = computePaymentFields(raw);
@@ -1025,7 +1034,7 @@ async function readCashCollectionPage(req, filter) {
     ),
   ];
   const creators = creatorIds.length
-    ? await User.find({ _id: { $in: creatorIds } }).select("name fullName username").lean()
+    ? await User.find({ _id: { $in: creatorIds } }).select("name fullName username").setOptions({ signal: req.signal }).lean()
     : [];
   const creatorsById = new Map(creators.map((creator) => [String(creator._id), creator]));
   const data = paginated.map((payment) => ({
@@ -1074,11 +1083,15 @@ async function readCashCollectionPage(req, filter) {
 }
 
 export const getCashCollectionPayments = async (req, res, next) => {
+  const read = readAbort(res);
   try {
-    return res.status(200).json(await readCashCollectionView(req));
+    return res.status(200).json(await readCashCollectionView({ user: req.user, query: req.query, signal: read.signal }));
   } catch (error) {
+    if (read.signal.aborted) return;
     console.error("Get Cash Collection Payments Error:", error);
     next(error);
+  } finally {
+    read.release();
   }
 };
 

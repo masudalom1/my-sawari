@@ -1,0 +1,98 @@
+{
+  "capturedAt": "2026-12-09T10:39:31.229Z",
+  "mode": "Configured database treated as production; sequential executionStats maxTimeMS=3000; no profiler, mutation or index changes; no document values exported",
+  "queries": [
+    {
+      "label": "All Bookings default page",
+      "wallMs": 164.38730000000032,
+      "executionTimeMillis": 11,
+      "documentsExamined": 5560,
+      "keysExamined": 0,
+      "returned": 50,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "SORT",
+        "COLLSCAN"
+      ],
+      "indexes": [],
+      "collectionScan": true,
+      "blockingSort": true,
+      "lookups": [],
+      "projectionCaveat": "Diagnostic projection is restricted; execution cost can differ from the full controller projection. Filters/sort use the registered default root shapes."
+    },
+    {
+      "label": "All Bookings default total",
+      "wallMs": 172.31940000000031,
+      "executionTimeMillis": 4,
+      "documentsExamined": 5560,
+      "keysExamined": 0,
+      "returned": 1,
+      "stages": [
+        "GROUP",
+        "COLLSCAN"
+      ],
+      "indexes": [],
+      "collectionScan": true,
+      "blockingSort": false,
+      "lookups": [],
+      "projectionCaveat": "Diagnostic projection is restricted; execution cost can differ from the full controller projection. Filters/sort use the registered default root shapes."
+    },
+    {
+      "label": "Cash summary root (default deployment scope)",
+      "wallMs": 212.9310999999998,
+      "executionTimeMillis": 9,
+      "documentsExamined": 1270,
+      "keysExamined": 1115,
+      "returned": 1113,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "OR",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "paymentMethod_1_lastCollectedAt_-1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": [],
+      "projectionCaveat": "Diagnostic projection is restricted; execution cost can differ from the full controller projection. Filters/sort use the registered default root shapes."
+    },
+    {
+      "label": "UPI summary root (default deployment scope)",
+      "wallMs": 157.88670000000002,
+      "executionTimeMillis": 11,
+      "documentsExamined": 5560,
+      "keysExamined": 0,
+      "returned": 5552,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "COLLSCAN"
+      ],
+      "indexes": [],
+      "collectionScan": true,
+      "blockingSort": false,
+      "lookups": [],
+      "projectionCaveat": "Diagnostic projection is restricted; execution cost can differ from the full controller projection. Filters/sort use the registered default root shapes."
+    },
+    {
+      "label": "UPI payment-date page root (default deployment scope)",
+      "wallMs": 156.73580000000038,
+      "executionTimeMillis": 11,
+      "documentsExamined": 5560,
+      "keysExamined": 0,
+      "returned": 28,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "COLLSCAN",
+        "SORT"
+      ],
+      "indexes": [],
+      "collectionScan": true,
+      "blockingSort": true,
+      "lookups": [],
+      "projectionCaveat": "Diagnostic projection is restricted; execution cost can differ from the full controller projection. Filters/sort use the registered default root shapes."
+    }
+  ],
+  "status": "completed"
+}

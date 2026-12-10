@@ -617,14 +617,15 @@ export const completeDraftHandover = async (req, res) => {
     });
 
     try {
-      await sendBookingConfirmation({
+      const result = await sendBookingConfirmation({
         customer: handover.customer,
         vehicle: handover.vehicle,
         trip: handover.trip,
         payment: handover.payment,
       });
+      if (!result.success) console.warn("Handover WhatsApp confirmation was not accepted.");
     } catch (err) {
-      console.log("WhatsApp Error:", err.message);
+      console.warn("Handover WhatsApp confirmation failed.");
     }
 
     return res.status(200).json({
@@ -970,12 +971,12 @@ export const createHandover = async (req, res, next) => {
         payment: handover.payment,
       });
 
-      console.log("WATI RESPONSE:", result);
+      console.log("Handover WhatsApp confirmation result:", {
+        accepted: result.success,
+        localMessageId: result.localMessageId || null,
+      });
     } catch (whatsappError) {
-      console.error(
-        "WhatsApp Error:",
-        whatsappError?.response?.data || whatsappError?.message,
-      );
+      console.warn("Handover WhatsApp confirmation failed.");
 
       // Booking should still be created
     }

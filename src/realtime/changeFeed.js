@@ -214,6 +214,9 @@ export function markChanged(topics = ALL_TOPICS, companyId = null) {
 // writes also signal their authenticated room because they have no company field.
 // Failed requests (4xx/5xx) never produce an event.
 export function topicsForWriteRequest(originalUrl) {
+  // These guarded confirmations update only PaymentHistory. Do not refresh
+  // every operational catalog/form after recording one collection.
+  if (/^\/api\/v1\/dashboard\/payments-history\/(?:cash\/[^/?]+\/collect|upi\/[^/?]+\/verify)\/?(?:[?]|$)/.test(originalUrl)) return ["payments"];
   if (/^\/api\/v1\/expenses(?:[/?]|$)/.test(originalUrl)) return ["expenses"];
   if (/^\/api\/v1\/vehicles(?:[/?]|$)/.test(originalUrl)) return ["vehicles", "maintenances", "bookings", "handovers", "returns"];
   if (/^\/api\/v1\/dashboard\/maintenance(?:[/?]|$)/.test(originalUrl)) return ["maintenances", "vehicles"];

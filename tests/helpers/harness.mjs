@@ -21,6 +21,7 @@ const FAKE_ENV = {
   WATI_API_URL: "https://wati.invalid",
   WATI_TENANT_ID: "test-tenant",
   WATI_API_TOKEN: "test-token",
+  WATI_BOOKING_CONFIRMATION_TEMPLATE_NAME: "booking_confirmation_message_v1",
 };
 
 export async function startTestApp(
@@ -87,7 +88,7 @@ export async function mockWati() {
         result: "success",
         messageTemplates: [
           {
-            elementName: "booking_confirmation_messages",
+            elementName: "booking_confirmation_message_v1",
             status: "APPROVED",
             language: { value: "en" },
             wabaContextIds: ["test-waba-context"],
@@ -96,7 +97,9 @@ export async function mockWati() {
             buttons: [],
             header: {
               typeString: "image",
-              mediaHeaderId: "test-approved-media",
+              mediaHeaderId: "",
+              link: "",
+              mediaFromPC: "test-tenant/template-header.jpg",
             },
           },
         ],

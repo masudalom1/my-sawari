@@ -24,7 +24,8 @@ after(async () => { await ctx?.stop(); });
 function body(extra = {}) {
   sequence += 1;
   return { customerName: "WhatsApp fixture", mobileNumber: `940010${String(sequence).padStart(4, "0")}`,
-    vehicleId, paymentMethod: "cash", flexibleTime: true, fromDate: dayFromToday(sequence * 3),
+    vehicleId, paymentMethod: "cash", paymentDate: dayFromToday(-1), paymentTime: "14:35",
+    flexibleTime: true, fromDate: dayFromToday(sequence * 3),
     toDate: dayFromToday(sequence * 3 + 1), pickupTime: "08:00 AM", dropTime: "08:00 AM", ...extra };
 }
 async function withProvider(post, run) {
@@ -73,7 +74,7 @@ test("confirmed New Booking sends the exact approved template to its saved mobil
     assert.ok(await PaymentHistory.exists({ bookingId: saved._id }), "the advance is committed too");
     assert.equal(new URL(url).searchParams.get("whatsappNumber"), "919197000101");
     assert.match(new URL(url).pathname, /\/api\/v2\/sendTemplateMessage$/);
-    assert.equal(payload.template_name, "booking_confirmation_messages");
+    assert.equal(payload.template_name, "booking_confirmation_message_v1");
     assert.equal(payload.channel_number, "919876500000");
     assert.deepEqual(payload.parameters, []);
     assert.deepEqual(Object.keys(payload).sort(), ["broadcast_name", "channel_number", "parameters", "template_name"]);

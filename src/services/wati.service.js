@@ -6,7 +6,9 @@ const API_TOKEN = process.env.WATI_API_TOKEN;
 
 // Callers await these before responding, so a slow WATI must not hang the request.
 const WATI_TIMEOUT_MS = 15000;
-const BOOKING_CREATED_TEMPLATE = "booking_confirmation_messages";
+const bookingConfirmationTemplate =
+  process.env.WATI_BOOKING_CONFIRMATION_TEMPLATE_NAME?.trim() ||
+  "booking_confirmation_message_v1";
 
 const isConfigured = () => Boolean(API_URL && TENANT_ID && API_TOKEN);
 
@@ -31,18 +33,6 @@ const formatPhone = (phone) => {
   // Decide from length as well as prefix: an Indian local number may begin 91.
   if (!value.startsWith("+") && mobile.length === 10) mobile = `91${mobile}`;
   return /^[1-9]\d{7,14}$/.test(mobile) ? mobile : "";
-};
-
-const formatDateTime = (date) => {
-  return new Intl.DateTimeFormat("en-IN", {
-    timeZone: "Asia/Kolkata",
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  }).format(new Date(date));
 };
 
 // Existing mobile driver_task_assigned template; no customer message is sent.
@@ -123,100 +113,13 @@ export const sendDriverAssignedMessage = async (task) => {
   }
 };
 
-export const sendBookingConfirmation = async ({
-  customer,
-  vehicle,
-  trip,
-  payment,
-}) => {
-  try {
-    if (!isConfigured()) {
-      console.warn("WATI is not configured; booking confirmation not sent.");
-      return { success: false, error: "WATI is not configured" };
-    }
-
-    const mobile = formatPhone(customer.mobileNumber);
-    if (!mobile)
-      return { success: false, error: "Invalid customer mobile number" };
-
-    const payload = {
-      template_name: "booking_confirmation_v2",
-      broadcast_name: `booking_${Date.now()}`,
-      parameters: [
-        {
-          name: "1",
-          value: customer.fullName || "Customer",
-        },
-        {
-          name: "2",
-          value: vehicle.vehicleName || vehicle.vehicleNumber || "Vehicle",
-        },
-        {
-          name: "3",
-          value: formatDateTime(trip.pickupDateTime),
-        },
-        {
-          name: "4",
-          value: formatDateTime(trip.dropDateTime),
-        },
-        {
-          name: "5",
-          value: String(payment.totalAmount || 0),
-        },
-      ],
-    };
-
-    console.log("========== WATI TEMPLATE REQUEST ==========");
-    console.log("Mobile:", maskPhone(mobile));
-    console.log("Template:", payload.template_name);
-
-    const response = await axios.post(
-      `${API_URL}/${TENANT_ID}/api/v2/sendTemplateMessage?whatsappNumber=${mobile}`,
-      payload,
-      {
-        headers: {
-          Authorization: `Bearer ${API_TOKEN}`,
-          "Content-Type": "application/json",
-        },
-        timeout: WATI_TIMEOUT_MS,
-      },
-    );
-
-    const rejection = failedResult(response.data);
-    if (rejection) {
-      console.log("========== WATI REJECTED ==========");
-      console.log(rejection);
-      return { success: false, error: rejection };
-    }
-
-    console.log("========== WATI SUCCESS ==========");
-    console.log(JSON.stringify(response.data, null, 2));
-
-    return {
-      success: true,
-      data: response.data,
-    };
-  } catch (error) {
-    console.log("========== WATI ERROR ==========");
-
-    console.log("Status:");
-    console.log(error?.response?.status);
-
-    console.log("Response:");
-    console.log(JSON.stringify(error?.response?.data, null, 2));
-
-    console.log("Message:");
-    console.log(error.message);
-
-    return {
-      success: false,
-      error: error?.response?.data || error.message,
-    };
-  }
-};
+// Booking creation and handover use the same approved, parameter-free template.
+// Keep one verified payload path so template metadata, media and sender stay aligned.
+export const sendBookingConfirmation = async ({ customer }) =>
+  sendBookingCreatedMessage(customer?.mobileNumber);
 
 const templateConfigurationError = (reason) => {
-  const error = `WATI template configuration error: ${BOOKING_CREATED_TEMPLATE} ${reason}`;
+  const error = `WATI template configuration error: ${bookingConfirmationTemplate} ${reason}`;
   console.error(error);
   return { success: false, error };
 };
@@ -259,7 +162,7 @@ export const verifyBookingCreatedTemplate = async () => {
         );
       }
       const template = data.messageTemplates.find(
-        (item) => item?.elementName === BOOKING_CREATED_TEMPLATE,
+        (item) => item?.elementName === bookingConfirmationTemplate,
       );
       if (template) {
         if (template.status !== "APPROVED")
@@ -293,7 +196,9 @@ export const verifyBookingCreatedTemplate = async () => {
         const headerType = String(
           header?.typeString || header?.headerTypeString || "",
         ).toLowerCase();
-        const hasStaticMedia = [header?.mediaHeaderId, header?.link].some(
+        // WATI stores headers uploaded from a PC in mediaFromPC, with empty
+        // link/mediaHeaderId. They are still configured static media.
+        const hasStaticMedia = [header?.mediaHeaderId, header?.link, header?.mediaFromPC].some(
           (value) => typeof value === "string" && value.trim(),
         );
         if (
@@ -349,7 +254,7 @@ export const verifyBookingCreatedTemplate = async () => {
         return {
           success: true,
           template: {
-            name: BOOKING_CREATED_TEMPLATE,
+            name: bookingConfirmationTemplate,
             status: template.status,
             language:
               typeof template.language === "string"
@@ -390,15 +295,11 @@ export const sendBookingCreatedMessage = async (mobileNumber) => {
     if (!verification.success) return verification;
 
     const payload = {
-      template_name: BOOKING_CREATED_TEMPLATE,
+      template_name: bookingConfirmationTemplate,
       broadcast_name: `booking_created_${Date.now()}`,
       channel_number: verification.channelNumber,
       parameters: [], // Verified against the account; static header stays in WATI.
     };
-
-    console.log("========== WATI BOOKING MESSAGE ==========");
-    console.log("Mobile:", maskPhone(mobile));
-    console.log("Payload:", JSON.stringify(payload, null, 2));
 
     const response = await axios.post(
       `${API_URL}/${TENANT_ID}/api/v2/sendTemplateMessage?whatsappNumber=${mobile}`,
@@ -412,17 +313,40 @@ export const sendBookingCreatedMessage = async (mobileNumber) => {
       },
     );
 
-    const rejection = failedResult(response.data);
+    const receivers = response.data?.receivers;
+    const recipientRejected = Array.isArray(receivers) && (
+      receivers.length !== 1 || receivers.some((receiver) =>
+        receiver.isValidWhatsAppNumber === false || receiver.errors?.length,
+      )
+    );
+    const rejection = failedResult(response.data) ||
+      (response.data?.error ? "WATI rejected the message" : null) ||
+      (recipientRejected ? "WATI rejected the recipient" : null);
     if (rejection) {
-      console.warn("WATI booking confirmation rejected.");
+      console.warn("WATI booking confirmation rejected.", {
+        template: bookingConfirmationTemplate,
+        recipient: maskPhone(mobile),
+        stage: "provider_response",
+      });
       return { success: false, error: rejection };
     }
 
-    console.log("WATI booking confirmation accepted.");
+    const localMessageId = receivers?.[0]?.localMessageId || null;
+    // Acceptance is not delivery. Keep the provider ID for history/webhook
+    // correlation without logging raw responses, credentials or phone numbers.
+    console.log("WATI booking confirmation accepted.", {
+      template: bookingConfirmationTemplate,
+      recipient: maskPhone(mobile),
+      localMessageId,
+      broadcastName: payload.broadcast_name,
+      deliveryStatus: "accepted",
+    });
 
     return {
       success: true,
       data: response.data,
+      localMessageId,
+      deliveryStatus: "accepted",
     };
   } catch (error) {
     // Provider responses and Axios messages may contain the full recipient URL.
@@ -433,7 +357,7 @@ export const sendBookingCreatedMessage = async (mobileNumber) => {
 
     return {
       success: false,
-      error: error?.response?.data || error.message,
+      error: "Booking confirmation request failed; check WATI status before retrying.",
     };
   }
 };

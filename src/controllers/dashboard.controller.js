@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import mongoose from "mongoose";
 import { cachedValue } from "../realtime/responseCache.js";
 import { parallelFind, parallelFindIn, sortLikeMongo } from "../utils/parallelFind.js";
+import { packedFind } from "../utils/packedRead.js";
+import { readAbort } from "../utils/readAbort.js";
 import Maintenance from "../models/maintenance.model.js";
 import Vehicle from "../models/vehicle.model.js";
 import Booking from "../models/booking.model.js";
@@ -475,6 +477,7 @@ export const getTimelineMaintenances = async (req, res) => {
 // end time line code 
 export const getBookingsForImport = async (req, res) => {
   try {
+    const reportView = req.query.view === "revenue";
     // Bookings, their handovers and walk-in handovers (no booking) are read
     // at the same time, each as parallel parts (see utils/parallelFind.js).
     // Booking handovers only feed handoverFields/resolveStatus, so they skip
@@ -488,7 +491,10 @@ export const getBookingsForImport = async (req, res) => {
           select:
             "_id bookingCode customerName mobileNumber alternateMobileNumber " +
             "destination fromDate toDate pickupTime dropTime flexibleTime originalEndDate totalDays vehicleId " +
-            "vehicleName vehicleNumber status pickup drop payment",
+            "vehicleName vehicleNumber status " + (reportView
+              ? "payment.totalAmount payment.total payment.bookingAmount payment.amount"
+              : "pickup drop payment"),
+          packed: reportView, batchSize: 1000,
           // only these vehicle fields are read below
           populate: { path: "vehicleId", select: "_id vehicleName vehicleNumber" },
           sort: { fromDate: 1 },
@@ -506,7 +512,8 @@ export const getBookingsForImport = async (req, res) => {
           select:
             "_id bookingId handoverStatus returnDetails.returnedAt trip.dropDateTime createdAt" +
             // ADDED: vehicle exchanges (for the colour sheet split)
-            " vehicleHistory.oldVehicle vehicleHistory.newVehicle vehicleHistory.changedAt vehicleHistory.reason",
+            (reportView ? "" : " vehicleHistory.oldVehicle vehicleHistory.newVehicle vehicleHistory.changedAt vehicleHistory.reason"),
+          packed: reportView, batchSize: 1000,
           sort: { createdAt: -1 }, // latest handover first
         },
       ),
@@ -515,9 +522,12 @@ export const getBookingsForImport = async (req, res) => {
         { isDeleted: false, handoverStatus: { $ne: "cancelled" }, bookingId: null },
         {
           select:
-            "_id bookingId customer vehicle trip payment handoverStatus returnDetails createdAt" +
+            (reportView
+              ? "_id bookingId customer.fullName customer.mobileNumber vehicle.vehicleId vehicle.vehicleName vehicle.vehicleNumber trip.pickupDateTime trip.dropDateTime trip.numberOfDays payment.totalAmount payment.total payment.bookingAmount payment.amount handoverStatus returnDetails.returnedAt createdAt"
+              : "_id bookingId customer vehicle trip payment handoverStatus returnDetails createdAt") +
             // ADDED: vehicle exchanges (for the colour sheet split)
-            " vehicleHistory.oldVehicle vehicleHistory.newVehicle vehicleHistory.changedAt vehicleHistory.reason",
+            (reportView ? "" : " vehicleHistory.oldVehicle vehicleHistory.newVehicle vehicleHistory.changedAt vehicleHistory.reason"),
+          packed: reportView, batchSize: 1000,
           sort: { createdAt: -1 },
         },
       ),
@@ -603,7 +613,15 @@ export const getBookingsForImport = async (req, res) => {
       ...handoverFields(h),
     }));
 
-    const allBookings = [...formattedBookings, ...formattedWalkIns];
+    const allBookings = [...formattedBookings, ...formattedWalkIns].map(booking => {
+      if (!reportView) return booking;
+      const { _id, bookingCode, customerName, mobileNumber, fromDate, toDate,
+        pickupTime, dropTime, totalDays, vehicleId, vehicleName, vehicleNumber,
+        status, payment } = booking;
+      return { _id, bookingCode, customerName, mobileNumber, fromDate, toDate,
+        pickupTime, dropTime, totalDays, vehicleId, vehicleName, vehicleNumber,
+        status, payment };
+    });
 
     return res.status(200).json({
       success: true,
@@ -621,6 +639,7 @@ export const getBookingsForImport = async (req, res) => {
   }
 };
 export const getPaymentsForImport = async (req, res) => {
+  const read = readAbort(res);
   try {
     const { from, to } = req.query;
     const reportView = req.query.view === "revenue";
@@ -629,8 +648,8 @@ export const getPaymentsForImport = async (req, res) => {
     // Step 1: are there any payments at all?
     // ---------------------------------------
     const [anyPayment, vehicles] = await Promise.all([
-      PaymentHistory.exists({}),
-      Vehicle.find({ isDeleted: false }).select("_id payments").lean(),
+      PaymentHistory.exists({}).setOptions({ signal: read.signal }),
+      Vehicle.find({ isDeleted: false }).select("_id payments").setOptions({ signal: read.signal }).lean(),
     ]);
 
     if (!anyPayment) {
@@ -714,8 +733,7 @@ export const getPaymentsForImport = async (req, res) => {
     // ---------------------------------------
     // Step 4: fetch
     // ---------------------------------------
-    const payments = await PaymentHistory.find(filter)
-      .select(
+    const paymentFields =
         `
         _id
         amount
@@ -734,10 +752,10 @@ export const getPaymentsForImport = async (req, res) => {
         vehicle.vehicleId vehicle.vehicleName vehicle.vehicleNumber
         note
         createdAt
-      `,
-      )
-      .sort({ createdAt: 1 })
-      .lean();
+      `;
+    const payments = reportView
+      ? await packedFind(PaymentHistory, filter, { select: paymentFields, sort: { createdAt: 1 }, batchSize: 1000, signal: read.signal })
+      : await PaymentHistory.find(filter).select(paymentFields).sort({ createdAt: 1 }).setOptions({ signal: read.signal }).lean();
 
     const formattedPayments = [];
     let unlinkedCount = 0;
@@ -840,6 +858,7 @@ export const getPaymentsForImport = async (req, res) => {
       payments: formattedPayments,
     });
   } catch (error) {
+    if (read.signal.aborted) return;
     console.error("Get payments for import error:", error);
 
     return res.status(500).json({
@@ -2868,7 +2887,7 @@ const buildBookingLedgers = async (bookingIds, companyId) => {
       ids,
       {},
       {
-        select:
+        packed: true, batchSize: 1000, select:
           "bookingCode status totalDays fromDate toDate isDeleted handover mobileNumber vehicleNumber " +
           "payment.vehicleRent payment.fastagAmount payment.pickupCharge payment.dropCharge " +
           "payment.securityDeposit payment.discountAmount payment.totalAmount",
@@ -2879,11 +2898,11 @@ const buildBookingLedgers = async (bookingIds, companyId) => {
       "bookingId",
       ids,
       { isDeleted: { $ne: true } },
-      { select: HANDOVER_FIELDS_LEDGER },
+      { packed: true, batchSize: 1000, select: HANDOVER_FIELDS_LEDGER },
     ),
     // Rule 1 part of step 4 (the handover-id part follows once handovers are known)
     parallelFindIn(PaymentHistory, "bookingId", ids, companyMatch, {
-      select: ID_LINK_FIELDS,
+      packed: true, batchSize: 1000, select: ID_LINK_FIELDS,
     }),
   ]);
   const bookingMap = new Map(bookings.map((b) => [String(b._id), b]));
@@ -2904,7 +2923,7 @@ const buildBookingLedgers = async (bookingIds, companyId) => {
       $nor: [{ bookingId: { $in: ids } }],
     })
       .select(HANDOVER_FIELDS_LEDGER)
-      .lean()
+      .batchSize(1000).lean()
     : [];
   const handovers = sortLikeMongo(
     [...handoversByBookingId, ...handoversByRef],
@@ -2935,7 +2954,7 @@ const buildBookingLedgers = async (bookingIds, companyId) => {
         bookingHandoverIds,
         {},
         {
-          select:
+          packed: true, batchSize: 1000, select:
             "handover createdAt receivingTime " +
             "settlementDetails.amountCollected settlementDetails.paymentBreakdown " +
             "settlementDetails.paymentMode settlementDetails.status settlementDetails.finalBalance " +
@@ -2954,7 +2973,7 @@ const buildBookingLedgers = async (bookingIds, companyId) => {
         $nor: [{ bookingId: { $in: ids } }],
       })
         .select(ID_LINK_FIELDS)
-        .lean(),
+        .batchSize(1000).lean(),
     ])
     : [[], []];
 
@@ -3090,7 +3109,7 @@ const buildBookingLedgers = async (bookingIds, companyId) => {
             "customer.mobileNumber": { $regex: `(${chunk.join("|")})$` },
           })
             .select(PAYMENT_FIELDS)
-            .lean(),
+            .batchSize(1000).lean(),
         ),
       )
     ).flat();
@@ -3113,7 +3132,7 @@ const buildBookingLedgers = async (bookingIds, companyId) => {
         (
           await Booking.find({ _id: { $in: otherIds.map(toObjId) } })
             .select("_id")
-            .lean()
+            .batchSize(1000).lean()
         ).map((b) => String(b._id)),
       )
       : new Set();

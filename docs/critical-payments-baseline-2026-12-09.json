@@ -1,0 +1,2213 @@
+{
+  "capturedAt": "2026-12-09T10:21:24.751Z",
+  "mode": "Real Express controllers, isolated MongoMemoryReplSet, synthetic data, existing declared indexes; sequential baseline samples; no production access",
+  "operations": [
+    {
+      "label": "All Bookings 1200",
+      "paymentDocuments": 1200,
+      "method": "GET",
+      "headersMs": 313.3960999999981,
+      "wallMs": 316.67169999999896,
+      "serverTiming": "app;dur=301.4;desc=\"handler\", db;dur=1351.0;desc=\"39 queries\"",
+      "payloadBytes": 75078,
+      "returnedRows": 50,
+      "commandCount": 39,
+      "driverCommandMs": 1351,
+      "byCollection": {
+        "users:find": {
+          "commands": 2,
+          "driverMs": 33,
+          "returnedDocuments": 2
+        },
+        "paymenthistories:distinct": {
+          "commands": 1,
+          "driverMs": 6,
+          "returnedDocuments": 0
+        },
+        "bookings:find": {
+          "commands": 6,
+          "driverMs": 182,
+          "returnedDocuments": 300
+        },
+        "paymenthistories:find": {
+          "commands": 9,
+          "driverMs": 279,
+          "returnedDocuments": 656
+        },
+        "paymenthistories:aggregate": {
+          "commands": 2,
+          "driverMs": 129,
+          "returnedDocuments": 2
+        },
+        "handovers:find": {
+          "commands": 7,
+          "driverMs": 334,
+          "returnedDocuments": 300
+        },
+        "paymenthistories:getMore": {
+          "commands": 6,
+          "driverMs": 333,
+          "returnedDocuments": 594
+        },
+        "vehiclereturns:find": {
+          "commands": 6,
+          "driverMs": 55,
+          "returnedDocuments": 0
+        }
+      }
+    },
+    {
+      "label": "Revenue vehicles 1200",
+      "paymentDocuments": 1200,
+      "method": "GET",
+      "headersMs": 26.277200000000448,
+      "wallMs": 27.919000000001688,
+      "serverTiming": "app;dur=18.9;desc=\"handler\", db;dur=7.0;desc=\"2 queries\"",
+      "payloadBytes": 3068,
+      "returnedRows": 12,
+      "commandCount": 2,
+      "driverCommandMs": 7,
+      "byCollection": {
+        "users:find": {
+          "commands": 1,
+          "driverMs": 5,
+          "returnedDocuments": 1
+        },
+        "vehicles:find": {
+          "commands": 1,
+          "driverMs": 2,
+          "returnedDocuments": 12
+        }
+      }
+    },
+    {
+      "label": "Revenue payments 1200",
+      "paymentDocuments": 1200,
+      "method": "GET",
+      "headersMs": 152.10250000000087,
+      "wallMs": 173.47290000000066,
+      "serverTiming": "app;dur=121.2;desc=\"handler\", db;dur=34.0;desc=\"5 queries\"",
+      "payloadBytes": 613812,
+      "returnedRows": 1200,
+      "commandCount": 5,
+      "driverCommandMs": 34,
+      "byCollection": {
+        "users:find": {
+          "commands": 1,
+          "driverMs": 2,
+          "returnedDocuments": 1
+        },
+        "paymenthistories:find": {
+          "commands": 2,
+          "driverMs": 6,
+          "returnedDocuments": 102
+        },
+        "vehicles:find": {
+          "commands": 1,
+          "driverMs": 3,
+          "returnedDocuments": 12
+        },
+        "paymenthistories:getMore": {
+          "commands": 1,
+          "driverMs": 23,
+          "returnedDocuments": 1099
+        }
+      }
+    },
+    {
+      "label": "Revenue bookings 1200",
+      "paymentDocuments": 1200,
+      "method": "GET",
+      "headersMs": 87.9327000000012,
+      "wallMs": 93.8744000000006,
+      "serverTiming": "app;dur=80.2;desc=\"handler\", db;dur=270.0;desc=\"18 queries\"",
+      "payloadBytes": 190685,
+      "returnedRows": 300,
+      "commandCount": 18,
+      "driverCommandMs": 270,
+      "byCollection": {
+        "users:find": {
+          "commands": 1,
+          "driverMs": 2,
+          "returnedDocuments": 1
+        },
+        "handovers:aggregate": {
+          "commands": 2,
+          "driverMs": 14,
+          "returnedDocuments": 8
+        },
+        "bookings:aggregate": {
+          "commands": 1,
+          "driverMs": 6,
+          "returnedDocuments": 8
+        },
+        "handovers:find": {
+          "commands": 4,
+          "driverMs": 92,
+          "returnedDocuments": 274
+        },
+        "bookings:find": {
+          "commands": 3,
+          "driverMs": 63,
+          "returnedDocuments": 274
+        },
+        "bookings:getMore": {
+          "commands": 2,
+          "driverMs": 34,
+          "returnedDocuments": 26
+        },
+        "vehicles:find": {
+          "commands": 3,
+          "driverMs": 30,
+          "returnedDocuments": 36
+        },
+        "handovers:getMore": {
+          "commands": 2,
+          "driverMs": 29,
+          "returnedDocuments": 26
+        }
+      }
+    },
+    {
+      "label": "Revenue maintenance 1200",
+      "paymentDocuments": 1200,
+      "method": "GET",
+      "headersMs": 14.203400000002148,
+      "wallMs": 14.745600000002014,
+      "serverTiming": "app;dur=10.6;desc=\"handler\", db;dur=4.0;desc=\"2 queries\"",
+      "payloadBytes": 36,
+      "returnedRows": 0,
+      "commandCount": 2,
+      "driverCommandMs": 4,
+      "byCollection": {
+        "users:find": {
+          "commands": 1,
+          "driverMs": 2,
+          "returnedDocuments": 1
+        },
+        "maintenances:find": {
+          "commands": 1,
+          "driverMs": 2,
+          "returnedDocuments": 0
+        }
+      }
+    },
+    {
+      "label": "Cash page 1200",
+      "paymentDocuments": 1200,
+      "method": "GET",
+      "headersMs": 90.22289999999703,
+      "wallMs": 93.87709999999788,
+      "serverTiming": "app;dur=83.7;desc=\"handler\", db;dur=55.0;desc=\"4 queries\"",
+      "payloadBytes": 41196,
+      "returnedRows": 25,
+      "commandCount": 4,
+      "driverCommandMs": 55,
+      "byCollection": {
+        "users:find": {
+          "commands": 2,
+          "driverMs": 3,
+          "returnedDocuments": 2
+        },
+        "paymenthistories:aggregate": {
+          "commands": 1,
+          "driverMs": 41,
+          "returnedDocuments": 100
+        },
+        "paymenthistories:getMore": {
+          "commands": 1,
+          "driverMs": 11,
+          "returnedDocuments": 380
+        }
+      }
+    },
+    {
+      "label": "Cash summary 1200",
+      "paymentDocuments": 1200,
+      "method": "GET",
+      "headersMs": 90.36379999999917,
+      "wallMs": 90.68529999999737,
+      "serverTiming": "app;dur=87.1;desc=\"handler\", db;dur=46.0;desc=\"8 queries\"",
+      "payloadBytes": 936,
+      "returnedRows": null,
+      "commandCount": 8,
+      "driverCommandMs": 46,
+      "byCollection": {
+        "users:find": {
+          "commands": 1,
+          "driverMs": 1,
+          "returnedDocuments": 1
+        },
+        "paymenthistories:find": {
+          "commands": 1,
+          "driverMs": 15,
+          "returnedDocuments": 100
+        },
+        "paymenthistories:getMore": {
+          "commands": 6,
+          "driverMs": 30,
+          "returnedDocuments": 500
+        }
+      }
+    },
+    {
+      "label": "UPI page 1200",
+      "paymentDocuments": 1200,
+      "method": "GET",
+      "headersMs": 124.9301000000014,
+      "wallMs": 127.69990000000325,
+      "serverTiming": "app;dur=118.5;desc=\"handler\", db;dur=40.0;desc=\"4 queries\"",
+      "payloadBytes": 58363,
+      "returnedRows": 25,
+      "commandCount": 4,
+      "driverCommandMs": 40,
+      "byCollection": {
+        "users:find": {
+          "commands": 2,
+          "driverMs": 3,
+          "returnedDocuments": 2
+        },
+        "paymenthistories:aggregate": {
+          "commands": 1,
+          "driverMs": 17,
+          "returnedDocuments": 100
+        },
+        "paymenthistories:getMore": {
+          "commands": 1,
+          "driverMs": 20,
+          "returnedDocuments": 860
+        }
+      }
+    },
+    {
+      "label": "UPI summary 1200",
+      "paymentDocuments": 1200,
+      "method": "GET",
+      "headersMs": 131.1202000000012,
+      "wallMs": 133.84170000000086,
+      "serverTiming": "app;dur=124.5;desc=\"handler\", db;dur=54.0;desc=\"14 queries\"",
+      "payloadBytes": 1228,
+      "returnedRows": null,
+      "commandCount": 14,
+      "driverCommandMs": 54,
+      "byCollection": {
+        "users:find": {
+          "commands": 1,
+          "driverMs": 2,
+          "returnedDocuments": 1
+        },
+        "paymenthistories:find": {
+          "commands": 1,
+          "driverMs": 4,
+          "returnedDocuments": 100
+        },
+        "paymenthistories:getMore": {
+          "commands": 12,
+          "driverMs": 48,
+          "returnedDocuments": 1100
+        }
+      }
+    },
+    {
+      "label": "Cash confirmation write only 1200",
+      "paymentDocuments": 1200,
+      "method": "POST",
+      "headersMs": 32.74069999999847,
+      "wallMs": 33.016999999999825,
+      "serverTiming": "app;dur=28.5;desc=\"handler\", db;dur=10.0;desc=\"3 queries\"",
+      "payloadBytes": 223,
+      "returnedRows": null,
+      "commandCount": 3,
+      "driverCommandMs": 10,
+      "writeCommandCompletedMs": 30.57340000000113,
+      "postWriteToResponseMs": 2.443599999998696,
+      "byCollection": {
+        "users:find": {
+          "commands": 1,
+          "driverMs": 2,
+          "returnedDocuments": 1
+        },
+        "paymenthistories:find": {
+          "commands": 1,
+          "driverMs": 1,
+          "returnedDocuments": 1
+        },
+        "paymenthistories:update": {
+          "commands": 1,
+          "driverMs": 7,
+          "returnedDocuments": 0
+        }
+      }
+    },
+    {
+      "label": "UPI confirmation write only 1200",
+      "paymentDocuments": 1200,
+      "method": "POST",
+      "headersMs": 33.43470000000161,
+      "wallMs": 33.79040000000168,
+      "serverTiming": "app;dur=30.1;desc=\"handler\", db;dur=12.0;desc=\"3 queries\"",
+      "payloadBytes": 324,
+      "returnedRows": null,
+      "commandCount": 3,
+      "driverCommandMs": 12,
+      "writeCommandCompletedMs": 31.600000000002183,
+      "postWriteToResponseMs": 2.1903999999994994,
+      "byCollection": {
+        "users:find": {
+          "commands": 1,
+          "driverMs": 1,
+          "returnedDocuments": 1
+        },
+        "paymenthistories:find": {
+          "commands": 1,
+          "driverMs": 3,
+          "returnedDocuments": 1
+        },
+        "paymenthistories:findAndModify": {
+          "commands": 1,
+          "driverMs": 8,
+          "returnedDocuments": 0
+        }
+      }
+    },
+    {
+      "label": "Cash confirmation combined view 1200",
+      "paymentDocuments": 1200,
+      "method": "POST",
+      "headersMs": 79.63479999999981,
+      "wallMs": 84.01429999999891,
+      "serverTiming": "app;dur=74.5;desc=\"handler\", db;dur=38.0;desc=\"6 queries\"",
+      "payloadBytes": 42325,
+      "returnedRows": null,
+      "commandCount": 6,
+      "driverCommandMs": 38,
+      "writeCommandCompletedMs": 21.326900000000023,
+      "postWriteToResponseMs": 62.68739999999889,
+      "byCollection": {
+        "users:find": {
+          "commands": 2,
+          "driverMs": 3,
+          "returnedDocuments": 2
+        },
+        "paymenthistories:find": {
+          "commands": 2,
+          "driverMs": 16,
+          "returnedDocuments": 102
+        },
+        "paymenthistories:update": {
+          "commands": 1,
+          "driverMs": 5,
+          "returnedDocuments": 0
+        },
+        "paymenthistories:getMore": {
+          "commands": 1,
+          "driverMs": 14,
+          "returnedDocuments": 499
+        }
+      }
+    },
+    {
+      "label": "UPI confirmation combined view 1200",
+      "paymentDocuments": 1200,
+      "method": "POST",
+      "headersMs": 142.47060000000056,
+      "wallMs": 144.89730000000054,
+      "serverTiming": "app;dur=136.5;desc=\"handler\", db;dur=48.0;desc=\"6 queries\"",
+      "payloadBytes": 60306,
+      "returnedRows": null,
+      "commandCount": 6,
+      "driverCommandMs": 48,
+      "writeCommandCompletedMs": 21.85570000000007,
+      "postWriteToResponseMs": 123.04160000000047,
+      "byCollection": {
+        "users:find": {
+          "commands": 2,
+          "driverMs": 4,
+          "returnedDocuments": 2
+        },
+        "paymenthistories:find": {
+          "commands": 2,
+          "driverMs": 8,
+          "returnedDocuments": 102
+        },
+        "paymenthistories:findAndModify": {
+          "commands": 1,
+          "driverMs": 6,
+          "returnedDocuments": 0
+        },
+        "paymenthistories:getMore": {
+          "commands": 1,
+          "driverMs": 30,
+          "returnedDocuments": 1099
+        }
+      }
+    },
+    {
+      "label": "All Bookings 6000",
+      "paymentDocuments": 6000,
+      "method": "GET",
+      "headersMs": 748.9063999999998,
+      "wallMs": 752.2860999999975,
+      "serverTiming": "app;dur=743.4;desc=\"handler\", db;dur=3673.0;desc=\"69 queries\"",
+      "payloadBytes": 75113,
+      "returnedRows": 50,
+      "commandCount": 69,
+      "driverCommandMs": 3673,
+      "byCollection": {
+        "users:find": {
+          "commands": 2,
+          "driverMs": 75,
+          "returnedDocuments": 2
+        },
+        "paymenthistories:aggregate": {
+          "commands": 2,
+          "driverMs": 47,
+          "returnedDocuments": 2
+        },
+        "paymenthistories:find": {
+          "commands": 15,
+          "driverMs": 1414,
+          "returnedDocuments": 858
+        },
+        "paymenthistories:distinct": {
+          "commands": 1,
+          "driverMs": 15,
+          "returnedDocuments": 0
+        },
+        "bookings:find": {
+          "commands": 8,
+          "driverMs": 499,
+          "returnedDocuments": 808
+        },
+        "handovers:find": {
+          "commands": 9,
+          "driverMs": 383,
+          "returnedDocuments": 808
+        },
+        "bookings:getMore": {
+          "commands": 8,
+          "driverMs": 260,
+          "returnedDocuments": 692
+        },
+        "handovers:getMore": {
+          "commands": 8,
+          "driverMs": 388,
+          "returnedDocuments": 692
+        },
+        "paymenthistories:getMore": {
+          "commands": 8,
+          "driverMs": 515,
+          "returnedDocuments": 5192
+        },
+        "vehiclereturns:find": {
+          "commands": 8,
+          "driverMs": 77,
+          "returnedDocuments": 0
+        }
+      }
+    },
+    {
+      "label": "Revenue vehicles 6000",
+      "paymentDocuments": 6000,
+      "method": "GET",
+      "headersMs": 15.123399999996764,
+      "wallMs": 16.082000000002154,
+      "serverTiming": "app;dur=11.8;desc=\"handler\", db;dur=6.0;desc=\"2 queries\"",
+      "payloadBytes": 3068,
+      "returnedRows": 12,
+      "commandCount": 2,
+      "driverCommandMs": 6,
+      "byCollection": {
+        "users:find": {
+          "commands": 1,
+          "driverMs": 2,
+          "returnedDocuments": 1
+        },
+        "vehicles:find": {
+          "commands": 1,
+          "driverMs": 4,
+          "returnedDocuments": 12
+        }
+      }
+    },
+    {
+      "label": "Revenue payments 6000",
+      "paymentDocuments": 6000,
+      "method": "GET",
+      "headersMs": 376.9346000000005,
+      "wallMs": 475.83959999999934,
+      "serverTiming": "app;dur=360.2;desc=\"handler\", db;dur=131.0;desc=\"5 queries\"",
+      "payloadBytes": 3073072,
+      "returnedRows": 6000,
+      "commandCount": 5,
+      "driverCommandMs": 131,
+      "byCollection": {
+        "users:find": {
+          "commands": 1,
+          "driverMs": 3,
+          "returnedDocuments": 1
+        },
+        "paymenthistories:find": {
+          "commands": 2,
+          "driverMs": 7,
+          "returnedDocuments": 102
+        },
+        "vehicles:find": {
+          "commands": 1,
+          "driverMs": 2,
+          "returnedDocuments": 12
+        },
+        "paymenthistories:getMore": {
+          "commands": 1,
+          "driverMs": 119,
+          "returnedDocuments": 5899
+        }
+      }
+    },
+    {
+      "label": "Revenue bookings 6000",
+      "paymentDocuments": 6000,
+      "method": "GET",
+      "headersMs": 282.0757999999987,
+      "wallMs": 298.4271000000008,
+      "serverTiming": "app;dur=261.2;desc=\"handler\", db;dur=1530.0;desc=\"45 queries\"",
+      "payloadBytes": 955486,
+      "returnedRows": 1500,
+      "commandCount": 45,
+      "driverCommandMs": 1530,
+      "byCollection": {
+        "users:find": {
+          "commands": 1,
+          "driverMs": 2,
+          "returnedDocuments": 1
+        },
+        "handovers:aggregate": {
+          "commands": 2,
+          "driverMs": 20,
+          "returnedDocuments": 8
+        },
+        "handovers:find": {
+          "commands": 9,
+          "driverMs": 192,
+          "returnedDocuments": 808
+        },
+        "handovers:getMore": {
+          "commands": 8,
+          "driverMs": 295,
+          "returnedDocuments": 692
+        },
+        "bookings:aggregate": {
+          "commands": 1,
+          "driverMs": 78,
+          "returnedDocuments": 8
+        },
+        "bookings:find": {
+          "commands": 8,
+          "driverMs": 306,
+          "returnedDocuments": 808
+        },
+        "bookings:getMore": {
+          "commands": 8,
+          "driverMs": 408,
+          "returnedDocuments": 692
+        },
+        "vehicles:find": {
+          "commands": 8,
+          "driverMs": 229,
+          "returnedDocuments": 96
+        }
+      }
+    },
+    {
+      "label": "Revenue maintenance 6000",
+      "paymentDocuments": 6000,
+      "method": "GET",
+      "headersMs": 12.42280000000028,
+      "wallMs": 12.63470000000234,
+      "serverTiming": "app;dur=10.0;desc=\"handler\", db;dur=5.0;desc=\"2 queries\"",
+      "payloadBytes": 36,
+      "returnedRows": 0,
+      "commandCount": 2,
+      "driverCommandMs": 5,
+      "byCollection": {
+        "users:find": {
+          "commands": 1,
+          "driverMs": 2,
+          "returnedDocuments": 1
+        },
+        "maintenances:find": {
+          "commands": 1,
+          "driverMs": 3,
+          "returnedDocuments": 0
+        }
+      }
+    },
+    {
+      "label": "Cash page 6000",
+      "paymentDocuments": 6000,
+      "method": "GET",
+      "headersMs": 225.9300000000003,
+      "wallMs": 228.93860000000132,
+      "serverTiming": "app;dur=220.9;desc=\"handler\", db;dur=160.0;desc=\"4 queries\"",
+      "payloadBytes": 41199,
+      "returnedRows": 25,
+      "commandCount": 4,
+      "driverCommandMs": 160,
+      "byCollection": {
+        "users:find": {
+          "commands": 2,
+          "driverMs": 11,
+          "returnedDocuments": 2
+        },
+        "paymenthistories:aggregate": {
+          "commands": 1,
+          "driverMs": 83,
+          "returnedDocuments": 100
+        },
+        "paymenthistories:getMore": {
+          "commands": 1,
+          "driverMs": 66,
+          "returnedDocuments": 2300
+        }
+      }
+    },
+    {
+      "label": "Cash summary 6000",
+      "paymentDocuments": 6000,
+      "method": "GET",
+      "headersMs": 195.79179999999906,
+      "wallMs": 196.056700000001,
+      "serverTiming": "app;dur=193.8;desc=\"handler\", db;dur=112.0;desc=\"32 queries\"",
+      "payloadBytes": 964,
+      "returnedRows": null,
+      "commandCount": 32,
+      "driverCommandMs": 112,
+      "byCollection": {
+        "users:find": {
+          "commands": 1,
+          "driverMs": 2,
+          "returnedDocuments": 1
+        },
+        "paymenthistories:find": {
+          "commands": 1,
+          "driverMs": 3,
+          "returnedDocuments": 100
+        },
+        "paymenthistories:getMore": {
+          "commands": 30,
+          "driverMs": 107,
+          "returnedDocuments": 2900
+        }
+      }
+    },
+    {
+      "label": "UPI page 6000",
+      "paymentDocuments": 6000,
+      "method": "GET",
+      "headersMs": 298.58230000000185,
+      "wallMs": 301.1788000000015,
+      "serverTiming": "app;dur=294.9;desc=\"handler\", db;dur=146.0;desc=\"4 queries\"",
+      "payloadBytes": 58366,
+      "returnedRows": 25,
+      "commandCount": 4,
+      "driverCommandMs": 146,
+      "byCollection": {
+        "users:find": {
+          "commands": 2,
+          "driverMs": 4,
+          "returnedDocuments": 2
+        },
+        "paymenthistories:aggregate": {
+          "commands": 1,
+          "driverMs": 54,
+          "returnedDocuments": 100
+        },
+        "paymenthistories:getMore": {
+          "commands": 1,
+          "driverMs": 88,
+          "returnedDocuments": 4700
+        }
+      }
+    },
+    {
+      "label": "UPI summary 6000",
+      "paymentDocuments": 6000,
+      "method": "GET",
+      "headersMs": 463.00410000000556,
+      "wallMs": 465.8703000000023,
+      "serverTiming": "app;dur=457.4;desc=\"handler\", db;dur=213.0;desc=\"62 queries\"",
+      "payloadBytes": 1264,
+      "returnedRows": null,
+      "commandCount": 62,
+      "driverCommandMs": 213,
+      "byCollection": {
+        "users:find": {
+          "commands": 1,
+          "driverMs": 1,
+          "returnedDocuments": 1
+        },
+        "paymenthistories:find": {
+          "commands": 1,
+          "driverMs": 3,
+          "returnedDocuments": 100
+        },
+        "paymenthistories:getMore": {
+          "commands": 60,
+          "driverMs": 209,
+          "returnedDocuments": 5900
+        }
+      }
+    },
+    {
+      "label": "Cash confirmation write only 6000",
+      "paymentDocuments": 6000,
+      "method": "POST",
+      "headersMs": 22.397299999996903,
+      "wallMs": 22.591499999994994,
+      "serverTiming": "app;dur=18.3;desc=\"handler\", db;dur=9.0;desc=\"3 queries\"",
+      "payloadBytes": 223,
+      "returnedRows": null,
+      "commandCount": 3,
+      "driverCommandMs": 9,
+      "writeCommandCompletedMs": 20.700099999994563,
+      "postWriteToResponseMs": 1.8914000000004307,
+      "byCollection": {
+        "users:find": {
+          "commands": 1,
+          "driverMs": 2,
+          "returnedDocuments": 1
+        },
+        "paymenthistories:find": {
+          "commands": 1,
+          "driverMs": 2,
+          "returnedDocuments": 1
+        },
+        "paymenthistories:update": {
+          "commands": 1,
+          "driverMs": 5,
+          "returnedDocuments": 0
+        }
+      }
+    },
+    {
+      "label": "UPI confirmation write only 6000",
+      "paymentDocuments": 6000,
+      "method": "POST",
+      "headersMs": 21.606499999994412,
+      "wallMs": 21.808399999994435,
+      "serverTiming": "app;dur=18.7;desc=\"handler\", db;dur=10.0;desc=\"3 queries\"",
+      "payloadBytes": 324,
+      "returnedRows": null,
+      "commandCount": 3,
+      "driverCommandMs": 10,
+      "writeCommandCompletedMs": 19.69289999999455,
+      "postWriteToResponseMs": 2.1154999999998836,
+      "byCollection": {
+        "users:find": {
+          "commands": 1,
+          "driverMs": 2,
+          "returnedDocuments": 1
+        },
+        "paymenthistories:find": {
+          "commands": 1,
+          "driverMs": 2,
+          "returnedDocuments": 1
+        },
+        "paymenthistories:findAndModify": {
+          "commands": 1,
+          "driverMs": 6,
+          "returnedDocuments": 0
+        }
+      }
+    },
+    {
+      "label": "Cash confirmation combined view 6000",
+      "paymentDocuments": 6000,
+      "method": "POST",
+      "headersMs": 166.42549999999756,
+      "wallMs": 168.64199999999983,
+      "serverTiming": "app;dur=161.9;desc=\"handler\", db;dur=77.0;desc=\"6 queries\"",
+      "payloadBytes": 42343,
+      "returnedRows": null,
+      "commandCount": 6,
+      "driverCommandMs": 77,
+      "writeCommandCompletedMs": 17.851699999999255,
+      "postWriteToResponseMs": 150.79030000000057,
+      "byCollection": {
+        "users:find": {
+          "commands": 2,
+          "driverMs": 2,
+          "returnedDocuments": 2
+        },
+        "paymenthistories:find": {
+          "commands": 2,
+          "driverMs": 5,
+          "returnedDocuments": 102
+        },
+        "paymenthistories:update": {
+          "commands": 1,
+          "driverMs": 3,
+          "returnedDocuments": 0
+        },
+        "paymenthistories:getMore": {
+          "commands": 1,
+          "driverMs": 67,
+          "returnedDocuments": 2899
+        }
+      }
+    },
+    {
+      "label": "UPI confirmation combined view 6000",
+      "paymentDocuments": 6000,
+      "method": "POST",
+      "headersMs": 360.8122000000003,
+      "wallMs": 362.99759999999515,
+      "serverTiming": "app;dur=355.8;desc=\"handler\", db;dur=112.0;desc=\"6 queries\"",
+      "payloadBytes": 60328,
+      "returnedRows": null,
+      "commandCount": 6,
+      "driverCommandMs": 112,
+      "writeCommandCompletedMs": 19.70100000000093,
+      "postWriteToResponseMs": 343.2965999999942,
+      "byCollection": {
+        "users:find": {
+          "commands": 2,
+          "driverMs": 2,
+          "returnedDocuments": 2
+        },
+        "paymenthistories:find": {
+          "commands": 2,
+          "driverMs": 3,
+          "returnedDocuments": 102
+        },
+        "paymenthistories:findAndModify": {
+          "commands": 1,
+          "driverMs": 6,
+          "returnedDocuments": 0
+        },
+        "paymenthistories:getMore": {
+          "commands": 1,
+          "driverMs": 101,
+          "returnedDocuments": 5899
+        }
+      }
+    }
+  ],
+  "plans": [
+    {
+      "label": "All Bookings 1200",
+      "collection": "paymenthistories",
+      "command": "aggregate",
+      "executionTimeMillis": 1,
+      "documentsExamined": 0,
+      "keysExamined": 301,
+      "returned": 300,
+      "stages": [
+        "COUNT_SCAN"
+      ],
+      "indexes": [
+        "type_1_createdAt_-1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "All Bookings 1200",
+      "collection": "paymenthistories",
+      "command": "find",
+      "executionTimeMillis": 2,
+      "documentsExamined": 200,
+      "keysExamined": 200,
+      "returned": 50,
+      "stages": [
+        "LIMIT",
+        "PROJECTION_DEFAULT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "createdAt_-1__id_-1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "All Bookings 1200",
+      "collection": "bookings",
+      "command": "find",
+      "executionTimeMillis": 1,
+      "documentsExamined": 50,
+      "keysExamined": 51,
+      "returned": 50,
+      "stages": [
+        "PROJECTION_DEFAULT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "_id_"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "All Bookings 1200",
+      "collection": "handovers",
+      "command": "find",
+      "executionTimeMillis": 1,
+      "documentsExamined": 50,
+      "keysExamined": 51,
+      "returned": 50,
+      "stages": [
+        "PROJECTION_DEFAULT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "bookingId_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "Revenue vehicles 1200",
+      "collection": "vehicles",
+      "command": "find",
+      "executionTimeMillis": 0,
+      "documentsExamined": 12,
+      "keysExamined": 0,
+      "returned": 12,
+      "stages": [
+        "PROJECTION_DEFAULT",
+        "SORT",
+        "COLLSCAN"
+      ],
+      "indexes": [],
+      "collectionScan": true,
+      "blockingSort": true,
+      "lookups": []
+    },
+    {
+      "label": "Revenue payments 1200",
+      "collection": "paymenthistories",
+      "command": "find",
+      "executionTimeMillis": 0,
+      "documentsExamined": 1,
+      "keysExamined": 0,
+      "returned": 1,
+      "stages": [
+        "LIMIT",
+        "PROJECTION_SIMPLE",
+        "COLLSCAN"
+      ],
+      "indexes": [],
+      "collectionScan": true,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "Revenue payments 1200",
+      "collection": "vehicles",
+      "command": "find",
+      "executionTimeMillis": 0,
+      "documentsExamined": 12,
+      "keysExamined": 12,
+      "returned": 12,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "isDeleted_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "Revenue bookings 1200",
+      "collection": "bookings",
+      "command": "aggregate",
+      "executionTimeMillis": 2,
+      "documentsExamined": 300,
+      "keysExamined": 300,
+      "returned": 300,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "isDeleted_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "Revenue bookings 1200",
+      "collection": "handovers",
+      "command": "aggregate",
+      "executionTimeMillis": 1,
+      "documentsExamined": 300,
+      "keysExamined": 300,
+      "returned": 300,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "bookingId_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "Revenue bookings 1200",
+      "collection": "handovers",
+      "command": "find",
+      "executionTimeMillis": 0,
+      "documentsExamined": 0,
+      "keysExamined": 1,
+      "returned": 0,
+      "stages": [
+        "SORT",
+        "PROJECTION_DEFAULT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "bookingId_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": true,
+      "lookups": []
+    },
+    {
+      "label": "Revenue bookings 1200",
+      "collection": "bookings",
+      "command": "find",
+      "executionTimeMillis": 4,
+      "documentsExamined": 114,
+      "keysExamined": 114,
+      "returned": 114,
+      "stages": [
+        "SORT",
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "_id_"
+      ],
+      "collectionScan": false,
+      "blockingSort": true,
+      "lookups": []
+    },
+    {
+      "label": "Revenue bookings 1200",
+      "collection": "vehicles",
+      "command": "find",
+      "executionTimeMillis": 0,
+      "documentsExamined": 12,
+      "keysExamined": 12,
+      "returned": 12,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "_id_"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "Cash page 1200",
+      "collection": "paymenthistories",
+      "command": "aggregate",
+      "executionTimeMillis": 41,
+      "documentsExamined": 1200,
+      "keysExamined": 1200,
+      "returned": 480,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN",
+        "SORT"
+      ],
+      "indexes": [
+        "type_1_createdAt_-1"
+      ],
+      "collectionScan": false,
+      "blockingSort": true,
+      "lookups": []
+    },
+    {
+      "label": "Cash summary 1200",
+      "collection": "paymenthistories",
+      "command": "find",
+      "executionTimeMillis": 28,
+      "documentsExamined": 1200,
+      "keysExamined": 1200,
+      "returned": 600,
+      "stages": [
+        "PROJECTION_DEFAULT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "type_1_createdAt_-1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "UPI page 1200",
+      "collection": "paymenthistories",
+      "command": "aggregate",
+      "executionTimeMillis": 18,
+      "documentsExamined": 960,
+      "keysExamined": 960,
+      "returned": 960,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "OR",
+        "IXSCAN",
+        "SORT"
+      ],
+      "indexes": [
+        "paymentDate_-1",
+        "customPaymentDate_-1"
+      ],
+      "collectionScan": false,
+      "blockingSort": true,
+      "lookups": []
+    },
+    {
+      "label": "UPI summary 1200",
+      "collection": "paymenthistories",
+      "command": "find",
+      "executionTimeMillis": 7,
+      "documentsExamined": 1200,
+      "keysExamined": 1200,
+      "returned": 1200,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "company_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "Cash confirmation write only 1200",
+      "collection": "paymenthistories",
+      "command": "find",
+      "executionTimeMillis": 0,
+      "documentsExamined": 1,
+      "keysExamined": 1,
+      "returned": 1,
+      "stages": [
+        "LIMIT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "_id_"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "UPI confirmation write only 1200",
+      "collection": "paymenthistories",
+      "command": "find",
+      "executionTimeMillis": 0,
+      "documentsExamined": 1,
+      "keysExamined": 1,
+      "returned": 1,
+      "stages": [
+        "LIMIT",
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "_id_"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "Cash confirmation combined view 1200",
+      "collection": "paymenthistories",
+      "command": "find",
+      "executionTimeMillis": 0,
+      "documentsExamined": 1,
+      "keysExamined": 1,
+      "returned": 1,
+      "stages": [
+        "LIMIT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "_id_"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "UPI confirmation combined view 1200",
+      "collection": "paymenthistories",
+      "command": "find",
+      "executionTimeMillis": 0,
+      "documentsExamined": 1,
+      "keysExamined": 1,
+      "returned": 1,
+      "stages": [
+        "LIMIT",
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "_id_"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "All Bookings 6000",
+      "collection": "paymenthistories",
+      "command": "aggregate",
+      "executionTimeMillis": 1,
+      "documentsExamined": 0,
+      "keysExamined": 1501,
+      "returned": 1500,
+      "stages": [
+        "COUNT_SCAN"
+      ],
+      "indexes": [
+        "type_1_createdAt_-1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "All Bookings 6000",
+      "collection": "paymenthistories",
+      "command": "find",
+      "executionTimeMillis": 2,
+      "documentsExamined": 200,
+      "keysExamined": 200,
+      "returned": 50,
+      "stages": [
+        "LIMIT",
+        "PROJECTION_DEFAULT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "createdAt_-1__id_-1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "All Bookings 6000",
+      "collection": "bookings",
+      "command": "find",
+      "executionTimeMillis": 1,
+      "documentsExamined": 188,
+      "keysExamined": 189,
+      "returned": 188,
+      "stages": [
+        "PROJECTION_DEFAULT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "_id_"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "All Bookings 6000",
+      "collection": "handovers",
+      "command": "find",
+      "executionTimeMillis": 1,
+      "documentsExamined": 188,
+      "keysExamined": 189,
+      "returned": 188,
+      "stages": [
+        "PROJECTION_DEFAULT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "bookingId_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "Revenue vehicles 6000",
+      "collection": "vehicles",
+      "command": "find",
+      "executionTimeMillis": 0,
+      "documentsExamined": 12,
+      "keysExamined": 0,
+      "returned": 12,
+      "stages": [
+        "PROJECTION_DEFAULT",
+        "SORT",
+        "COLLSCAN"
+      ],
+      "indexes": [],
+      "collectionScan": true,
+      "blockingSort": true,
+      "lookups": []
+    },
+    {
+      "label": "Revenue payments 6000",
+      "collection": "paymenthistories",
+      "command": "find",
+      "executionTimeMillis": 0,
+      "documentsExamined": 1,
+      "keysExamined": 0,
+      "returned": 1,
+      "stages": [
+        "LIMIT",
+        "PROJECTION_SIMPLE",
+        "COLLSCAN"
+      ],
+      "indexes": [],
+      "collectionScan": true,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "Revenue payments 6000",
+      "collection": "vehicles",
+      "command": "find",
+      "executionTimeMillis": 0,
+      "documentsExamined": 12,
+      "keysExamined": 12,
+      "returned": 12,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "isDeleted_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "Revenue bookings 6000",
+      "collection": "bookings",
+      "command": "aggregate",
+      "executionTimeMillis": 9,
+      "documentsExamined": 1500,
+      "keysExamined": 1500,
+      "returned": 1500,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "isDeleted_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "Revenue bookings 6000",
+      "collection": "handovers",
+      "command": "aggregate",
+      "executionTimeMillis": 8,
+      "documentsExamined": 1500,
+      "keysExamined": 1500,
+      "returned": 1500,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "bookingId_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "Revenue bookings 6000",
+      "collection": "handovers",
+      "command": "find",
+      "executionTimeMillis": 0,
+      "documentsExamined": 0,
+      "keysExamined": 1,
+      "returned": 0,
+      "stages": [
+        "SORT",
+        "PROJECTION_DEFAULT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "bookingId_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": true,
+      "lookups": []
+    },
+    {
+      "label": "Revenue bookings 6000",
+      "collection": "bookings",
+      "command": "find",
+      "executionTimeMillis": 4,
+      "documentsExamined": 188,
+      "keysExamined": 188,
+      "returned": 188,
+      "stages": [
+        "SORT",
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "_id_"
+      ],
+      "collectionScan": false,
+      "blockingSort": true,
+      "lookups": []
+    },
+    {
+      "label": "Revenue bookings 6000",
+      "collection": "vehicles",
+      "command": "find",
+      "executionTimeMillis": 0,
+      "documentsExamined": 12,
+      "keysExamined": 12,
+      "returned": 12,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "_id_"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "Cash page 6000",
+      "collection": "paymenthistories",
+      "command": "aggregate",
+      "executionTimeMillis": 117,
+      "documentsExamined": 6000,
+      "keysExamined": 6000,
+      "returned": 2400,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN",
+        "SORT"
+      ],
+      "indexes": [
+        "type_1_createdAt_-1"
+      ],
+      "collectionScan": false,
+      "blockingSort": true,
+      "lookups": []
+    },
+    {
+      "label": "Cash summary 6000",
+      "collection": "paymenthistories",
+      "command": "find",
+      "executionTimeMillis": 40,
+      "documentsExamined": 6000,
+      "keysExamined": 6000,
+      "returned": 3000,
+      "stages": [
+        "PROJECTION_DEFAULT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "type_1_createdAt_-1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "UPI page 6000",
+      "collection": "paymenthistories",
+      "command": "aggregate",
+      "executionTimeMillis": 80,
+      "documentsExamined": 4800,
+      "keysExamined": 4802,
+      "returned": 4800,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "OR",
+        "IXSCAN",
+        "SORT"
+      ],
+      "indexes": [
+        "paymentDate_-1",
+        "customPaymentDate_-1"
+      ],
+      "collectionScan": false,
+      "blockingSort": true,
+      "lookups": []
+    },
+    {
+      "label": "UPI summary 6000",
+      "collection": "paymenthistories",
+      "command": "find",
+      "executionTimeMillis": 29,
+      "documentsExamined": 6000,
+      "keysExamined": 6000,
+      "returned": 6000,
+      "stages": [
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "company_1"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "Cash confirmation write only 6000",
+      "collection": "paymenthistories",
+      "command": "find",
+      "executionTimeMillis": 0,
+      "documentsExamined": 1,
+      "keysExamined": 1,
+      "returned": 1,
+      "stages": [
+        "LIMIT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "_id_"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "UPI confirmation write only 6000",
+      "collection": "paymenthistories",
+      "command": "find",
+      "executionTimeMillis": 1,
+      "documentsExamined": 1,
+      "keysExamined": 1,
+      "returned": 1,
+      "stages": [
+        "LIMIT",
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "_id_"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "Cash confirmation combined view 6000",
+      "collection": "paymenthistories",
+      "command": "find",
+      "executionTimeMillis": 0,
+      "documentsExamined": 1,
+      "keysExamined": 1,
+      "returned": 1,
+      "stages": [
+        "LIMIT",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "_id_"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    },
+    {
+      "label": "UPI confirmation combined view 6000",
+      "collection": "paymenthistories",
+      "command": "find",
+      "executionTimeMillis": 0,
+      "documentsExamined": 1,
+      "keysExamined": 1,
+      "returned": 1,
+      "stages": [
+        "LIMIT",
+        "PROJECTION_SIMPLE",
+        "FETCH",
+        "IXSCAN"
+      ],
+      "indexes": [
+        "_id_"
+      ],
+      "collectionScan": false,
+      "blockingSort": false,
+      "lookups": []
+    }
+  ],
+  "inventory": [
+    {
+      "model": "PaymentHistory",
+      "collection": "paymenthistories",
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "handoverId_1",
+          "key": {
+            "handoverId": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "isCollected_1",
+          "key": {
+            "isCollected": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "isPhonePeCollected_1",
+          "key": {
+            "isPhonePeCollected": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "paymentMethod_1_isCollected_1_createdAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "isCollected": 1,
+            "createdAt": -1
+          },
+          "unique": false
+        },
+        {
+          "name": "paymentMethod_1_isCollected_1_lastCollectedAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "isCollected": 1,
+            "lastCollectedAt": -1
+          },
+          "unique": false
+        },
+        {
+          "name": "paymentMethod_1_isPhonePeCollected_1_createdAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "isPhonePeCollected": 1,
+            "createdAt": -1
+          },
+          "unique": false
+        },
+        {
+          "name": "paymentMethod_1_isPhonePeCollected_1_lastCollectedAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "isPhonePeCollected": 1,
+            "lastCollectedAt": -1
+          },
+          "unique": false
+        },
+        {
+          "name": "paymentMethod_1_createdAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "createdAt": -1
+          },
+          "unique": false
+        },
+        {
+          "name": "paymentMethod_1_lastCollectedAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "lastCollectedAt": -1
+          },
+          "unique": false
+        },
+        {
+          "name": "type_1_createdAt_-1",
+          "key": {
+            "type": 1,
+            "createdAt": -1
+          },
+          "unique": false
+        },
+        {
+          "name": "createdAt_-1__id_-1",
+          "key": {
+            "createdAt": -1,
+            "_id": -1
+          },
+          "unique": false
+        },
+        {
+          "name": "bookingId_1_createdAt_-1",
+          "key": {
+            "bookingId": 1,
+            "createdAt": -1
+          },
+          "unique": false
+        },
+        {
+          "name": "refundRequestId_1",
+          "key": {
+            "refundRequestId": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "paymentDate_-1",
+          "key": {
+            "paymentDate": -1
+          },
+          "unique": false
+        },
+        {
+          "name": "customPaymentDate_-1",
+          "key": {
+            "customPaymentDate": -1
+          },
+          "unique": false
+        }
+      ]
+    },
+    {
+      "model": "Booking",
+      "collection": "bookings",
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "lead_1",
+          "key": {
+            "lead": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "bookingSource_1",
+          "key": {
+            "bookingSource": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "bookingCode_1",
+          "key": {
+            "bookingCode": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "bookingId_1",
+          "key": {
+            "bookingId": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "isDeleted_1",
+          "key": {
+            "isDeleted": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "company_1_status_1",
+          "key": {
+            "company": 1,
+            "status": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "company_1_lead_1",
+          "key": {
+            "company": 1,
+            "lead": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "company_1_vehicleId_1",
+          "key": {
+            "company": 1,
+            "vehicleId": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "company_1_mobileNumber_1",
+          "key": {
+            "company": 1,
+            "mobileNumber": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "company_1_fromDate_1",
+          "key": {
+            "company": 1,
+            "fromDate": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "company_1_toDate_1",
+          "key": {
+            "company": 1,
+            "toDate": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "company_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "createdAt": -1
+          },
+          "unique": false
+        },
+        {
+          "name": "company_1_bookingSource_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "bookingSource": 1,
+            "createdAt": -1
+          },
+          "unique": false
+        },
+        {
+          "name": "company_1_vehicleId_1_status_1_fromDate_1_toDate_1",
+          "key": {
+            "company": 1,
+            "vehicleId": 1,
+            "status": 1,
+            "fromDate": 1,
+            "toDate": 1
+          },
+          "unique": false
+        }
+      ]
+    },
+    {
+      "model": "Vehicle",
+      "collection": "vehicles",
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "vehicleNumber_1",
+          "key": {
+            "vehicleNumber": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "category_1",
+          "key": {
+            "category": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "isDeleted_1",
+          "key": {
+            "isDeleted": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "company_1_vehicleNumber_1",
+          "key": {
+            "company": 1,
+            "vehicleNumber": 1
+          },
+          "unique": false
+        }
+      ]
+    },
+    {
+      "model": "Handover",
+      "collection": "handovers",
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "bookingId_1",
+          "key": {
+            "bookingId": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "bookingStatus_1",
+          "key": {
+            "bookingStatus": 1
+          },
+          "unique": false
+        }
+      ]
+    },
+    {
+      "model": "VehicleReturn",
+      "collection": "vehiclereturns",
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "handover_1",
+          "key": {
+            "handover": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "vehicle_1",
+          "key": {
+            "vehicle": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "settlementDetails.status_1",
+          "key": {
+            "settlementDetails.status": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "settlementDetails.finalBalance_1",
+          "key": {
+            "settlementDetails.finalBalance": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "damageCostDetails.status_1",
+          "key": {
+            "damageCostDetails.status": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "company_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "createdAt": -1
+          },
+          "unique": false
+        },
+        {
+          "name": "vehicle_1_createdAt_-1",
+          "key": {
+            "vehicle": 1,
+            "createdAt": -1
+          },
+          "unique": false
+        },
+        {
+          "name": "customerName_1",
+          "key": {
+            "customerName": 1
+          },
+          "unique": false
+        }
+      ]
+    },
+    {
+      "model": "Maintenance",
+      "collection": "maintenances",
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": true
+        },
+        {
+          "name": "vehicle_1",
+          "key": {
+            "vehicle": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "startDate_1",
+          "key": {
+            "startDate": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "endDate_1",
+          "key": {
+            "endDate": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "isDeleted_1",
+          "key": {
+            "isDeleted": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "vehicle_1_startDate_1_endDate_1",
+          "key": {
+            "vehicle": 1,
+            "startDate": 1,
+            "endDate": 1
+          },
+          "unique": false
+        },
+        {
+          "name": "vehicle_1_createdAt_-1",
+          "key": {
+            "vehicle": 1,
+            "createdAt": -1
+          },
+          "unique": false
+        }
+      ]
+    }
+  ],
+  "externalServiceCalls": {
+    "wati": 0,
+    "uploads": 0
+  },
+  "caveat": "Driver times are summed command/round-trip durations, not CPU or Mongo server execution time, and overlap where operations run concurrently. executionStats is reported separately. One sample per operation/scale; no latency percentile or deployed improvement. Cache disabled to expose underlying work; no live changes."
+}

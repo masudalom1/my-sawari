@@ -394,7 +394,7 @@ test("WATI: provider rejection (HTTP 200, result:false) is not reported as succe
 
   const logs = [];
   const originalLog = console.log;
-  console.log = (...args) => logs.push(args.join(" "));
+  console.log = (...args) => logs.push(JSON.stringify(args));
   const originalPost = axios.post;
   try {
     axios.post = async () => ({ data: { result: false, info: "Invalid WhatsApp number" } });

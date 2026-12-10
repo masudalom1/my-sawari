@@ -7,6 +7,7 @@
 // merging, so callers get the same documents in the same order.
 
 import mongoose from "mongoose";
+import { packedFind } from "./packedRead.js";
 
 const MAX_PARTS = 8;
 const DOCS_PER_PART = 100; // below ~100 docs one query is as fast
@@ -51,12 +52,15 @@ export function sortLikeMongo(docs, sort) {
   });
 }
 
-function runner(Model, filter, { select, sort, populate }) {
+function runner(Model, filter, { select, sort, populate, batchSize, packed }) {
   return (extra) => {
+    if (packed) return packedFind(Model, extra ? { $and: [filter, extra] } : filter,
+      { select, sort, populate, batchSize });
     let q = Model.find(extra ? { $and: [filter, extra] } : filter);
     if (select) q = q.select(select);
     if (populate) q = q.populate(populate);
     if (sort) q = q.sort(sort);
+    if (batchSize) q = q.batchSize(batchSize);
     return q.lean();
   };
 }

@@ -1,0 +1,669 @@
+{
+  "capturedAt": "2026-12-09T10:35:32.610Z",
+  "mode": "Configured database treated as production; collection/index metadata only; no document read, profiling or DDL",
+  "collections": [
+    {
+      "collection": "paymenthistories",
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": true,
+          "partial": false
+        },
+        {
+          "name": "paymentMethod_1_isCollected_1_lastCollectedAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "isCollected": 1,
+            "lastCollectedAt": -1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "paymentDate_-1",
+          "key": {
+            "paymentDate": -1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "paymentMethod_1_isPhonePeCollected_1_lastCollectedAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "isPhonePeCollected": 1,
+            "lastCollectedAt": -1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "membershipId_1",
+          "key": {
+            "membershipId": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "paymentMethod_1_isCollected_1_createdAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "isCollected": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "paymentMethod_1_lastCollectedAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "lastCollectedAt": -1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "createdAt_-1",
+          "key": {
+            "createdAt": -1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "paymentMethod_1_isPhonePeCollected_1_createdAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "isPhonePeCollected": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "bookingId_1",
+          "key": {
+            "bookingId": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "handoverId_1",
+          "key": {
+            "handoverId": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "isCollected_1",
+          "key": {
+            "isCollected": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "paymentMethod_1_createdAt_-1",
+          "key": {
+            "paymentMethod": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "isPhonePeCollected_1",
+          "key": {
+            "isPhonePeCollected": 1
+          },
+          "unique": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "bookings",
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": true,
+          "partial": false
+        },
+        {
+          "name": "company_1_mobileNumber_1",
+          "key": {
+            "company": 1,
+            "mobileNumber": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "expiresAt_1",
+          "key": {
+            "expiresAt": 1
+          },
+          "unique": false,
+          "partial": false,
+          "expireAfterSeconds": 0
+        },
+        {
+          "name": "bookingCode_1",
+          "key": {
+            "bookingCode": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1_toDate_1_status_1",
+          "key": {
+            "isDeleted": 1,
+            "toDate": 1,
+            "status": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleId_1_status_1",
+          "key": {
+            "vehicleId": 1,
+            "status": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "holdExpiresAt_1",
+          "key": {
+            "holdExpiresAt": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_vehicleId_1",
+          "key": {
+            "company": 1,
+            "vehicleId": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "mobileNumber_1_isDeleted_1_createdAt_-1",
+          "key": {
+            "mobileNumber": 1,
+            "isDeleted": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1",
+          "key": {
+            "isDeleted": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_lead_1",
+          "key": {
+            "company": 1,
+            "lead": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_status_1",
+          "key": {
+            "company": 1,
+            "status": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_fromDate_1",
+          "key": {
+            "company": 1,
+            "fromDate": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "bookingSource_1",
+          "key": {
+            "bookingSource": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "lead_1",
+          "key": {
+            "lead": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_toDate_1",
+          "key": {
+            "company": 1,
+            "toDate": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "mobileNumber_1_status_1",
+          "key": {
+            "mobileNumber": 1,
+            "status": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "mobileNumber_1_createdAt_-1",
+          "key": {
+            "mobileNumber": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleId_1_status_1_fromDate_1_toDate_1_isDeleted_1",
+          "key": {
+            "vehicleId": 1,
+            "status": 1,
+            "fromDate": 1,
+            "toDate": 1,
+            "isDeleted": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "handoverOtp.status_1",
+          "key": {
+            "handoverOtp.status": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "bookingId_1",
+          "key": {
+            "bookingId": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "perf_bookings_vehicle_conflict",
+          "key": {
+            "vehicleId": 1,
+            "status": 1,
+            "isDeleted": 1,
+            "fromDate": 1,
+            "toDate": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "bookedByCustomerId_1",
+          "key": {
+            "bookedByCustomerId": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "bookedByCustomerId_1_isDeleted_1_createdAt_-1",
+          "key": {
+            "bookedByCustomerId": 1,
+            "isDeleted": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_bookingSource_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "bookingSource": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_vehicleId_1_status_1_fromDate_1_toDate_1",
+          "key": {
+            "company": 1,
+            "vehicleId": 1,
+            "status": 1,
+            "fromDate": 1,
+            "toDate": 1
+          },
+          "unique": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "handovers",
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": true,
+          "partial": false
+        },
+        {
+          "name": "bookingId_1",
+          "key": {
+            "bookingId": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "perf_handover_customer_status",
+          "key": {
+            "customer.mobileNumber": 1,
+            "handoverStatus": 1,
+            "isDeleted": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1_trip.dropDateTime_1",
+          "key": {
+            "isDeleted": 1,
+            "trip.dropDateTime": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1_createdAt_-1",
+          "key": {
+            "isDeleted": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1_bookingStatus_1",
+          "key": {
+            "isDeleted": 1,
+            "bookingStatus": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "bookingStatus_1",
+          "key": {
+            "bookingStatus": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1_handoverStatus_1",
+          "key": {
+            "isDeleted": 1,
+            "handoverStatus": 1
+          },
+          "unique": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "vehiclereturns",
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": true,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "handover_1",
+          "key": {
+            "handover": 1
+          },
+          "unique": true,
+          "partial": false
+        },
+        {
+          "name": "vehicle_1",
+          "key": {
+            "vehicle": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "damageCostDetails.status_1",
+          "key": {
+            "damageCostDetails.status": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "vehicle_1_createdAt_-1",
+          "key": {
+            "vehicle": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "settlementDetails.status_1",
+          "key": {
+            "settlementDetails.status": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "settlementDetails.finalBalance_1",
+          "key": {
+            "settlementDetails.finalBalance": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_createdAt_-1",
+          "key": {
+            "company": 1,
+            "createdAt": -1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "customerName_1",
+          "key": {
+            "customerName": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "vehicleCategory_1",
+          "key": {
+            "vehicleCategory": 1
+          },
+          "unique": false,
+          "partial": false
+        }
+      ]
+    },
+    {
+      "collection": "vehicles",
+      "indexes": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": true,
+          "partial": false
+        },
+        {
+          "name": "company_1",
+          "key": {
+            "company": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "status_1",
+          "key": {
+            "status": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1",
+          "key": {
+            "isDeleted": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "company_1_vehicleNumber_1",
+          "key": {
+            "company": 1,
+            "vehicleNumber": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1_isPublic_1_status_1",
+          "key": {
+            "isDeleted": 1,
+            "isPublic": 1,
+            "status": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "isDeleted_1_status_1",
+          "key": {
+            "isDeleted": 1,
+            "status": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "isPublic_1",
+          "key": {
+            "isPublic": 1
+          },
+          "unique": false,
+          "partial": false
+        },
+        {
+          "name": "category_1",
+          "key": {
+            "category": 1
+          },
+          "unique": false,
+          "partial": false
+        }
+      ]
+    }
+  ],
+  "status": "completed"
+}
