@@ -3,6 +3,8 @@ import express from "express";
 import protect from "../middlewares/auth.middleware.js";
 import requirePermission from "../middlewares/requirePermission.middleware.js";
 import { PERMISSIONS } from "../config/rbacPermissions.js";
+import { getCancelledBookings } from "../controllers/cancelledBookings.controller.js";
+import { cacheResponse } from "../realtime/responseCache.js";
 import {
   getBookingById,
   getBookingVehicles,
@@ -13,6 +15,7 @@ import {
 } from "../controllers/bookingController.js";
 
 const router = express.Router();
+router.get("/cancelled", protect, requirePermission(PERMISSIONS.bookings.view), cacheResponse({ maxAgeMs: 30_000 }), getCancelledBookings);
 router.get("/vehicles", protect, requirePermission(PERMISSIONS.bookings.create), getBookingVehicles);
 
 router.get("/drivers", protect, requirePermission(PERMISSIONS.bookings.view), getDrivers);
