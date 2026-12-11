@@ -58,6 +58,7 @@ export async function createRefundRequest({ booking, actor, details, session }) 
     refundSource: details.source === "Manual" ? "manual" : "cancellation",
     refundType: ["phonepe", "gpay"].includes(details.method) ? "upi" : details.method,
     upiId: details.customerUpiId || "",
+    customerQrUpiId: details.customerUpiId || "",
     accountDetails: details.accountDetails || {
       accountNumber: "",
       ifscCode: "",

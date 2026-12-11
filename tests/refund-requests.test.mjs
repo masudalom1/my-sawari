@@ -11,9 +11,11 @@ let ctx;
 let api;
 let models;
 let vehicleId;
+let imageBytes;
 let bookingSequence = 0;
 
 before(async () => {
+  imageBytes = await (await import("sharp")).default({ create: { width: 2, height: 2, channels: 3, background: "white" } }).jpeg().toBuffer();
   ctx = await startTestApp();
   const { token } = await createUserAndLogin(ctx.base);
   api = client(ctx.base, token);
@@ -432,7 +434,7 @@ test("manual requests reserve booking balance and record one completed refund", 
   assert.equal(reusedCustomerEvidence.status, 400);
   assert.equal(
     (await models.RefundRequest.findById(nextRequestId).lean()).status,
-    "Approved",
+    "approved",
   );
   assert.equal(
     await models.PaymentHistory.countDocuments({
@@ -463,7 +465,7 @@ test("manual requests reserve booking balance and record one completed refund", 
   assert.equal(completed.json.data.utr, completedPayload.utr);
   assert.equal(
     completed.json.data.completionProofImageUrl,
-    completedPayload.completionProofImageUrl,
+    `/refund-requests/${nextRequestId}/attachments/completion`,
   );
   assert.equal(completionRetry.status, 200);
   assert.equal(
@@ -539,7 +541,7 @@ test("completion resolves an archived cancelled booking without changing its his
   assert.equal(retry.status, 200, retry.json.message);
   assert.equal([completed, retry].filter(response => response.json.replayed).length, 1);
   const saved = await models.RefundRequest.findById(id).lean();
-  assert.equal(saved.status, "Refunded");
+  assert.equal(saved.status, "refunded");
   assert.equal(saved.amount, 700);
   assert.equal(saved.method, "phonepe");
   assert.equal(saved.completionProofImageUrl, payload.completionProofImageUrl);
@@ -667,7 +669,7 @@ test("completion authorizes the refund independently of the linked booking's com
   const completed = await staffApi("PATCH", `/refund-requests/${id}/refunded`, payload);
   assert.equal(completed.status, 200, completed.json.message);
   const saved = await models.RefundRequest.findById(id).lean();
-  assert.equal(saved.status, "Refunded");
+  assert.equal(saved.status, "refunded");
   assert.equal(String(saved.refundedBy), String(staffUser._id));
   assert.equal(String(saved.company), String(before.company));
   const ledger = await models.PaymentHistory.find({ refundRequestId: id }).lean();
@@ -733,7 +735,7 @@ test("rejection records its stage and leaves a cancelled booking cancelled", asy
   const savedRequest = await models.RefundRequest.findById(requestId).lean();
   assert.equal(savedBooking.status, "cancelled");
   assert.equal(savedBooking.cancellationReason, "Customer changed plans");
-  assert.equal(savedRequest.status, "Rejected");
+  assert.equal(savedRequest.status, "rejected");
   assert.equal(savedRequest.rejectionReason, rejectionReason);
   assert.equal(String(savedRequest.rejectedBy), String(booking.createdBy));
   assert.ok(savedRequest.rejectedAt instanceof Date);
@@ -810,7 +812,7 @@ test("refund completion requires proof but does not require a transaction refere
   assert.equal(missingProof.status, 400);
   assert.equal(
     (await models.RefundRequest.findById(requestId).lean()).status,
-    "Approved",
+    "approved",
   );
 
   const completed = await api(
@@ -826,7 +828,7 @@ test("refund completion requires proof but does not require a transaction refere
   assert.equal(completed.json.data.utr, "");
   assert.equal(
     completed.json.data.completionProofImageUrl,
-    "https://images.example.test/proof-without-utr.png",
+    `/refund-requests/${requestId}/attachments/completion`,
   );
   assert.equal(
     await models.PaymentHistory.countDocuments({
@@ -905,7 +907,7 @@ test("failed refund ledger writes leave the request approved", async () => {
 
   assert.equal(response.status, 500);
   const saved = await models.RefundRequest.findById(request.json.data._id).lean();
-  assert.equal(saved.status, "Approved");
+  assert.equal(saved.status, "approved");
   assert.deepEqual(saved, beforeCompletion);
   assert.equal(
     await models.PaymentHistory.countDocuments({
@@ -1284,7 +1286,7 @@ test("proof downloads and uploads enforce view, action, and tenant permissions",
   assert.equal((await restricted("PATCH", `${path}/approve`)).status, 403);
   assert.equal((await restricted("POST", "/refund-requests/attachments", new FormData())).status, 403);
   const body = new FormData();
-  body.append("image", new Blob([Buffer.from([255, 216, 255])], { type: "image/jpeg" }), "proof.jpg");
+  body.append("image", new Blob([imageBytes], { type: "image/jpeg" }), "proof.jpg");
   const uploaded = await api("POST", "/refund-requests/attachments", body);
   assert.equal(uploaded.status, 201, uploaded.json.message);
   const options = ctx.cloudinary.uploadOptions.at(-1);
@@ -1299,4 +1301,292 @@ test("proof downloads and uploads enforce view, action, and tenant permissions",
   const noUpload = await restricted("GET", path);
   assert.deepEqual(noUpload.json.data.allowedActions, { approve: false, reject: true, refund: false });
   assert.equal((await restricted("PATCH", `${path}/refunded`, { completionProofImageUrl: "https://images.example.test/proof.png" })).status, 403);
+});
+
+
+test("schema image uploads persist real metadata, display all image kinds and complete one refund", async () => {
+  const booking = await createBooking();
+  const upload = async name => {
+    const body = new FormData();
+    body.append("image", new Blob([imageBytes], { type: "image/jpeg" }), name);
+    const result = await api("POST", "/refund-requests/attachments", body);
+    assert.equal(result.status, 201, result.json.message);
+    assert.equal(result.json.image.originalName, name);
+    assert.equal(result.json.image.mimeType, "image/jpeg");
+    assert.equal(result.json.image.size, imageBytes.length);
+    assert.ok(result.json.image.uploadedAt);
+    assert.equal(result.json.image.uploadedBy, String(booking.createdBy));
+    return result.json.image;
+  };
+  const customerQrImage = await upload("customer-qr.jpg"), refundImage = await upload("supporting.jpg");
+  const payload = { idempotencyKey: "schema-refund-images-0001", bookingId: String(booking._id),
+    customerMobile: booking.mobileNumber, amount: 50, method: "gpay", reason: "Image schema test",
+    customerUpiId: "customer@bank", customerQrImage, refundImage };
+  const forged = await api("POST", "/refund-requests", { ...payload,
+    customerQrImage: { ...customerQrImage, uploadedByName: "Forged name" } });
+  assert.equal(forged.status, 400);
+  const created = await api("POST", "/refund-requests", payload);
+  assert.equal(created.status, 201, created.json.message);
+  const id = created.json.data._id, path = `/refund-requests/${id}`;
+  const stored = await models.RefundRequest.findById(id).lean();
+  for (const [field, original] of [["customerQrImage", customerQrImage], ["refundImage", refundImage]]) {
+    assert.equal(stored[field].url, original.url);
+    assert.equal(stored[field].publicId, original.publicId);
+    assert.equal(String(stored[field].uploadedBy), original.uploadedBy);
+    assert.equal(stored[field].uploadedAt.toISOString(), original.uploadedAt);
+    assert.equal(stored[field].uploadToken, undefined);
+  }
+  assert.equal(stored.customerQrUpiId, "customer@bank");
+  assert.equal(created.json.data.customerQrImage.url, `${path}/attachments/customer`);
+  assert.equal(created.json.data.refundImage.url, `${path}/attachments/refund`);
+  assert.equal(JSON.stringify(created.json).includes("res.cloudinary.com"), false);
+  assert.equal((await api("PATCH", `${path}/approve`)).status, 200);
+  const duplicateProof = await api("PATCH", `${path}/refunded`, { refundProof: customerQrImage });
+  assert.equal(duplicateProof.status, 400);
+  const refundProof = await upload("completed-refund.jpg");
+  const completed = await api("PATCH", `${path}/refunded`, { refundProof, utr: "SCHEMA-REF-001" });
+  assert.equal(completed.status, 200, completed.json.message);
+  assert.equal(completed.json.data.refundProof.url, `${path}/attachments/completion`);
+  assert.equal((await models.RefundRequest.findById(id).lean()).refundProof.publicId, refundProof.publicId);
+  assert.equal((await api("PATCH", `${path}/refunded`, { refundProof })).status, 200);
+  assert.equal(await models.PaymentHistory.countDocuments({ refundRequestId: id, type: "refund" }), 1);
+  const axios = (await import("axios")).default, originalGet = axios.get;
+  const urls = [];
+  axios.get = async url => { urls.push(url); return { data: imageBytes, headers: { "content-type": "image/jpeg" } }; };
+  try {
+    for (const kind of ["customer", "refund", "completion"]) {
+      const image = await api("GET", `${path}/attachments/${kind}`);
+      assert.equal(image.status, 200, image.json.message);
+      assert.equal(image.headers.get("content-type"), "image/jpeg");
+    }
+    assert.ok(urls.every(url => url.includes("/authenticated/s--")));
+  } finally { axios.get = originalGet; }
+});
+
+
+test("historical schema image with its saved publicId remains readable without tenant-folder migration", async () => {
+  const request = await models.RefundRequest.collection.insertOne({ company: null, amount: 10, status: "pending",
+    customerQrImage: { url: "https://res.cloudinary.com/test-cloud/image/authenticated/v1/refunds/customer-qr.jpg",
+      publicId: "refunds/customer-qr", uploadedBy: null } });
+  const axios = (await import("axios")).default, originalGet = axios.get;
+  let called;
+  axios.get = async url => { called = url; return { data: imageBytes, headers: { "content-type": "image/jpeg" } }; };
+  try {
+    const result = await api("GET", `/refund-requests/${request.insertedId}/attachments/customer`);
+    assert.equal(result.status, 200, result.json.message);
+    assert.match(called, /authenticated\/s--/);
+    assert.match(called, /refunds\/customer-qr.jpg/);
+  } finally { axios.get = originalGet; }
+});
+
+
+test("booking cancellation saves customer QR metadata through the shared Refund schema", async () => {
+  const booking = await createBooking();
+  const body = new FormData();
+  body.append("image", new Blob([imageBytes], { type: "image/jpeg" }), "cancellation-qr.jpg");
+  const upload = await api("POST", "/refund-requests/attachments", body);
+  assert.equal(upload.status, 201, upload.json.message);
+  const cancelled = await api("PUT", `/leads/${booking._id}/cancel`, {
+    reason: "Customer cancellation with QR", refund: { amount: 50, method: "gpay",
+      customerUpiId: "customer@bank", proofImageUrl: upload.json.url, customerQrImage: upload.json.image },
+  });
+  assert.equal(cancelled.status, 200, cancelled.json.message);
+  const refund = await models.RefundRequest.findOne({ bookingId: booking._id }).lean();
+  assert.equal(refund.customerQrImage.publicId, upload.json.image.publicId);
+  assert.equal(refund.customerQrImage.originalName, "cancellation-qr.jpg");
+  assert.equal(refund.customerQrImage.uploadedAt.toISOString(), upload.json.image.uploadedAt);
+  assert.equal(String(refund.customerQrImage.uploadedBy), String(booking.createdBy));
+  assert.equal(refund.customerQrUpiId, "customer@bank");
+  const detail = await api("GET", `/refund-requests/${refund._id}`);
+  assert.equal(detail.json.data.customerQrImage.url, `/refund-requests/${refund._id}/attachments/customer`);
+  assert.equal(await models.PaymentHistory.countDocuments({ refundRequestId: refund._id, type: "refund" }), 0);
+});
+
+
+const attachImage = (id, kind, bytes = imageBytes, mime = "image/jpeg", request = api) => {
+  const body = new FormData();
+  body.append("image", new Blob([bytes], { type: mime }), "actual-image.jpg");
+  body.append("refundId", String(id)); body.append("kind", kind);
+  return request("POST", "/refund-requests/attachments", body);
+};
+
+test("record-aware image upload validates content, MIME, size, identifier and company before storage", async () => {
+  const booking = await createBooking();
+  const record = await models.RefundRequest.create({ company: booking.company, bookingId: booking._id, amount: 10 });
+  const before = ctx.cloudinary.uploads;
+  assert.equal((await attachImage(record._id, "customerQrImage", Buffer.from("MZ executable content"))).status, 400);
+  assert.equal((await attachImage(record._id, "customerQrImage", imageBytes, "image/png")).status, 400);
+  assert.equal((await attachImage(record._id, "customerQrImage", imageBytes, "application/octet-stream")).status, 400);
+  assert.equal((await attachImage(record._id, "customerQrImage", Buffer.alloc(10 * 1024 * 1024 + 1))).status, 400);
+  assert.equal((await attachImage("invalid", "refundProof")).status, 400);
+  assert.equal((await attachImage(record._id, "wrongField")).status, 400);
+  const foreign = await models.RefundRequest.create({ company: new ctx.mongoose.Types.ObjectId(), amount: 10 });
+  const login = await createUserAndLogin(ctx.base, { role: "BOOKING_EXECUTIVE", businessName: "Refund Upload Scope" });
+  const User = (await import("../src/models/user.model.js")).default;
+  const RolePermission = (await import("../src/models/rolePermission.model.js")).default;
+  await User.updateOne({ email: login.email }, { $set: { createdBy: booking.company } });
+  const policy = await RolePermission.create({ businessName: "Refund Upload Scope", role: "BOOKING_EXECUTIVE", updatedBy: booking.createdBy,
+    permissions: { "page.paymentsHistory.view": true, "page.bookings.edit": true, "page.dashboard.edit": true } });
+  const employee = client(ctx.base, login.token);
+  assert.equal((await attachImage(foreign._id, "refundProof", imageBytes, "image/jpeg", employee)).status, 404);
+  await RolePermission.updateOne({ _id: policy._id }, { $set: { permissions: {
+    "page.paymentsHistory.view": true, "page.bookings.edit": true, "page.dashboard.edit": false,
+  } } });
+  assert.equal((await attachImage(record._id, "refundProof", imageBytes, "image/jpeg", employee)).status, 403);
+  assert.equal(ctx.cloudinary.uploads, before);
+  const stored = await models.RefundRequest.findById(record._id).lean();
+  assert.equal(stored.refundImage, null); assert.equal(stored.customerQrImage, null); assert.equal(stored.refundProof, null);
+});
+
+test("record-aware uploads persist exact separate image metadata and preserve unrelated fields", async () => {
+  const booking = await createBooking();
+  const record = await models.RefundRequest.create({ company: booking.company, bookingId: booking._id, amount: 10, reason: "Preserve reason" });
+  const images = {};
+  for (const field of ["refundImage", "customerQrImage", "refundProof"]) {
+    const result = await attachImage(record._id, field);
+    assert.equal(result.status, 200, result.json.message);
+    assert.equal(result.json.data._id, String(record._id));
+    const saved = await models.RefundRequest.findById(record._id).lean();
+    assert.equal(saved.reason, "Preserve reason"); assert.equal(saved.amount, 10); assert.equal(saved.status, "pending");
+    const image = saved[field];
+    assert.equal(image.originalName, "actual-image.jpg"); assert.equal(image.size, imageBytes.length);
+    assert.equal(image.mimeType, "image/jpeg"); assert.equal(String(image.uploadedBy), String(booking.createdBy));
+    assert.ok(image.uploadedByName); assert.ok(image.uploadedAt instanceof Date);
+    assert.ok(image.url.startsWith("https://res.cloudinary.com/")); assert.ok(image.publicId);
+    for (const [other, prior] of Object.entries(images)) assert.deepEqual(saved[other], prior);
+    images[field] = image;
+  }
+  assert.equal(new Set(Object.values(images).map(image => image.publicId)).size, 3);
+  const count = await models.PaymentHistory.countDocuments({ refundRequestId: record._id });
+  assert.equal(count, 0, "saving image metadata does not record a financial transaction");
+  const approved = await api("PATCH", `/refund-requests/${record._id}/approve`);
+  assert.equal(approved.status, 200);
+  const after = await models.RefundRequest.findById(record._id).lean();
+  for (const field of Object.keys(images)) assert.deepEqual(after[field], images[field]);
+});
+
+test("concurrent image replacements preserve the active image and remove only the losing new upload", async () => {
+  const booking = await createBooking();
+  const record = await models.RefundRequest.create({ company: booking.company, bookingId: booking._id, amount: 10 });
+  assert.equal((await attachImage(record._id, "customerQrImage")).status, 200);
+  const prior = (await models.RefundRequest.findById(record._id).lean()).customerQrImage;
+  const original = models.RefundRequest.findOneAndUpdate;
+  const barrier = [];
+  models.RefundRequest.findOneAndUpdate = function (...args) {
+    const query = original.apply(this, args), lean = query.lean.bind(query);
+    query.lean = async () => { await new Promise(resolve => { barrier.push(resolve); if (barrier.length === 2) barrier.forEach(done => done()); }); return lean(); };
+    return query;
+  };
+  let results;
+  try { results = await Promise.all([attachImage(record._id, "customerQrImage"), attachImage(record._id, "customerQrImage")]); }
+  finally { models.RefundRequest.findOneAndUpdate = original; }
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
+  const active = (await models.RefundRequest.findById(record._id).lean()).customerQrImage;
+  assert.ok(!ctx.cloudinary.destroyed.includes(active.publicId));
+  assert.ok(!ctx.cloudinary.destroyed.includes(prior.publicId));
+  assert.ok(ctx.cloudinary.destroyed.length > 0);
+});
+
+test("failed image persistence retains old image and exposes the unused new upload to recoverable cleanup", async () => {
+  const booking = await createBooking();
+  const record = await models.RefundRequest.create({ company: booking.company, bookingId: booking._id, amount: 10 });
+  assert.equal((await attachImage(record._id, "refundImage")).status, 200);
+  const prior = (await models.RefundRequest.findById(record._id).lean()).refundImage;
+  const original = models.RefundRequest.findOneAndUpdate;
+  models.RefundRequest.findOneAndUpdate = () => { throw new Error("Test-only failed image save"); };
+  try { assert.equal((await attachImage(record._id, "refundImage")).status, 500); }
+  finally { models.RefundRequest.findOneAndUpdate = original; }
+  const unusedId = ctx.cloudinary.uploadedPublicIds.at(-1);
+  assert.ok(ctx.cloudinary.uploadOptions.at(-1).tags.includes("sawari_refund_pending"));
+  assert.deepEqual((await models.RefundRequest.findById(record._id).lean()).refundImage, prior);
+  const cloudinary = (await import("../src/config/cloudinary.js")).default;
+  const originalResources = cloudinary.api.resources_by_tag;
+  const old = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+  const freshId = unusedId + "-recent";
+  const urlOnlyId = unusedId + "-url-only";
+  const urlOnly = `https://res.cloudinary.com/test-cloud/image/authenticated/${urlOnlyId}.jpg`;
+  await models.RefundRequest.create({ company: booking.company, amount: 10, refundProof: { url: urlOnly } });
+  cloudinary.api.resources_by_tag = async () => ({ resources: [
+    { public_id: unusedId, created_at: old }, { public_id: prior.publicId, created_at: old },
+    { public_id: freshId, created_at: new Date().toISOString() },
+    { public_id: urlOnlyId, secure_url: urlOnly, created_at: old },
+  ] });
+  try { await (await import("../src/services/refundImages.js")).cleanupPendingRefundImages(); }
+  finally { cloudinary.api.resources_by_tag = originalResources; }
+  assert.ok(ctx.cloudinary.destroyed.includes(unusedId));
+  assert.ok(!ctx.cloudinary.destroyed.includes(prior.publicId));
+  assert.ok(!ctx.cloudinary.destroyed.includes(freshId));
+  assert.ok(!ctx.cloudinary.destroyed.includes(urlOnlyId));
+});
+
+
+test("staged upload receipts expire before cleanup can retire an unused storage object", async () => {
+  const { uploadedRefundImage, readRefundImage } = await import("../src/services/refundImages.js");
+  const user = { _id: new ctx.mongoose.Types.ObjectId(), fullName: "Actual test employee" };
+  const image = uploadedRefundImage({ path: "https://res.cloudinary.com/test-cloud/image/authenticated/staged.jpg",
+    filename: `my-sawari/refunds/${user._id}/staged`, originalname: "staged.jpg", mimetype: "image/jpeg", size: imageBytes.length }, user);
+  assert.equal(readRefundImage(image, user).uploadedByName, user.fullName);
+  const clock = Date.now;
+  try {
+    Date.now = () => clock() + 31 * 60 * 1000;
+    assert.throws(() => readRefundImage(image, user), /Upload this refund image again/);
+  } finally { Date.now = clock; }
+});
+
+
+test("protected thumbnail derivatives load only on attachment reads and preserve original saved image metadata", async () => {
+  const booking = await createBooking();
+  const refund = await models.RefundRequest.create({ company: booking.company, bookingId: booking._id, amount: 10 });
+  const result = await attachImage(refund._id, "customerQrImage");
+  assert.equal(result.status, 200, result.json.message);
+  const before = await models.RefundRequest.findById(refund._id).lean();
+  const axios = (await import("axios")).default, originalGet = axios.get;
+  const downloads = [];
+  axios.get = async url => { downloads.push(url); return { data: imageBytes, headers: { "content-type": "image/jpeg" } }; };
+  try {
+    const list = await api("GET", "/refund-requests");
+    assert.equal(list.status, 200); assert.equal(downloads.length, 0);
+    const path = `/refund-requests/${refund._id}/attachments/customer`;
+    assert.equal((await client(ctx.base)("GET", `${path}?variant=thumbnail`)).status, 401);
+    const thumbnail = await api("GET", `${path}?variant=thumbnail`);
+    assert.equal(thumbnail.status, 200);
+    assert.match(thumbnail.headers.get("cache-control"), /private, no-store/);
+    assert.match(downloads[0], /c_limit/); assert.match(downloads[0], /h_240/); assert.match(downloads[0], /w_240/);
+    assert.match(downloads[0], /authenticated\/s--/);
+    assert.equal((await api("GET", path)).status, 200);
+    assert.doesNotMatch(downloads[1], /w_240|h_240/);
+    assert.equal((await api("GET", `${path}?variant=anything`)).status, 400);
+    const detail = await api("GET", `/refund-requests/${refund._id}`);
+    assert.equal(detail.json.data.customerQrImage.url, path);
+    assert.equal(detail.json.data.customerQrImage.uploadedByName, before.customerQrImage.uploadedByName);
+    assert.equal(detail.json.data.canUploadImages, true);
+    assert.deepEqual(await models.RefundRequest.findById(refund._id).lean(), before);
+  } finally { axios.get = originalGet; }
+});
+
+test("persisted refund proof and transaction reference survive reload, completion and concurrent replay", async () => {
+  const booking = await createBooking();
+  const refund = await models.RefundRequest.create({ company: booking.company, bookingId: booking._id,
+    amount: 50, status: "pending", refundType: "upi", refundSource: "manual", source: "Manual", method: "gpay",
+    transactionReference: "EXISTING-TRANSFER-123", statusHistory: [{ status: "pending", by: booking.createdBy, byName: "Original requester" }] });
+  assert.equal((await api("PATCH", `/refund-requests/${refund._id}/approve`)).status, 200);
+  assert.equal((await models.RefundRequest.findById(refund._id).lean()).status, "approved");
+  assert.equal((await attachImage(refund._id, "refundProof")).status, 200);
+  const before = await models.RefundRequest.findById(refund._id).lean();
+  assert.equal(before.status, "approved");
+  assert.equal(await models.PaymentHistory.countDocuments({ refundRequestId: refund._id }), 0);
+  for (let i = 0; i < 2; i++) {
+    const reloaded = await api("GET", `/refund-requests/${refund._id}`);
+    assert.equal(reloaded.json.data.refundProof.originalName, "actual-image.jpg");
+    assert.equal(reloaded.json.data.transactionReference, "EXISTING-TRANSFER-123");
+  }
+  const results = await Promise.all([1, 2].map(() => api("PATCH", `/refund-requests/${refund._id}/refunded`, {})));
+  assert.ok(results.every(result => result.status === 200), JSON.stringify(results.map(result => result.json)));
+  const after = await models.RefundRequest.findById(refund._id).lean();
+  assert.equal(after.status, "refunded"); assert.equal(after.transactionReference, "EXISTING-TRANSFER-123");
+  for (const field of ["amount", "refundType", "refundSource", "approvedAt", "approvedBy", "refundProof", "customerQrImage", "refundImage"])
+    assert.deepEqual(after[field], before[field], field);
+  assert.deepEqual(after.statusHistory.slice(0, -1), before.statusHistory);
+  assert.equal(after.statusHistory.at(-1).status, "refunded");
+  assert.equal(await models.PaymentHistory.countDocuments({ refundRequestId: refund._id, type: "refund" }), 1);
 });

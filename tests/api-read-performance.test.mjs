@@ -74,7 +74,7 @@ test("CORS caches verified preflight policy and retains origin, credential and a
   assert.equal(valid.status, 204);
   assert.equal(valid.headers.get("access-control-allow-origin"), "http://localhost:3000");
   assert.equal(valid.headers.get("access-control-allow-credentials"), "true");
-  assert.equal(valid.headers.get("access-control-max-age"), "600");
+  assert.equal(valid.headers.get("access-control-max-age"), "7200");
   const denied = await fetch(`${ctx.base}/activity-logs`, { method: "OPTIONS", headers: { Origin: "https://untrusted.invalid", "Access-Control-Request-Method": "GET" } });
   assert.equal(denied.status, 403);
   assert.equal(denied.headers.get("access-control-allow-origin"), null);

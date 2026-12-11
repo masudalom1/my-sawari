@@ -69,6 +69,7 @@ const ALL_TOPICS = [
 ];
 // Expenses have no company field; scoped API writes signal their own topic.
 const RESYNC_TOPICS = [...new Set([...ALL_TOPICS, "expenses", "permissions"])];
+const BROWSER_RESYNC_TOPICS = RESYNC_TOPICS.filter((topic) => topic !== "permissions");
 const SERVER_ONLY_TOPICS = new Set(["users"]);
 const PERMISSION_USER_FIELDS = new Set([
   "accountStatus",
@@ -381,7 +382,14 @@ async function runChangeStream() {
   retryMs = RETRY_MIN_MS;
   console.log("[realtime] change stream active");
   // Anything written while the stream was down was not seen: refresh all.
-  if (wasInactive) markChanged(RESYNC_TOPICS);
+  // Server caches (including auth/permission entries) are dropped in full.
+  // Browsers are told to re-read data but not that access changed: their
+  // "permissions" handler replaces the open page with the access check, and
+  // their permission profile already revalidates on its own bounded schedule.
+  if (wasInactive) {
+    invalidate(RESYNC_TOPICS);
+    scheduleEmit(BROWSER_RESYNC_TOPICS, null);
+  }
   if (first) {
     await publishChange(first);
   }

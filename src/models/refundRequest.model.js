@@ -1,7 +1,23 @@
 import mongoose from "mongoose";
 
+// Shared Refund image contract; legacy URL fields remain readable.
+const refundImageSchema = new mongoose.Schema({
+  url: { type: String, default: "" },
+  publicId: { type: String, default: "" },
+  originalName: { type: String, default: "" },
+  mimeType: { type: String, default: "" },
+  size: { type: Number, default: 0 },
+  uploadedAt: { type: Date },
+  uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+  uploadedByName: { type: String, default: "" },
+}, { _id: false });
+
 const refundSchema = new mongoose.Schema(
   {
+    refundImage: { type: refundImageSchema, default: null },
+    customerQrImage: { type: refundImageSchema, default: null },
+    refundProof: { type: refundImageSchema, default: null },
+    customerQrUpiId: { type: String, trim: true, default: "" },
     customerId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Customer",

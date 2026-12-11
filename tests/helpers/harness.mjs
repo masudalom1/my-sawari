@@ -129,6 +129,7 @@ export async function mockCloudinary() {
   cloudinary.uploader.upload_stream = (opts, callback) =>
     new Writable({
       write(chunk, encoding, next) {
+        this.testBytes = (this.testBytes || 0) + chunk.length;
         next();
       },
       final(next) {
@@ -137,12 +138,13 @@ export async function mockCloudinary() {
           return callback(new Error("Cloudinary upload failed (mock)"));
         state.uploads += 1;
         state.uploadOptions.push(opts);
-        const isExpense = opts.folder?.startsWith("my-sawari/expenses/");
+        const isExpense = opts.folder?.startsWith("my-sawari/expenses/") || opts.folder?.startsWith("my-sawari/refunds/");
         const id = (isExpense ? `${opts.folder}/` : "") + (opts.public_id || `mock-${state.uploads}`);
         state.uploadedPublicIds.push(id);
         callback(undefined, {
           secure_url: `https://res.cloudinary.com/test-cloud/image/${isExpense ? opts.type || "upload" : "upload"}/${id}.jpg`,
           public_id: id,
+          bytes: this.testBytes,
         });
       },
     });

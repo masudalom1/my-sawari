@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { readRefundImage } from "../services/refundImages.js";
 import { createHash } from "node:crypto";
 import ApiError from "../utils/ApiError.js";
 import Membership from "../models/membership.model.js";
@@ -4394,6 +4395,7 @@ export const cancelBooking = async (req, res, next) => {
     }
 
     input = normalizeCancellationInput(req.body || {});
+    if (input.refund) input.refund.customerQrImage = readRefundImage(req.body?.refund?.customerQrImage, req.user);
     const { reason, refund } = input;
     let result;
     session = await mongoose.startSession();
@@ -4453,6 +4455,7 @@ export const cancelBooking = async (req, res, next) => {
             method: refund.method,
             customerUpiId: refund.customerUpiId,
             proofImageUrl: refund.proofImageUrl,
+            customerQrImage: refund.customerQrImage,
             reason,
           },
         });

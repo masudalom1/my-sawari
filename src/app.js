@@ -46,7 +46,10 @@ app.use(
     credentials: true,
     // Cache only the existing allowlisted preflight policy; authorization and
     // token verification still run independently on every actual API request.
-    maxAge: 600,
+    // Browsers cache a preflight per exact URL; 2 h is Chrome's maximum, so a
+    // page revisited after 10+ minutes no longer pays an extra round trip
+    // (~0.3 s from India) before each API call.
+    maxAge: 7200,
   }),
 );
 

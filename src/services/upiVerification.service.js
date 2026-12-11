@@ -138,8 +138,7 @@ export function parseUpiQuery(query = {}) {
 
 const verificationDisplay = (row) => {
   const status = row.verified ? "verified" : row.verifiedAmount > 0 && row.remainingAmount > 0 ? "partially_verified" : row.verificationStatus === "failed" ? "failed" : "pending";
-  return { ...row, status, displayStatus: status === "verified" ?
-    row.source === "customer_app" && row.verificationStatus === "verified" ? "Auto Verified" : "Verified" :
+  return { ...row, status, displayStatus: status === "verified" ? "Verified" :
     status === "partially_verified" ? "Partially Verified" : status === "failed" ? "Failed" : "Pending" };
 };
 
@@ -159,9 +158,14 @@ export function upiPaymentRow(payment) {
   const gatewayRecorded = method === "razorpay" && payment.source === "customer_app";
   const savedVerified = payment.verificationStatus === "verified";
   const savedAutoVerified = payment.source === "customer_app" && savedVerified;
-  const hasStaffVerification = audit.some(entry => UPI_CHANNELS.includes(normalizePaymentMethod(entry?.channel)) && paise(entry?.amount) > 0 &&
-    ((staffId(entry.verification?.verifiedBy) && optionalDate(entry.verification?.verifiedAt)) ||
-     (staffId(entry.collectedBy) && optionalDate(entry.collectedAt))));
+  // A collection actor/time proves recording, not verification. New Verify
+  // events carry explicit proof; legacy events need a saved verification state.
+  const recordedVerification = savedVerified || payment.verificationStatus === "partially_verified";
+  const explicitVerification = entry => staffId(entry?.verification?.verifiedBy) && optionalDate(entry?.verification?.verifiedAt);
+  const verificationEvidence = entry => explicitVerification(entry) || recordedVerification &&
+    staffId(entry?.collectedBy) && optionalDate(entry?.collectedAt);
+  const hasStaffVerification = audit.some(entry => UPI_CHANNELS.includes(normalizePaymentMethod(entry?.channel)) &&
+    paise(entry?.amount) > 0 && verificationEvidence(entry));
   // Keep a legitimate manual partial audit authoritative over a stale full
   // flag. Otherwise the saved verified status needs no optional staff metadata.
   const useSavedStatus = savedVerified && (savedAutoVerified || !hasStaffVerification) &&
@@ -186,15 +190,11 @@ export function upiPaymentRow(payment) {
     else {
       sums[channel] += amount;
       if (UPI_CHANNELS.includes(channel)) {
-        if (useSavedStatus && !((staffId(entry.verification?.verifiedBy) && optionalDate(entry.verification?.verifiedAt)) ||
-            (staffId(entry.collectedBy) && optionalDate(entry.collectedAt)))) {
+        if (useSavedStatus && !verificationEvidence(entry)) {
           verifiedAudit.push({ ...entry, collectedBy: savedAutoVerified ? null : entry.collectedBy,
             collectedByName: savedAutoVerified ? "Customer App" : optionalText(entry.collectedByName),
             collectedAt: optionalDate(entry.collectedAt), verificationSource: savedAutoVerified ? "customer_app" : "staff" });
-        } else if (
-          (staffId(entry.verification?.verifiedBy) && optionalDate(entry.verification?.verifiedAt)) ||
-          (staffId(entry.collectedBy) && optionalDate(entry.collectedAt))
-        ) {
+        } else if (verificationEvidence(entry)) {
           verifiedSums[channel] += amount;
           verifiedAudit.push(staffId(entry.verification?.verifiedBy) && optionalDate(entry.verification?.verifiedAt)
             ? { ...entry, recordedByName: entry.collectedByName, recordedAt: entry.collectedAt,
@@ -204,9 +204,11 @@ export function upiPaymentRow(payment) {
         } else {
           collectionEvidence.push({ ...entry, channel });
           reasons.push(
-            gatewayRecorded && channel === "razorpay"
-              ? "Customer App payment is not marked verified in payment history; review the saved verification status."
-              : "UPI verification audit is missing its staff member or timestamp; reconciliation is required.",
+            !recordedVerification && staffId(entry.collectedBy) && optionalDate(entry.collectedAt)
+              ? "Collection is recorded but payment verification is still pending."
+              : gatewayRecorded && channel === "razorpay"
+                ? "Customer App payment is not marked verified in payment history; review the saved verification status."
+                : "UPI verification audit is missing its staff member or timestamp; reconciliation is required.",
           );
         }
       }
@@ -345,6 +347,7 @@ export function upiPaymentRow(payment) {
   // that existing entry can fill the audit without recording its money again.
   const financialReasons = reviewReasons.filter(reason => ![
     "UPI verification audit is missing its staff member or timestamp; reconciliation is required.",
+    "Collection is recorded but payment verification is still pending.",
     "Customer App payment is not marked verified in payment history; review the saved verification status.",
     "Recorded collection is not proof of staff verification; the UPI audit needs reconciliation.",
   ].includes(reason));
@@ -1306,6 +1309,7 @@ export async function verifyUpi(user, id, body = {}) {
           collectedBy: user._id,
           collectedByName: name,
           collectedAt: now,
+          verification: { verifiedBy: user._id, verifiedByName: name, verifiedAt: now, note: optionalText(note) },
           note: note.trim(),
           ...(hasAdjustment ? { adjustment } : {}),
         },

@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { readRefundImage, storeRefundImage, removeUnusedRefundImage } from "../services/refundImages.js";
 import ApiError from "../utils/ApiError.js";
 import Booking from "../models/booking.model.js";
 import Handover from "../models/handover.model.js";
@@ -252,14 +253,17 @@ export const getRefundRequest = async (req, res, next) => {
 export const getRefundAttachment = async (req, res, next) => {
   try {
     requireObjectId(req.params.id, "refund request id");
-    const fields = { customer: "proofImageUrl", completion: "completionProofImageUrl" };
+    const thumbnail = req.query.variant === "thumbnail";
+    if (req.query.variant !== undefined && !thumbnail) throw new ApiError(400, "Invalid image variant.");
+    const fields = { customer: "customerQrImage", completion: "refundProof", refund: "refundImage" };
     const field = fields[req.params.kind];
     if (!field) throw new ApiError(404, "Attachment not found.");
     const request = await RefundRequest.findById(req.params.id)
-      .select("company proofImageUrl completionProofImageUrl").lean();
-    if (!request?.[field]) throw new ApiError(404, "Attachment not found.");
+      .select("company customerQrImage refundImage refundProof proofImageUrl completionProofImageUrl").lean();
+    const storedUrl = request?.[field]?.url || (req.params.kind === "customer" ? request?.proofImageUrl : req.params.kind === "completion" ? request?.completionProofImageUrl : "");
+    if (!storedUrl) throw new ApiError(404, "Attachment not found.");
     let url;
-    try { url = new URL(request[field]); }
+    try { url = new URL(storedUrl); }
     catch { throw new ApiError(422, "Invalid legacy attachment reference."); }
     const cloudName = cloudinary.config().cloud_name;
     const prefix = `/${cloudName}/image/`;
@@ -272,16 +276,26 @@ export const getRefundAttachment = async (req, res, next) => {
       throw new ApiError(422, "Unsupported attachment storage type.");
     }
     let downloadUrl = url.href;
+    if (segments[0]?.startsWith("s--")) segments.shift();
+    if (/^v\d+$/.test(segments[0])) segments.shift();
+    const publicId = segments.join("/");
     if (delivery === "authenticated") {
-      if (segments[0]?.startsWith("s--")) segments.shift();
-      if (/^v\d+$/.test(segments[0])) segments.shift();
-      const publicId = segments.join("/");
       const storedCompany = request.company || publicId.split("/")[2];
       const tenantFolder = `my-sawari/refunds/${storedCompany}/`;
-      if (!mongoose.isObjectIdOrHexString(storedCompany) || !publicId.startsWith(tenantFolder) || !/^[A-Za-z0-9_-]+\.(png|jpe?g|webp)$/i.test(publicId.slice(tenantFolder.length))) {
+      // Shared-schema images can predate the dashboard's tenant folder.
+      // Their saved publicId must match the URL in our own Cloudinary account.
+      const metadataId = request[field]?.publicId;
+      const schemaReference = typeof metadataId === "string" &&
+        /^[A-Za-z0-9_/-]+$/.test(metadataId) && !metadataId.split("/").includes("..") &&
+        publicId.replace(/\.(png|jpe?g|webp)$/i, "") === metadataId;
+      if (!schemaReference && (!mongoose.isObjectIdOrHexString(storedCompany) || !publicId.startsWith(tenantFolder) || !/^[A-Za-z0-9_-]+\.(png|jpe?g|webp)$/i.test(publicId.slice(tenantFolder.length)))) {
         throw new ApiError(422, "Invalid attachment reference.");
       }
       downloadUrl = cloudinary.url(publicId, { secure: true, sign_url: true, type: "authenticated", resource_type: "image" });
+    }
+    if (thumbnail) {
+      downloadUrl = cloudinary.url(publicId, { secure: true, sign_url: true, type: delivery, resource_type: "image",
+        transformation: [{ width: 240, height: 240, crop: "limit" }] });
     }
     const image = await axios.get(downloadUrl, {
       responseType: "arraybuffer", timeout: 15000, maxContentLength: 10 * 1024 * 1024,
@@ -296,9 +310,39 @@ export const getRefundAttachment = async (req, res, next) => {
   } catch (error) { next(error); }
 };
 
-export const uploadRefundAttachment = (req, res, next) => {
-  if (!req.file?.path) return next(new ApiError(400, "An image is required."));
-  return res.status(201).json({ success: true, url: req.file.path });
+export const uploadRefundAttachment = async (req, res, next) => {
+  let uploaded, persisted = false;
+  try {
+    const { refundId, kind } = req.body || {};
+    const fields = ["refundImage", "customerQrImage", "refundProof"];
+    let record, access;
+    if (refundId !== undefined || kind !== undefined) {
+      requireObjectId(refundId, "refund request id");
+      if (!fields.includes(kind)) throw new ApiError(400, "Select a valid refund image field.");
+      const { effectivePermissions } = await resolveRequestPermissions(req);
+      if (effectivePermissions["page.bookings.edit"] !== true) throw new ApiError(403, "You do not have permission to update refund images.");
+      access = await refundActionScope(req.user, { id: refundId });
+      record = await RefundRequest.findOne({ _id: refundId, ...access }).lean();
+      if (!record) throw new ApiError(404, "Refund request not found.");
+    }
+    uploaded = await storeRefundImage(req.file, req.user);
+    if (!record) return res.status(201).json({ success: true, url: uploaded.url, image: uploaded });
+    const metadata = readRefundImage(uploaded, req.user);
+    // Compare the whole field read before the upload. A concurrent replacement
+    // wins once; a loser only removes its own new, undisclosed storage object.
+    const saved = await RefundRequest.findOneAndUpdate({ _id: record._id, ...access,
+      $expr: { $eq: [{ $ifNull: [`$${kind}`, null] }, { $literal: record[kind] ?? null }] },
+    }, { $set: { [kind]: metadata } }, { returnDocument: "after", runValidators: true }).lean();
+    if (!saved) throw new ApiError(409, "The refund image changed. Refresh and try again.");
+    persisted = true;
+    const view = requestView(saved);
+    return res.status(200).json({ success: true, data: view, url: view[kind].url });
+  } catch (error) {
+    if (uploaded && !persisted && error.statusCode === 409) await removeUnusedRefundImage(uploaded);
+    // An indeterminate database error leaves the uniquely tagged upload for
+    // expiry-based cleanup, rather than risking deletion of a committed image.
+    next(error);
+  }
 };
 
 export const getRefundRequestOptions = async (req, res, next) => {
@@ -588,6 +632,8 @@ export const createManualRefundRequest = async (req, res, next) => {
   let result;
   let requestKey;
   try {
+    const customerQrImage = readRefundImage(req.body?.customerQrImage, req.user);
+    const refundImage = readRefundImage(req.body?.refundImage, req.user);
     const input = normalizeManualRequest(req.body);
     requestKey = `manual:${company}:${input.idempotencyKey}`;
 
@@ -717,6 +763,7 @@ export const createManualRefundRequest = async (req, res, next) => {
           customerUpiId: input.customerUpiId,
           accountDetails: input.accountDetails,
           proofImageUrl: input.proofImageUrl,
+          customerQrImage, refundImage,
           reason: input.reason,
         },
       });
@@ -772,15 +819,16 @@ async function updateRequest(req, res, next, action) {
     if (action === "reject" && (!reason || reason.length > 500)) {
       throw new ApiError(400, "Enter a rejection reason (maximum 500 characters).");
     }
-    const completionProofImageUrl =
+    const refundProof = action === "refund" ? readRefundImage(req.body?.refundProof, req.user) : null;
+    let completionProofImageUrl =
       action === "refund"
         ? validateHttpsImage(
-            req.body?.completionProofImageUrl,
+            refundProof?.url || req.body?.completionProofImageUrl,
             "Refund proof image",
-            true,
+            false,
           )
         : "";
-    const utr =
+    let utr =
       action === "refund" ? String(req.body?.utr || "").trim() : "";
     if (
       action === "refund" &&
@@ -822,43 +870,43 @@ async function updateRequest(req, res, next, action) {
         request.company = company;
       }
 
-      // Existing screens use title case; accept both historical and contract statuses.
-      request.status = request.status.charAt(0).toUpperCase() + request.status.slice(1).toLowerCase();
+      // Accept historical title-case rows; new writes follow the shared schema.
+      const status = String(request.status).toLowerCase();
 
       if (action === "approve") {
-        if (request.status === "Approved") {
+        if (status === "approved") {
           result = { request, replayed: true };
           return;
         }
-        if (request.status !== "Pending") {
+        if (status !== "pending") {
           throw new ApiError(409, "Only pending requests can be approved.");
         }
-        request.status = "Approved";
+        request.status = "approved";
         request.approvedBy = req.user._id;
         request.approvedAt = new Date();
       } else if (action === "reject") {
-        if (request.status === "Rejected") {
+        if (status === "rejected") {
           result = { request, replayed: true };
           return;
         }
-        if (!["Pending", "Approved"].includes(request.status)) {
+        if (!["pending", "approved"].includes(status)) {
           throw new ApiError(409, "This refund request can no longer be rejected.");
         }
-        request.status = "Rejected";
+        request.status = "rejected";
         request.rejectedBy = req.user._id;
         request.rejectedAt = new Date();
         request.rejectionReason = reason;
       } else {
-        if (request.status === "Refunded") {
+        if (status === "refunded") {
           result = { request, replayed: true };
           return;
         }
-        if (request.status !== "Approved") {
+        if (status !== "approved") {
           throw new ApiError(409, "Only approved requests can be marked refunded.");
         }
+        completionProofImageUrl = validateHttpsImage(completionProofImageUrl || request.refundProof?.url || request.completionProofImageUrl, "Refund proof image", true);
         if (
-          request.proofImageUrl &&
-          completionProofImageUrl === request.proofImageUrl
+          [request.proofImageUrl, request.customerQrImage?.url, request.refundImage?.url].filter(Boolean).includes(completionProofImageUrl)
         ) {
           throw new ApiError(
             400,
@@ -876,10 +924,12 @@ async function updateRequest(req, res, next, action) {
           throw unresolvedBooking();
         }
         const refundedAt = new Date();
-        request.status = "Refunded";
+        request.status = "refunded";
         request.refundedBy = req.user._id;
         request.refundedAt = refundedAt;
+        if (refundProof) request.refundProof = refundProof;
         request.completionProofImageUrl = completionProofImageUrl;
+        utr = utr || request.transactionReference || request.utr || "";
         request.utr = utr;
         request.transactionReference = utr;
 
@@ -944,7 +994,7 @@ async function updateRequest(req, res, next, action) {
     return res.status(200).json({
       success: true,
       replayed: result.replayed,
-      data: result.request,
+      data: requestView(result.request.toObject()),
       message:
         action === "refund"
           ? "Refund completion recorded."

@@ -29,6 +29,12 @@ const tenantCacheKey = (req) => JSON.stringify([req.user?._id, req.user?.company
 const catalog = cacheResponse({ maxAgeMs: 15_000, cacheKey: tenantCacheKey, topics: ["vehicles", "permissions"] });
 const maintenance = cacheResponse({ maxAgeMs: 30_000, cacheKey: tenantCacheKey, topics: ["maintenances", "vehicles", "permissions"] });
 const untilChanged = cacheResponse({ maxAgeMs: DATA_ONLY_MS, cacheKey: tenantCacheKey });
+// The two full-history imports (Home, Revenue) read only these collections. A
+// write anywhere else (expenses, users, service tasks…) used to drop them too,
+// so in busy hours they were almost never reused. Any write to a collection
+// they read, from this API or the mobile backend (change stream), still does.
+const bookingImport = cacheResponse({ maxAgeMs: DATA_ONLY_MS, cacheKey: tenantCacheKey, topics: ["bookings", "handovers", "vehicles", "permissions"] });
+const paymentImport = cacheResponse({ maxAgeMs: DATA_ONLY_MS, cacheKey: tenantCacheKey, topics: ["payments", "vehicles", "permissions"] });
 const timeDependent = cacheResponse({ maxAgeMs: TIME_DEPENDENT_MS, cacheKey: tenantCacheKey });
 const timeline = cacheResponse({
   maxAgeMs: (req) =>
@@ -41,9 +47,9 @@ const router = express.Router();
 router.use((_req, res, next) => { res.set("Cache-Control", "private, no-store"); next(); });
 
 router.get("/import", protect, requirePermission(PERMISSIONS.dashboard.view), catalog, getVehiclesForImport);
-router.get("/bookings/import", protect, requirePermission(PERMISSIONS.dashboard.view), untilChanged, getBookingsForImport);
+router.get("/bookings/import", protect, requirePermission(PERMISSIONS.dashboard.view), bookingImport, getBookingsForImport);
 router.get("/bookings/timeline", protect, requirePermission(PERMISSIONS.dashboard.view), timeline, getTimelineBookings); // fast: live / range
-router.get("/payments/import", protect, requirePermission(PERMISSIONS.revenue.view), getPaymentsForImport);
+router.get("/payments/import", protect, requirePermission(PERMISSIONS.revenue.view), paymentImport, getPaymentsForImport);
 router.post("/maintenance", protect, requirePermission(PERMISSIONS.dashboard.create), createMaintenance);
 router.get("/maintenance", protect, requirePermission(PERMISSIONS.dashboard.view), getMaintenances);
 router.get("/maintenance/timeline", protect, requirePermission(PERMISSIONS.dashboard.view), maintenance, getTimelineMaintenances); // fast: no populate

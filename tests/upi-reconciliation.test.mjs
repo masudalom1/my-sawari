@@ -11,7 +11,8 @@ const receipt = (channel, amount, extra = {}) => ({
   paymentBreakdown: { cash: 0, phonePe: 0, gpay: 0, razorpay: 0, [channel === "phonepe" ? "phonePe" : channel]: amount },
   collectedAmount: amount, collectedPhonePe: amount,
   isCollected: true, isPhonePeCollected: true,
-  collectionHistory: [{ channel, amount, collectedBy: actor, collectedByName: "Historical staff", collectedAt: at }],
+  collectionHistory: [{ channel, amount, collectedBy: actor, collectedByName: "Historical staff", collectedAt: at,
+    verification: { verifiedBy: actor, verifiedByName: "Historical staff", verifiedAt: at } }],
   ...extra,
 });
 
@@ -116,7 +117,7 @@ test("historical staff IDs remain valid without populating a deleted employee", 
 });
 
 test("existing channel aliases normalize consistently in allocation and audit history", () => {
-  const row = upiPaymentRow(receipt("gpay", 300, { paymentMethod: "Google Pay",
+  const row = upiPaymentRow(receipt("gpay", 300, { paymentMethod: "Google Pay", verificationStatus: "verified",
     collectionHistory: [{ channel: "Google Pay", amount: 300, collectedBy: actor, collectedAt: at }],
   }));
   assert.equal(row.verifiedAmount, 300);
@@ -125,7 +126,7 @@ test("existing channel aliases normalize consistently in allocation and audit hi
 });
 
 test("a stale collected flag cannot block the remaining audited partial amount", () => {
-  const payment = receipt("gpay", 600, { collectedAmount: 500, collectedPhonePe: 500,
+  const payment = receipt("gpay", 600, { verificationStatus: "partially_verified", collectedAmount: 500, collectedPhonePe: 500,
     collectionHistory: [{ channel: "gpay", amount: 500, collectedBy: actor, collectedByName: "Historical staff", collectedAt: at }] });
   const row = upiPaymentRow(payment);
   assert.equal(row.verifiedAmount, 500);
@@ -138,7 +139,7 @@ test("a stale collected flag cannot block the remaining audited partial amount",
 
 test("missing optional counters, dates, staff names and display fields defer to the valid ledger", () => {
   for (const channel of ["phonepe", "gpay", "razorpay"]) {
-    const payment = receipt(channel, 600, { collectedAmount: undefined, collectedPhonePe: null,
+    const payment = receipt(channel, 600, { verificationStatus: "partially_verified", collectedAmount: undefined, collectedPhonePe: null,
       createdBy: null, createdAt: undefined, paymentDate: null,
       collectionHistory: [{ channel, amount: 500, collectedBy: actor, collectedAt: at }] });
     const row = upiPaymentRow(payment);
@@ -152,7 +153,7 @@ test("missing optional counters, dates, staff names and display fields defer to 
 });
 
 test("a full recorded collection with only a partial staff audit still requires reconciliation", () => {
-  const row = upiPaymentRow(receipt("gpay", 600, {
+  const row = upiPaymentRow(receipt("gpay", 600, { verificationStatus: "partially_verified",
     collectionHistory: [{ channel: "gpay", amount: 500, collectedBy: actor, collectedAt: at }],
   }));
   assert.equal(row.verifiedAmount, 500);
@@ -197,7 +198,7 @@ test("saved status never hides invalid allocation, over-recording or duplicate c
 });
 
 test("optional historical metadata normalizes to null without blocking the outstanding balance", () => {
-  const payment = receipt("gpay", 600, {
+  const payment = receipt("gpay", 600, { verificationStatus: "partially_verified",
     collectedAmount: 500, collectedPhonePe: 500,
     transactionId: {}, upiLast4: [null, {}, "1234"], createdBy: undefined,
     paymentDate: "invalid", customPaymentDate: {}, createdAt: "invalid",
@@ -242,7 +243,7 @@ test("absent payment amount is null and remains financially invalid", () => {
 
 
 test("over-verification stays visible as a negative balance and cannot be verified", () => {
-  const row = upiPaymentRow(receipt("gpay", 600, { collectedAmount: 700, collectedPhonePe: 0,
+  const row = upiPaymentRow(receipt("gpay", 600, { verificationStatus: "verified", collectedAmount: 700, collectedPhonePe: 0,
     collectionHistory: [{ channel: "gpay", amount: 700, collectedBy: actor, collectedAt: at }] }));
   assert.equal(row.remainingAmount, -100);
   assert.equal(row.verification.gpay.remainingAmount, -100);
@@ -254,7 +255,7 @@ test("over-verification stays visible as a negative balance and cannot be verifi
 
 test("duplicate event IDs never count as two valid verification events", () => {
   const entry = { _id: new mongoose.Types.ObjectId(), channel: "gpay", amount: 300, collectedBy: actor, collectedAt: at };
-  const row = upiPaymentRow(receipt("gpay", 600, { collectionHistory: [entry, { ...entry }] }));
+  const row = upiPaymentRow(receipt("gpay", 600, { verificationStatus: "partially_verified", collectionHistory: [entry, { ...entry }] }));
   assert.equal(row.verifiedAmount, 300);
   assert.equal(row.verification.gpay.history.length, 1);
   assert.equal(row.canVerify, false);
@@ -270,7 +271,7 @@ test("saved Customer App status applies across channels without requiring staff 
     const before = JSON.stringify(payment);
     const row = upiPaymentRow(payment);
     assert.equal(row.status, "verified");
-    assert.equal(row.displayStatus, "Auto Verified");
+    assert.equal(row.displayStatus, "Verified");
     assert.equal(row.verifiedByLabel, "Customer App");
     assert.equal(row.verifiedBy, null);
     assert.equal(row.verifiedAmount, 600);

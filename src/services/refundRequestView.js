@@ -29,7 +29,7 @@ export function refundRequestView(request) {
   const source = request.refundSource === "cancellation" ? "Booking Cancellation" :
     request.refundSource === "manual" ? "Manual" : request.source || request.refundSource || "";
   const method = String(request.method || request.refundType || "").toLowerCase();
-  const upiId = request.upiId || request.customerUpiId || "";
+  const upiId = request.customerQrUpiId || request.upiId || request.customerUpiId || "";
   const reference = request.transactionReference || request.utr || "";
   const output = {
     ...request,
@@ -65,8 +65,11 @@ export function refundRequestView(request) {
     output[`${status}At`] = event?.at || request[`${status}At`] || null;
   }
   if (request._id) {
-    output.proofImageUrl = request.proofImageUrl ? `/refund-requests/${request._id}/attachments/customer` : "";
-    output.completionProofImageUrl = request.completionProofImageUrl ? `/refund-requests/${request._id}/attachments/completion` : "";
+    for (const [field, kind] of [["customerQrImage", "customer"], ["refundImage", "refund"], ["refundProof", "completion"]]) {
+      output[field] = request[field]?.url ? { ...request[field], url: `/refund-requests/${request._id}/attachments/${kind}`, publicId: undefined } : null;
+    }
+    output.proofImageUrl = request.customerQrImage?.url || request.proofImageUrl ? `/refund-requests/${request._id}/attachments/customer` : "";
+    output.completionProofImageUrl = request.refundProof?.url || request.completionProofImageUrl ? `/refund-requests/${request._id}/attachments/completion` : "";
   }
   return output;
 }

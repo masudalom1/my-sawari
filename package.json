@@ -8,6 +8,7 @@
     "verify:rental-transactions": "node scripts/verify-rental-transactions.mjs",
     "rbac:compatibility": "node scripts/seed-rbac-compatibility.mjs",
     "db:migrate-refund-requests": "node scripts/migrate-refund-requests.mjs",
+    "cleanup:refund-uploads": "node scripts/cleanup-refund-uploads.mjs",
     "load:payments": "node scripts/load-test-payments.mjs",
     "test": "node --test --test-concurrency=1 \"tests/*.test.mjs\""
   },

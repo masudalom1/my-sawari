@@ -50,21 +50,11 @@ const upload = multer({
   },
 });
 
-// Refund QR images and payout proofs must not be public Cloudinary assets.
+// Decode refund files before sending any bytes to the existing Cloudinary service.
+// Keep this memory buffer bounded by the same 10 MB upload limit.
 export const refundAttachmentUpload = multer({
-  storage: new CloudinaryStorage({
-    cloudinary,
-    params: async (req) => ({
-      folder: `my-sawari/refunds/${req.user.company || req.user.createdBy || req.user._id}`,
-      type: "authenticated",
-      public_id: randomUUID(),
-      resource_type: "image",
-      allowed_formats: ["jpg", "jpeg", "png", "webp"],
-      overwrite: false,
-    }),
-  }),
-  fileFilter: imageFileFilter,
-  limits: { fileSize: 10 * 1024 * 1024 },
+  storage: multer.memoryStorage(), fileFilter: imageFileFilter,
+  limits: { fileSize: 10 * 1024 * 1024, files: 1 },
 });
 
 /* ==================================

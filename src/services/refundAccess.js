@@ -18,7 +18,7 @@ export function refundActionView(request, permissions, inScope) {
     permissions["page.bookings.edit"] &&
     permissions["page.dashboard.edit"]
   );
-  return { canManage, allowedActions: {
+  return { canManage, canUploadImages: canManage && permissions["page.dashboard.edit"] === true, allowedActions: {
     approve: canManage && status === "pending",
     reject: canManage && ["pending", "approved"].includes(status),
     refund: canRefund && status === "approved",
