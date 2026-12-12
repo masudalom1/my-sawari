@@ -31,12 +31,12 @@ const monthStart = (month) => {
   return next.toISOString().slice(0, 10);
 };
 const fields =
-  "bookingId customer vehicle amount paymentMethod paymentBreakdown type note transactionId upiLast4 recordedByName createdBy createdAt paymentDate customPaymentDate paymentTime collectedAmount collectedPhonePe isCollected isPhonePeCollected collectionHistory lastCollectedAt lastCollectedByName source verificationStatus __v";
+  "company bookingId customer vehicle amount paymentMethod paymentBreakdown type note transactionId upiLast4 recordedByName createdBy createdAt updatedAt paymentDate customPaymentDate paymentTime collectedAmount collectedPhonePe isCollected isPhonePeCollected collectionHistory lastCollectedAt lastCollectedBy lastCollectedByName source verificationStatus verificationHistory __v";
 const viewFields = fields.split(/\s+/).filter((field) => field !== "__v").join(" ");
 const fieldProjection = Object.fromEntries(viewFields.split(/\s+/).map((field) => [field, 1]));
-// Preserve allocation/audit validation, but do not transfer display snapshots,
+// Preserve allocation and verification totals without transferring display snapshots,
 // receipt notes or adjustment metadata for every historical summary record.
-const summaryFields = "amount type paymentMethod paymentBreakdown collectedAmount collectedPhonePe isCollected isPhonePeCollected createdAt paymentDate customPaymentDate source verificationStatus transactionId collectionHistory.channel collectionHistory.amount collectionHistory.collectedBy collectionHistory.collectedAt collectionHistory._id collectionHistory.verification.verifiedBy collectionHistory.verification.verifiedAt";
+const summaryFields = "amount type paymentMethod paymentBreakdown collectedAmount collectedPhonePe isCollected isPhonePeCollected createdAt paymentDate customPaymentDate lastCollectedAt source verificationStatus transactionId collectionHistory.channel collectionHistory.amount collectionHistory.collectedBy collectionHistory.collectedAt collectionHistory._id collectionHistory.verification.verifiedBy collectionHistory.verification.verifiedAt verificationHistory._id verificationHistory.channel verificationHistory.amount verificationHistory.verifiedBy verificationHistory.verifiedAt";
 const COLLECTION_READ_BATCH_SIZE = 1000;
 // A conservative Mongo candidate predicate for the same normalizer used
 // below. Include every JS whitespace character, '_' and '-' between letters
@@ -46,6 +46,17 @@ const methodSeparator = "[\\s_\\-\\p{Z}\\x{FEFF}]*";
 const digitalMethodPattern = { $regex: `^${methodSeparator}(?:${Object.entries(PAYMENT_METHOD_ALIASES)
   .filter(([, method]) => [...UPI_CHANNELS, "mixed"].includes(method))
   .map(([alias]) => [...alias].join(methodSeparator)).join("|")})${methodSeparator}$`, $options: "i" };
+// The saved breakdown can identify a UPI portion even when a historical method
+// label is absent or inconsistent. This is only a candidate selection: the
+// shared allocation code still validates amounts and channels before use.
+const digitalPaymentCandidate = {
+  $or: [
+    { paymentMethod: digitalMethodPattern },
+    ...["phonePe", ...Object.keys(PAYMENT_METHOD_ALIASES)
+      .filter(key => UPI_CHANNELS.includes(PAYMENT_METHOD_ALIASES[key]))]
+      .map(key => ({ [`paymentBreakdown.${key}`]: { $exists: true, $nin: [null, 0] } })),
+  ],
+};
 // Retain the deployment-owned scope. Only a saved booking belonging to this
 // company can authorize a historical receipt with no company of its own.
 // Creator names, verification actors and request data cannot establish ownership.
@@ -83,15 +94,49 @@ const paise = (value) => {
 
 // Optional display metadata is never verification evidence.
 const optionalText = (value) => typeof value === "string" && value.trim() &&
-  !["undefined", "null", "[object object]"].includes(value.trim().toLowerCase()) ? value.trim() : null;
-const optionalDate = (value) =>
-  (typeof value === "string" && value.trim() || value instanceof Date) &&
-  Number.isFinite(new Date(value).getTime()) ? value : null;
+  !["undefined", "null", "[object object]", "nan", "invalid date"].includes(value.trim().toLowerCase()) ? value.trim() : null;
+const optionalScalarText = (value) => typeof value === "number" && Number.isFinite(value) ? String(value) : optionalText(value);
+const optionalDate = (value) => {
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value : null;
+  const date = optionalText(value);
+  if (!date || /^\d+$/.test(date) || !Number.isFinite(new Date(date).getTime())) return null;
+  const day = /^\d{4}-\d{2}-\d{2}/.exec(date)?.[0];
+  return day && !isValidDayKey(day) ? null : date;
+};
 const staffId = (value) => {
   const id = value?._id ?? value;
   return mongoose.isObjectIdOrHexString(id) ? id : null;
 };
 const optionalReference = (value) => staffId(value) ?? optionalText(value);
+const isRecord = (value) => value !== null && typeof value === "object" &&
+  [Object.prototype, null].includes(Object.getPrototypeOf(value));
+const customerSnapshot = (value) => isRecord(value) ? {
+  ...value, fullName: optionalText(value.fullName), mobileNumber: optionalScalarText(value.mobileNumber),
+} : null;
+const vehicleSnapshot = (value) => isRecord(value) ? {
+  ...value, vehicleId: optionalReference(value.vehicleId), vehicleName: optionalText(value.vehicleName),
+  vehicleNumber: optionalScalarText(value.vehicleNumber),
+} : null;
+const creatorSnapshot = (value) => {
+  const id = staffId(value);
+  if (!id) return null;
+  return isRecord(value) ? { _id: id, fullName: optionalText(value.fullName), username: optionalText(value.username) } : id;
+};
+const optionalAdjustment = (value) => {
+  if (!isRecord(value)) return null;
+  const method = (raw) => UPI_CHANNELS.includes(normalizePaymentMethod(raw)) ? normalizePaymentMethod(raw) : null;
+  const adjustment = {
+    methodFrom: method(value.methodFrom), methodTo: method(value.methodTo),
+    paymentDateFrom: optionalDate(value.paymentDateFrom), paymentDateTo: optionalDate(value.paymentDateTo),
+    paymentTimeFrom: optionalText(value.paymentTimeFrom), paymentTimeTo: optionalText(value.paymentTimeTo),
+  };
+  return Object.values(adjustment).some(field => field !== null) ? adjustment : null;
+};
+const optionalUpiReferences = (value) => {
+  if (value == null) return null;
+  const references = (Array.isArray(value) ? value : [value]).map(optionalScalarText).filter(value => value !== null);
+  return Array.isArray(value) || references.length ? references : null;
+};
 
 export function parseUpiQuery(query = {}) {
   if (!query || typeof query !== "object" || Array.isArray(query))
@@ -100,7 +145,7 @@ export function parseUpiQuery(query = {}) {
   if (Object.keys(query).some((key) => !allowed.includes(key)))
     throw new ApiError(400, "Unknown UPI filter");
   const result = {
-    tab: "pending",
+    tab: "all",
     method: "all",
     month: "",
     date: "",
@@ -142,273 +187,121 @@ const verificationDisplay = (row) => {
     status === "partially_verified" ? "Partially Verified" : status === "failed" ? "Failed" : "Pending" };
 };
 
+// An empty legacy subdocument or a display label is collection metadata,
+// not a recorded verification. Canonical verification history remains usable
+// when its optional historical actor or timestamp is unavailable.
+const hasNestedVerification = (entry) => {
+  const proof = entry?.verification;
+  return proof && typeof proof === "object" && !Array.isArray(proof) &&
+    Boolean(staffId(proof.verifiedBy) || optionalDate(proof.verifiedAt));
+};
+
+// Verification is recorded on the payment itself. Collection flags and the
+// payment's source never establish verification.
+function recordedVerifications(payment) {
+  const canonical = Array.isArray(payment.verificationHistory);
+  const entries = canonical ? payment.verificationHistory :
+    (Array.isArray(payment.collectionHistory) ? payment.collectionHistory : [])
+      .filter(entry => hasNestedVerification(entry) || ["verified", "partially_verified"].includes(payment.verificationStatus) &&
+        staffId(entry?.collectedBy) && optionalDate(entry?.collectedAt));
+  const events = [], seen = new Set(), errors = [];
+  if (payment.verificationHistory != null && !canonical) errors.push("The recorded verification history is invalid.");
+  for (const entry of entries) {
+    const channel = normalizePaymentMethod(entry?.channel);
+    if (!UPI_CHANNELS.includes(channel)) {
+      if (canonical) errors.push("A recorded verification channel is invalid.");
+      continue;
+    }
+    const amount = paise(entry?.amount);
+    if (amount === null || amount <= 0) {
+      errors.push("A recorded verification amount is invalid.");
+      continue;
+    }
+    const id = optionalReference(entry?._id), key = id?.toString();
+    if (key && seen.has(key)) {
+      errors.push("A verification event is duplicated.");
+      continue;
+    }
+    if (key) seen.add(key);
+    const proof = canonical ? entry : hasNestedVerification(entry) ? entry.verification : null;
+    events.push({ _id: id, channel, amount: amount / 100,
+      verifiedBy: staffId(canonical ? entry.verifiedBy : proof ? proof.verifiedBy : entry.collectedBy),
+      verifiedByName: optionalText(canonical ? entry.verifiedByName : proof ? proof.verifiedByName : entry.collectedByName),
+      verifiedAt: optionalDate(canonical ? entry.verifiedAt : proof ? proof.verifiedAt : entry.collectedAt),
+      note: optionalText(proof?.note ?? entry.note), adjustment: optionalAdjustment(entry.adjustment),
+    });
+  }
+  return { events, errors };
+}
+
 export function upiPaymentRow(payment) {
   const allocation = classifyPayment(payment);
   const method = normalizePaymentMethod(payment.paymentMethod);
-  const reasons = [...allocation.reviewReasons];
-  const audit = Array.isArray(payment.collectionHistory)
-    ? payment.collectionHistory
-    : [];
-  const sums = { cash: 0, phonepe: 0, gpay: 0, razorpay: 0 };
-  const verifiedAudit = [];
-  const collectionEvidence = [];
-  const verifiedSums = { phonepe: 0, gpay: 0, razorpay: 0 };
-  // This dashboard displays paymenthistories' saved internal verification
-  // status. It does not independently verify Razorpay capture or settlement.
-  const gatewayRecorded = method === "razorpay" && payment.source === "customer_app";
+  const { events, errors } = recordedVerifications(payment);
   const savedVerified = payment.verificationStatus === "verified";
-  const savedAutoVerified = payment.source === "customer_app" && savedVerified;
-  // A collection actor/time proves recording, not verification. New Verify
-  // events carry explicit proof; legacy events need a saved verification state.
-  const recordedVerification = savedVerified || payment.verificationStatus === "partially_verified";
-  const explicitVerification = entry => staffId(entry?.verification?.verifiedBy) && optionalDate(entry?.verification?.verifiedAt);
-  const verificationEvidence = entry => explicitVerification(entry) || recordedVerification &&
-    staffId(entry?.collectedBy) && optionalDate(entry?.collectedAt);
-  const hasStaffVerification = audit.some(entry => UPI_CHANNELS.includes(normalizePaymentMethod(entry?.channel)) &&
-    paise(entry?.amount) > 0 && verificationEvidence(entry));
-  // Keep a legitimate manual partial audit authoritative over a stale full
-  // flag. Otherwise the saved verified status needs no optional staff metadata.
-  const useSavedStatus = savedVerified && (savedAutoVerified || !hasStaffVerification) &&
-    allocation.allocationValid && PAYMENT_RECEIPT_TYPES.includes(payment.type);
-  const existingProofIds = new Set(audit.filter(entry => entry?.verification).map(entry => String(entry._id)));
-  const seenEvents = new Set();
-  for (const entry of audit) {
-    const eventId = optionalReference(entry?._id)?.toString();
-    if (eventId && seenEvents.has(eventId)) {
-      reasons.push("Duplicate collection audit event; reconciliation is required.");
-      continue;
-    }
-    if (eventId) seenEvents.add(eventId);
-    const channel = normalizePaymentMethod(entry?.channel || "cash"),
-      amount = paise(entry?.amount);
-    if (
-      !Object.hasOwn(sums, channel) ||
-      amount === null ||
-      !Number.isSafeInteger(sums[channel] + amount)
-    )
-      reasons.push("Collection audit contains an invalid entry.");
-    else {
-      sums[channel] += amount;
-      if (UPI_CHANNELS.includes(channel)) {
-        if (useSavedStatus && !verificationEvidence(entry)) {
-          verifiedAudit.push({ ...entry, collectedBy: savedAutoVerified ? null : entry.collectedBy,
-            collectedByName: savedAutoVerified ? "Customer App" : optionalText(entry.collectedByName),
-            collectedAt: optionalDate(entry.collectedAt), verificationSource: savedAutoVerified ? "customer_app" : "staff" });
-        } else if (verificationEvidence(entry)) {
-          verifiedSums[channel] += amount;
-          verifiedAudit.push(staffId(entry.verification?.verifiedBy) && optionalDate(entry.verification?.verifiedAt)
-            ? { ...entry, recordedByName: entry.collectedByName, recordedAt: entry.collectedAt,
-                collectedBy: entry.verification.verifiedBy, collectedByName: entry.verification.verifiedByName,
-                collectedAt: entry.verification.verifiedAt, verificationNote: entry.verification.note }
-            : entry);
-        } else {
-          collectionEvidence.push({ ...entry, channel });
-          reasons.push(
-            !recordedVerification && staffId(entry.collectedBy) && optionalDate(entry.collectedAt)
-              ? "Collection is recorded but payment verification is still pending."
-              : gatewayRecorded && channel === "razorpay"
-                ? "Customer App payment is not marked verified in payment history; review the saved verification status."
-                : "UPI verification audit is missing its staff member or timestamp; reconciliation is required.",
-          );
-        }
-      }
-    }
-  }
-  if (useSavedStatus) for (const channel of UPI_CHANNELS)
-    verifiedSums[channel] = Math.max(verifiedSums[channel], allocation.channels[channel] ?? 0);
-  // Missing optional counters defer to the existing ledger. Explicit counter
-  // values still undergo reconciliation, including malformed/negative values.
-  const cashRecorded = payment.collectedAmount == null
-    ? sums[UPI_CHANNELS.includes(method) ? method : "cash"] : paise(payment.collectedAmount);
-  const phoneRecorded = payment.collectedPhonePe == null ? sums.phonepe : paise(payment.collectedPhonePe);
-  // A legacy counter never allocates a payment channel. For a pure digital
-  // receipt, the valid breakdown/method and absence of PhonePe history identify
-  // which channel it describes, even if another legacy counter is absent.
-  const legacyDigitalCounter = ["gpay", "razorpay"].includes(method) &&
-    allocation.allocationValid && allocation.channels.phonepe === 0 && sums.phonepe === 0;
-  const unallocatedSplitCounter = method === "mixed" && allocation.allocationValid &&
-    allocation.channels.phonepe === 0 && sums.phonepe === 0 && phoneRecorded > 0;
-  const phoneChannelRecorded = legacyDigitalCounter || unallocatedSplitCounter ? 0 : phoneRecorded;
-  if (legacyDigitalCounter && phoneRecorded > 0 &&
-      Math.max(cashRecorded ?? 0, sums[method]) > 0 &&
-      phoneRecorded !== Math.max(cashRecorded ?? 0, sums[method]))
-    reasons.push(`Legacy digital collection counter does not match the recorded ${method} collection; reconciliation is required.`);
-  if (unallocatedSplitCounter)
-    reasons.push("Legacy digital collection counter cannot be assigned to the split payment channels; reconciliation is required.");
-  if (cashRecorded === null || phoneRecorded === null)
-    reasons.push("Recorded verification amounts are invalid.");
-  if (UPI_CHANNELS.includes(method) && sums.cash > 0)
-    reasons.push(
-      "Digital receipt contains a cash collection audit; reconciliation is required.",
-    );
-  // Existing Revenue treats a nonempty audit as authoritative. Do not add an
-  // event that would hide an older counter-only collection from its totals.
-  if (
-    method === "mixed" &&
-    (cashRecorded !== sums.cash ||
-      phoneChannelRecorded !== sums.phonepe ||
-      (payment.isCollected && cashRecorded !== allocation.channels.cash))
-  )
-    reasons.push(
-      "Legacy cash or PhonePe totals need reconciliation before UPI verification.",
-    );
+  // A saved full status needs no staff display metadata. An actual partial
+  // verification audit takes precedence over a stale full status.
+  const useSavedStatus = savedVerified && events.length === 0;
+  const reasons = [...allocation.reviewReasons, ...errors];
   const verification = {};
   for (const channel of UPI_CHANNELS) {
     const amount = allocation.channels[channel] ?? 0;
-    const stored =
-      channel === "phonepe"
-        ? phoneChannelRecorded
-        : method === channel
-          ? legacyDigitalCounter && phoneRecorded !== null && cashRecorded !== null ? Math.max(cashRecorded, phoneRecorded) : cashRecorded
-          : sums[channel];
-    const recorded = Math.max(sums[channel], stored ?? 0);
-    const collectedFlag =
-      channel === "phonepe"
-        ? payment.isPhonePeCollected ||
-          (method === channel && payment.isCollected)
-        : method === channel && payment.isCollected;
-    if (recorded > amount)
-      reasons.push(`Recorded ${channel} amount (${(recorded / 100).toFixed(2)}) exceeds its allocated channel portion (${(amount / 100).toFixed(2)}).`);
-    if (
-      !useSavedStatus && method === channel &&
-      (recorded !== sums[channel] ||
-        (channel === "phonepe" && cashRecorded !== phoneRecorded))
-    ) {
-      reasons.push(
-        "Legacy verification totals lack a matching audit trail; reconciliation is required.",
-      );
-    }
-    const verifiedAmount = verifiedSums[channel];
-    if (verifiedAmount > amount)
-      reasons.push(`Verified ${channel} amount exceeds its allocated channel portion; reconciliation is required.`);
-    if (!(gatewayRecorded && channel === "razorpay") && amount > 0 && collectedFlag && verifiedAmount < amount &&
-        (verifiedAmount === 0 || verifiedAmount !== recorded))
-      reasons.push(
-        "Recorded collection is not proof of staff verification; the UPI audit needs reconciliation.",
-      );
-    const history = verifiedAudit.filter((entry) => normalizePaymentMethod(entry.channel) === channel);
-    const lastVerification = history.filter(entry => optionalDate(entry.collectedAt)).sort((a, b) => new Date(b.collectedAt) - new Date(a.collectedAt))[0] ?? history.at(-1);
-    const verifiedName = optionalText(lastVerification?.collectedByName) ?? (savedVerified ? optionalText(payment.lastCollectedByName) : null);
+    const history = events.filter(entry => entry.channel === channel);
+    const verified = useSavedStatus ? amount : history.reduce((sum, entry) => sum + paise(entry.amount), 0);
+    if (!Number.isSafeInteger(verified) || verified > amount)
+      reasons.push(`Verified ${channel} amount exceeds the payment's channel amount.`);
+    const last = history.filter(entry => entry.verifiedAt).reverse().sort((a, b) => new Date(b.verifiedAt) - new Date(a.verifiedAt))[0] ?? history.at(-1);
+    const name = last?.verifiedByName ?? (useSavedStatus ? optionalText(payment.lastCollectedByName) : null);
+    const collectionDates = (Array.isArray(payment.collectionHistory) ? payment.collectionHistory : [])
+      .filter(entry => normalizePaymentMethod(entry?.channel) === channel)
+      .map(entry => optionalDate(entry.collectedAt)).filter(Boolean).sort((a, b) => new Date(b) - new Date(a));
     verification[channel] = {
-      amount: amount / 100,
-      verifiedAmount: verifiedAmount / 100,
-      remainingAmount: (amount - verifiedAmount) / 100,
-      verified:
-        allocation.allocationValid && amount > 0 && verifiedAmount === amount,
-      verificationSource: savedAutoVerified && amount > 0 ? "customer_app" : history.length || useSavedStatus && amount > 0 ? "staff" : null,
-      verificationMethod: savedAutoVerified && amount > 0 ? "Saved payment verification" : history.length || useSavedStatus && amount > 0 ? "Staff verification" : null,
-      verifiedBy: savedAutoVerified && amount > 0 ? null : verifiedName,
-      verifiedByLabel: savedAutoVerified && amount > 0 ? "Customer App" : verifiedName,
-      verifiedAt: lastVerification?.collectedAt ?? (savedVerified && amount > 0 ? optionalDate(payment.lastCollectedAt) : null),
-      history: history.map((entry) => ({
-        _id: optionalReference(entry._id),
-        amount: entry.amount,
-        note: optionalText(entry.note),
-        collectedBy: staffId(entry.collectedBy),
-        collectedByName: optionalText(entry.collectedByName),
-        collectedAt: entry.collectedAt,
-        adjustment: entry.adjustment || null,
-        recordedByName: optionalText(entry.recordedByName),
-        recordedAt: optionalDate(entry.recordedAt),
-        verificationNote: optionalText(entry.verificationNote),
-        verificationSource: entry.verificationSource || "staff",
-      })),
-      // Preserve incomplete collection evidence for review without adding it
-      // to verifiedAmount or inventing a staff member/date.
-      collectionEvidence: collectionEvidence.filter((entry) => entry.channel === channel).map((entry) => ({
-        _id: optionalReference(entry._id),
-        amount: entry.amount,
-        recordedByName: optionalText(entry.collectedByName),
-        recordedAt: optionalDate(entry.collectedAt),
-        note: optionalText(entry.note),
-        source: gatewayRecorded && channel === "razorpay" ? "gateway_collection" : "collection",
-        reference: gatewayRecorded && channel === "razorpay" ? optionalText(payment.transactionId) : null,
+      amount: amount / 100, verifiedAmount: verified / 100, remainingAmount: (amount - verified) / 100,
+      verified: allocation.allocationValid && amount > 0 && verified === amount,
+      verifiedBy: name, verifiedByLabel: name,
+      verifiedAt: last?.verifiedAt ?? (useSavedStatus && amount > 0 ? optionalDate(payment.lastCollectedAt) : null),
+      collectedAt: collectionDates[0] ?? (method === channel ? optionalDate(payment.lastCollectedAt) : null),
+      history: history.map(entry => ({ ...entry,
+        collectedBy: entry.verifiedBy, collectedByName: entry.verifiedByName, collectedAt: entry.verifiedAt,
       })),
     };
   }
-  const portions = Object.values(verification).filter(
-    (part) => part.amount > 0,
-  );
-  const latestVerification = portions.flatMap(part => part.history)
-    .filter(entry => optionalDate(entry.collectedAt))
-    .sort((a, b) => new Date(b.collectedAt) - new Date(a.collectedAt))[0] ?? portions.flatMap(part => part.history).at(-1);
+  const portions = Object.values(verification).filter(part => part.amount > 0);
+  const total = key => portions.reduce((sum, part) => sum + Math.round(part[key] * 100), 0) / 100;
+  const latest = events.filter(entry => entry.verifiedAt).reverse().sort((a, b) => new Date(b.verifiedAt) - new Date(a.verifiedAt))[0] ?? events.at(-1);
   const effectivePaymentDate = optionalDate(payment.customPaymentDate) ?? optionalDate(payment.paymentDate);
   const recordedAt = optionalDate(payment.createdAt);
-  const reviewReasons = [
-    ...new Set(
-      reasons.map((reason) =>
-        reason.startsWith("Unsupported breakdown channel:")
-          ? "Unsupported payment breakdown channel."
-          : reason,
-      ),
-    ),
-  ];
-  // Missing proof blocks a new collection, but a provider-confirmed review of
-  // that existing entry can fill the audit without recording its money again.
-  const financialReasons = reviewReasons.filter(reason => ![
-    "UPI verification audit is missing its staff member or timestamp; reconciliation is required.",
-    "Collection is recorded but payment verification is still pending.",
-    "Customer App payment is not marked verified in payment history; review the saved verification status.",
-    "Recorded collection is not proof of staff verification; the UPI audit needs reconciliation.",
-  ].includes(reason));
-  for (const part of Object.values(verification)) {
-    for (const entry of part.collectionEvidence) {
-      entry.canReconcile = allocation.allocationValid && financialReasons.length === 0 &&
-        mongoose.isObjectIdOrHexString(entry._id) &&
-        !existingProofIds.has(String(entry._id)) && paise(entry.amount) > 0 &&
-        paise(entry.amount) <= paise(part.remainingAmount);
-    }
-  }
+  const reviewReasons = [...new Set(reasons.map(reason => reason.startsWith("Unsupported breakdown channel:") ? "Unsupported payment breakdown channel." : reason))];
+  const valid = allocation.allocationValid && reviewReasons.length === 0 && PAYMENT_RECEIPT_TYPES.includes(payment.type);
+  const name = latest?.verifiedByName ?? (useSavedStatus ? optionalText(payment.lastCollectedByName) : null);
   return verificationDisplay({
-    _id: payment._id,
-    bookingId: optionalReference(payment.bookingId),
-    customer: payment.customer ?? null,
-    vehicle: payment.vehicle ?? null,
-    type: payment.type,
-    note: optionalText(payment.note),
-    source: optionalText(payment.source),
-    recordedByName: optionalText(payment.recordedByName),
-    verificationStatus: optionalText(payment.verificationStatus),
-    paymentMethod: method,
+    _id: payment._id, company: optionalReference(payment.company), bookingId: optionalReference(payment.bookingId),
+    customer: customerSnapshot(payment.customer), vehicle: vehicleSnapshot(payment.vehicle), type: optionalText(payment.type),
+    note: optionalText(payment.note), source: optionalText(payment.source),
+    recordedByName: optionalText(payment.recordedByName), verificationStatus: optionalText(payment.verificationStatus),
+    paymentMethod: method || null, recordedPaymentMethod: optionalText(payment.paymentMethod),
+    paymentBreakdown: payment.paymentBreakdown ?? null,
     amount: paise(payment.amount) === null ? null : payment.amount,
-    transactionId: optionalText(payment.transactionId),
-    upiLast4: (Array.isArray(payment.upiLast4) ? payment.upiLast4 : [payment.upiLast4])
-      .map(value => typeof value === "number" && Number.isFinite(value) ? String(value) : optionalText(value)).filter(Boolean),
-    createdBy: payment.createdBy ?? null,
-    createdAt: recordedAt,
-    recordedDay: recordedAt ? toDayKey(recordedAt) : null,
-    paymentDate: optionalDate(payment.paymentDate),
-    customPaymentDate: optionalDate(payment.customPaymentDate),
-    paymentTime: optionalText(payment.paymentTime) ?? "",
-    effectivePaymentDate,
+    transactionId: optionalScalarText(payment.transactionId),
+    upiLast4: optionalUpiReferences(payment.upiLast4),
+    createdBy: creatorSnapshot(payment.createdBy), createdById: staffId(payment.createdBy),
+    createdAt: recordedAt, updatedAt: optionalDate(payment.updatedAt), recordedDay: recordedAt ? toDayKey(recordedAt) : null,
+    paymentDate: optionalDate(payment.paymentDate), customPaymentDate: optionalDate(payment.customPaymentDate),
+    paymentTime: optionalText(payment.paymentTime), effectivePaymentDate,
     paymentDay: effectivePaymentDate ? toDayKey(effectivePaymentDate) : null,
-    verification,
-    verifiedBy: savedAutoVerified ? null : (optionalText(latestVerification?.collectedByName) ?? (savedVerified ? optionalText(payment.lastCollectedByName) : null)),
-    verifiedByLabel: savedAutoVerified ? "Customer App" : (optionalText(latestVerification?.collectedByName) ?? (savedVerified ? optionalText(payment.lastCollectedByName) : null)),
-    verifiedAt: latestVerification?.collectedAt ?? (savedVerified ? optionalDate(payment.lastCollectedAt) : null),
-    verificationMethod: savedAutoVerified ? "Saved payment verification" : latestVerification || useSavedStatus ? "Staff verification" : null,
-    upiAmount:
-      portions.reduce((sum, part) => sum + Math.round(part.amount * 100), 0) /
-      100,
-    verifiedAmount:
-      portions.reduce(
-        (sum, part) => sum + Math.round(part.verifiedAmount * 100),
-        0,
-      ) / 100,
-    remainingAmount:
-      portions.reduce(
-        (sum, part) => sum + Math.round(part.remainingAmount * 100),
-        0,
-      ) / 100,
-    verified: reviewReasons.length === 0 && portions.length > 0 && portions.every((part) => part.verified),
-    canVerify:
-      allocation.allocationValid &&
-      reviewReasons.length === 0 &&
-      portions.some((part) => part.remainingAmount > 0),
+    verification, verificationHistory: events, verifiedBy: name, verifiedByLabel: name,
+    verifiedById: latest?.verifiedBy ?? (useSavedStatus ? staffId(payment.lastCollectedBy) : null),
+    verifiedAt: latest?.verifiedAt ?? (useSavedStatus ? optionalDate(payment.lastCollectedAt) : null),
+    upiAmount: total("amount"), verifiedAmount: total("verifiedAmount"), remainingAmount: total("remainingAmount"),
+    verified: valid && portions.length > 0 && portions.every(part => part.verified),
+    canVerify: valid && portions.some(part => part.remainingAmount > 0),
+    canChangeMethod: !events.length && !(payment.collectionHistory?.length) &&
+      paise(payment.collectedAmount ?? 0) === 0 && paise(payment.collectedPhonePe ?? 0) === 0 &&
+      !payment.isCollected && !payment.isPhonePeCollected,
     reviewReasons,
-    financialReviewReasons: financialReasons,
   });
 }
+
 
 const createSummaryAccumulator = () => ({
   count: 0,
@@ -461,8 +354,7 @@ function scopeToChannels(row, channels) {
   );
   const parts = visibleChannels.map((channel) => row.verification[channel]);
   const collectedAt = parts
-    .flatMap((part) => part.history)
-    .map((entry) => entry.collectedAt)
+    .map((part) => part.collectedAt)
     .filter((value) => value && Number.isFinite(new Date(value).getTime()))
     .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0] || null;
   const total = (key) =>
@@ -510,7 +402,7 @@ export async function readUpiView(user, query, options = {}) {
       : null;
   const paymentQuery = {
     type: { $in: PAYMENT_RECEIPT_TYPES },
-    paymentMethod: digitalMethodPattern,
+    $and: [digitalPaymentCandidate],
     ...(createdAtRange ? { createdAt: createdAtRange } : {}),
   };
   Object.assign(paymentQuery, await upiScope(user, { candidate: paymentQuery, signal: options.signal }));
@@ -524,9 +416,7 @@ export async function readUpiView(user, query, options = {}) {
   const search = filter.search.toLowerCase();
   // Normalize before eligibility filtering so legacy method spellings are
   // not discarded by an exact-match MongoDB paymentMethod query.
-  const paymentRows = payments.filter((payment) =>
-    [...UPI_CHANNELS, "mixed"].includes(normalizePaymentMethod(payment.paymentMethod)),
-  ).map(upiPaymentRow);
+  const paymentRows = payments.map(upiPaymentRow);
   // Each method is a facet of the same date/search/status selection. Scope
   // mixed receipts to their digital portion before applying channel status.
   const matchesForMethod = (method) =>
@@ -556,7 +446,7 @@ export async function readUpiView(user, query, options = {}) {
               row._id,
               row.bookingId,
               row.transactionId,
-              ...row.upiLast4,
+              ...(row.upiLast4 ?? []),
               row.upiAmount,
               row.remainingAmount,
             ].some((value) =>
@@ -637,7 +527,7 @@ export async function readUpiView(user, query, options = {}) {
         .setOptions({ signal: options.signal }).lean()
     : [];
   const creatorsById = new Map(
-    creators.map((creator) => [String(creator._id), creator]),
+    creators.map((creator) => [String(creator._id), creatorSnapshot(creator)]),
   );
   const visibleData = data.map((row) => ({
     ...row,
@@ -710,7 +600,7 @@ function matchesUpiSearch(row, search) {
       row._id,
       row.bookingId,
       row.transactionId,
-      ...row.upiLast4,
+      ...(row.upiLast4 ?? []),
       row.upiAmount,
       row.remainingAmount,
     ].some((value) =>
@@ -742,8 +632,6 @@ async function readUpiSummary(filter, query, signal) {
 
   for await (const batch of cursor) {
    for (const payment of batch) {
-    const paymentMethod = normalizePaymentMethod(payment.paymentMethod);
-    if (![...UPI_CHANNELS, "mixed"].includes(paymentMethod)) continue;
     const row = upiPaymentRow(payment);
 
     for (const method of methodsToScan) {
@@ -858,8 +746,7 @@ async function readUpiPage(user, filter, signal) {
       : [];
   const query = {
     type: { $in: PAYMENT_RECEIPT_TYPES },
-    paymentMethod: digitalMethodPattern,
-    ...(dateMatches.length ? { $and: dateMatches } : {}),
+    $and: [digitalPaymentCandidate, ...dateMatches],
   };
   Object.assign(query, await upiScope(user, { candidate: query, signal }));
   const search = filter.search.toLowerCase();
@@ -892,7 +779,6 @@ async function readUpiPage(user, filter, signal) {
         .cursor({ batchSize: COLLECTION_READ_BATCH_SIZE });
 
   for await (const payment of cursor) {
-    if (!["phonepe", "gpay", "razorpay", "mixed"].includes(normalizePaymentMethod(payment.paymentMethod))) continue;
     let row = upiPaymentRow(payment);
     const channels = filter.method === "all" || filter.method === "mixed"
       ? UPI_CHANNELS
@@ -905,7 +791,7 @@ async function readUpiPage(user, filter, signal) {
       (search && ![
         row.customer?.fullName, row.customer?.mobileNumber, row.vehicle?.vehicleName,
         row.vehicle?.vehicleNumber, row._id, row.bookingId, row.transactionId,
-        ...row.upiLast4, row.upiAmount, row.remainingAmount,
+        ...(row.upiLast4 ?? []), row.upiAmount, row.remainingAmount,
       ].some((value) => String(value ?? "").toLowerCase().includes(search)))
     ) continue;
 
@@ -965,7 +851,7 @@ async function readUpiPage(user, filter, signal) {
   const creators = creatorIds.length
     ? await User.find({ _id: { $in: creatorIds } }).select("fullName username").setOptions({ signal: signal }).lean()
     : [];
-  const creatorsById = new Map(creators.map((creator) => [String(creator._id), creator]));
+  const creatorsById = new Map(creators.map((creator) => [String(creator._id), creatorSnapshot(creator)]));
   const data = visible.map((row) => ({
     ...row,
     createdBy: creatorsById.get(String(row.createdBy)) || null,
@@ -1044,6 +930,47 @@ function parsePaymentDateTime(paymentDate, paymentTime) {
   return { at, time: formatIstTime(at) };
 }
 
+// Collection accounting remains independent of verification eligibility.
+// Missing optional collection counters use the schema's established zero.
+function recordedCollections(payment) {
+  const allocation = classifyPayment(payment), method = normalizePaymentMethod(payment.paymentMethod);
+  const totals = { cash: 0, phonepe: 0, gpay: 0, razorpay: 0 };
+  const history = Array.isArray(payment.collectionHistory) ? payment.collectionHistory : [];
+  for (const entry of history) {
+    const channel = normalizePaymentMethod(entry?.channel || "cash"), amount = paise(entry?.amount);
+    if (!Object.hasOwn(totals, channel) || amount === null || !Number.isSafeInteger(totals[channel] + amount))
+      throw new ApiError(409, "The recorded collection has an invalid channel or amount. Contact your finance administrator.");
+    totals[channel] += amount;
+  }
+  const counter = value => value == null || value === "" ? 0 : paise(value);
+  const collected = counter(payment.collectedAmount), phone = counter(payment.collectedPhonePe);
+  if (collected === null || phone === null)
+    throw new ApiError(409, "The recorded collection amount is invalid. Contact your finance administrator.");
+  let unallocatedDigital = 0;
+  if (UPI_CHANNELS.includes(method)) {
+    // These old counters describe the receipt's actual channel, including
+    // historical GPay/Razorpay mirrors. They never allocate a PhonePe payment.
+    totals[method] = Math.max(totals[method], collected, phone);
+    if (totals[method] === 0 && (payment.isCollected || payment.isPhonePeCollected)) totals[method] = allocation.channels[method];
+  } else {
+    if (allocation.channels.cash > 0) totals.cash = Math.max(totals.cash, collected);
+    if (allocation.channels.phonepe > 0) totals.phonepe = Math.max(totals.phonepe, phone);
+    // Legacy generic UPI counters on a split are not a PhonePe allocation.
+    // They can cover an internal verification without being reassigned or
+    // collected again; channel-specific ledger entries remain authoritative.
+    const generic = Math.max(allocation.channels.cash > 0 ? 0 : collected,
+      allocation.channels.phonepe > 0 ? 0 : phone);
+    const digitalCollected = UPI_CHANNELS.reduce((sum, channel) => sum + totals[channel], 0);
+    const digitalAmount = UPI_CHANNELS.reduce((sum, channel) => sum + allocation.channels[channel], 0);
+    if (generic > digitalAmount) throw new ApiError(409, "Recorded digital collection exceeds the payment's UPI amount. Contact your finance administrator.");
+    unallocatedDigital = Math.max(0, generic - digitalCollected);
+  }
+  if (Object.keys(totals).some(channel => totals[channel] > (allocation.channels[channel] ?? 0)))
+    throw new ApiError(409, "A recorded collection exceeds the payment's channel amount. Contact your finance administrator.");
+  return { totals, unallocatedDigital,
+    counterOnly: history.length === 0 && (Object.values(totals).some(value => value > 0) || unallocatedDigital > 0 || payment.isCollected || payment.isPhonePeCollected) };
+}
+
 export async function verifyUpi(user, id, body = {}) {
   if (!mongoose.isObjectIdOrHexString(id))
     throw new ApiError(400, "Invalid payment ID");
@@ -1114,42 +1041,11 @@ export async function verifyUpi(user, id, body = {}) {
     );
 
   if (existingCollectionId !== undefined) {
-    if (paymentDate !== undefined || paymentTime !== undefined || channel !== current.paymentMethod && current.paymentMethod !== "mixed")
-      throw new ApiError(400, "Review cannot change the recorded method or payment date");
-    const part = current.verification[channel];
-    const entry = part.collectionEvidence.find(entry => String(entry._id) === existingCollectionId);
-    if (part.verifiedAmount !== expectedVerifiedAmount)
-      throw new ApiError(409, "Verification changed. Refresh before reviewing again.");
-    if (!entry?.canReconcile || paise(entry.amount) !== paise(amount))
-      throw new ApiError(409, "This collection cannot be confirmed safely. Review its allocation and ledger first.");
-    const now = new Date();
-    const name = optionalText(user.fullName) || optionalText(user.name) || optionalText(user.username);
-    const index = payment.collectionHistory.findIndex(entry => String(entry._id) === existingCollectionId);
-    const reviewFilter = {
-      _id: payment._id,
-      ...await upiScope(user, { candidate }),
-      // Include the entire evidence and allocation snapshot: two reviews or a
-      // concurrent collection must never overwrite each other's audit.
-      ...Object.fromEntries(fields.split(/\s+/).filter(key => !["bookingId", "customer", "vehicle", "createdBy", "lastCollectedByName", "lastCollectedAt", "collectionHistory", "note", "recordedByName"].includes(key))
-        .map(key => [key, payment[key] === undefined ? { $exists: false } : payment[key]])),
-      // Wrap the stored array so Mongoose does not hydrate/default legacy
-      // subdocuments while casting the literal used for snapshot equality.
-      $expr: { $and: [relationshipGuard, { $eq: [{ $ifNull: ["$collectionHistory", []] }, { $literal: payment.collectionHistory }] }] },
-    };
-    const saved = await PaymentHistory.findOneAndUpdate(reviewFilter, {
-      $set: { verificationStatus: paise(current.verifiedAmount) + paise(amount) === paise(current.upiAmount) ? "verified" : "partially_verified",
-        [`collectionHistory.${index}.verification`]: {
-        verifiedBy: user._id, verifiedByName: name, verifiedAt: now, note: optionalText(note),
-      } },
-      $inc: { __v: 1 },
-    }, { new: true, runValidators: true }).select(fields).lean();
-    if (!saved) throw new ApiError(409, "Payment changed during review. Refresh and try again.");
-    const updated = upiPaymentRow(saved).verification[channel];
-    return { success: true, data: { paymentId: id, channel, transactionAmount: amount,
-      verifiedAmount: updated.verifiedAmount, remainingAmount: updated.remainingAmount,
-      verifiedBy: name, verifiedAt: now, existingCollectionId, verificationStatus: saved.verificationStatus,
-      payment: upiPaymentRow(saved),
-    }, view: null };
+    const entry = (payment.collectionHistory || []).find(entry => String(entry._id) === existingCollectionId);
+    if (paymentDate !== undefined || paymentTime !== undefined || !entry || normalizePaymentMethod(entry.channel) !== channel)
+      throw new ApiError(400, "The recorded collection does not match this verification");
+    if (entry.verification || paise(entry.amount) !== paise(amount))
+      throw new ApiError(409, "The recorded collection changed. Refresh before verifying again.");
   }
 
   // ---- Corrections staff make while verifying -----------------------------
@@ -1237,34 +1133,55 @@ export async function verifyUpi(user, id, body = {}) {
   if (!row.canVerify)
     throw new ApiError(
       409,
-      "This payment needs reconciliation before verification",
+      row.reviewReasons.join(" ") || "This payment has no outstanding verification amount",
     );
   if (paise(amount) > paise(portion.remainingAmount))
     throw new ApiError(400, "Amount exceeds the unverified UPI portion");
   const now = new Date(),
     name = optionalText(user.fullName) || optionalText(user.name) || optionalText(user.username);
   const total = (paise(portion.verifiedAmount) + paise(amount)) / 100;
-  const set = { verificationStatus: paise(row.verifiedAmount) + paise(amount) === paise(row.upiAmount) ? "verified" : "partially_verified" };
-  if (channel === "phonepe") {
-    set.collectedPhonePe = total;
-    set.isPhonePeCollected = total === portion.amount;
+  const collection = recordedCollections({ ...payment, ...changes });
+  const collected = collection.totals[channel];
+  let collectionDelta = Math.max(0, paise(total) - collected);
+  if (collection.unallocatedDigital > 0 && collectionDelta > 0) {
+    const recordedDigital = collection.unallocatedDigital + UPI_CHANNELS.reduce((sum, key) => sum + collection.totals[key], 0);
+    if (paise(row.verifiedAmount) + paise(amount) > recordedDigital)
+      throw new ApiError(409, "This split's existing collection has no channel allocation for additional money. Contact your finance administrator.");
+    collectionDelta = 0;
   }
-  if (row.paymentMethod === channel)
-    Object.assign(set, {
-      collectedAmount: total,
-      isCollected: total === portion.amount,
-      lastCollectedAt: now,
-      lastCollectedBy: user._id,
-      lastCollectedByName: name,
+  const collectedTotal = (collected + collectionDelta) / 100;
+  if (collectionDelta > 0 && collection.counterOnly && row.paymentMethod === "mixed" && channel !== "phonepe")
+    throw new ApiError(409, "This split payment has collection amounts without channel history. Contact your finance administrator before recording another collection.");
+  const canonicalHistory = Array.isArray(payment.verificationHistory);
+  const verificationEvent = {
+    channel, amount, verifiedBy: user._id, verifiedByName: name, verifiedAt: now,
+    note: optionalText(note), ...(Object.keys(adjustment).length ? { adjustment } : {}),
+  };
+  // Append to existing verification history without recasting or rewriting its
+  // historical entries. Normalize legacy collection audits only on first use.
+  const set = {
+    verificationStatus: paise(row.verifiedAmount) + paise(amount) === paise(row.upiAmount) ? "verified" : "partially_verified",
+    ...(!canonicalHistory ? { verificationHistory: [
+      ...recordedVerifications(payment).events.map(entry => ({ ...entry, _id: staffId(entry._id) })), verificationEvent,
+    ] } : {}),
+  };
+  // Only newly collected money changes balances. Verification of an existing
+  // collection changes the verification audit and status alone.
+  if (collectionDelta > 0) {
+    if (channel === "phonepe") {
+      set.collectedPhonePe = collectedTotal;
+      set.isPhonePeCollected = collectedTotal === portion.amount;
+    }
+    if (row.paymentMethod === channel) Object.assign(set, {
+      collectedAmount: collectedTotal, isCollected: collectedTotal === portion.amount,
+      lastCollectedAt: now, lastCollectedBy: user._id, lastCollectedByName: name,
     });
-  // An eligible pure GPay/Razorpay row with a nonzero PhonePe counter has
-  // already passed the exact legacy-mirror checks above. Keep that existing
-  // mirror in sync on partial verification, without creating a PhonePe event.
-  if (["gpay", "razorpay"].includes(channel) && row.paymentMethod === channel &&
-      paise(payment.collectedPhonePe ?? 0) > 0) {
-    set.collectedPhonePe = total;
-    set.isPhonePeCollected = total === portion.amount;
+    if (["gpay", "razorpay"].includes(channel) && row.paymentMethod === channel && paise(payment.collectedPhonePe ?? 0) > 0) {
+      set.collectedPhonePe = collectedTotal;
+      set.isPhonePeCollected = collectedTotal === portion.amount;
+    }
   }
+
   const stored = (value) => (value === undefined ? { $exists: false } : value);
   // Compare the complete snapshot that determined eligibility. Cash and UPI
   // audit appends bump __v, so concurrent actions cannot overwrite each other.
@@ -1276,44 +1193,46 @@ export async function verifyUpi(user, id, body = {}) {
       "isCollected",
       "isPhonePeCollected",
       "amount",
+      "type",
       "paymentMethod",
       "paymentBreakdown",
-      "customPaymentDate",
-      "paymentDate",
-      "paymentTime",
-      "source",
-      "verificationStatus",
     ].map((key) => [key, stored(payment[key])]),
   );
   const update = { ...changes, ...set };
   const hasAdjustment = Object.keys(adjustment).length > 0;
+  const push = {
+    ...(canonicalHistory ? { verificationHistory: verificationEvent } : {}),
+    ...(collectionDelta > 0 && !collection.counterOnly ? { collectionHistory: {
+      channel,
+      amount: collectionDelta / 100,
+      collectedBy: user._id,
+      collectedByName: name,
+      collectedAt: now,
+      verification: { verifiedBy: user._id, verifiedByName: name, verifiedAt: now, note: optionalText(note) },
+      note: note.trim(),
+      ...(hasAdjustment ? { adjustment } : {}),
+    } } : {}),
+  };
+  if (payment.collectionHistory === null && push.collectionHistory) {
+    update.collectionHistory = [push.collectionHistory];
+    delete push.collectionHistory;
+  }
   const saved = await PaymentHistory.findOneAndUpdate(
     {
       _id: id,
       ...await upiScope(user, { candidate }),
       ...guard,
-      $expr: { $and: [relationshipGuard, {
-        $eq: [
-          { $size: { $ifNull: ["$collectionHistory", []] } },
-          (payment.collectionHistory || []).length,
-        ],
-      }] },
+      $expr: { $and: [relationshipGuard,
+        ...["customPaymentDate", "paymentDate", "paymentTime", "verificationStatus"].map(key =>
+          ({ $eq: [{ $ifNull: [`$${key}`, null] }, { $literal: payment[key] ?? null }] })),
+        { $eq: [{ $ifNull: ["$collectionHistory", []] }, { $literal: payment.collectionHistory || [] }] },
+        { $eq: [{ $ifNull: ["$verificationHistory", []] }, { $literal: payment.verificationHistory || [] }] },
+      ] },
     },
     {
       ...(Object.keys(update).length ? { $set: update } : {}),
       $inc: { __v: 1 },
-      $push: {
-        collectionHistory: {
-          channel,
-          amount,
-          collectedBy: user._id,
-          collectedByName: name,
-          collectedAt: now,
-          verification: { verifiedBy: user._id, verifiedByName: name, verifiedAt: now, note: optionalText(note) },
-          note: note.trim(),
-          ...(hasAdjustment ? { adjustment } : {}),
-        },
-      },
+      ...(Object.keys(push).length ? { $push: push } : {}),
     },
     { new: true, runValidators: true },
   )

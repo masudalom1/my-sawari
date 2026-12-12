@@ -73,6 +73,18 @@ const collectionEntrySchema = new mongoose.Schema(
   },
 );
 
+// A verification can confirm money already collected. Keep its audit on the
+// same payment without appending that money to the collection ledger again.
+const verificationEntrySchema = new mongoose.Schema({
+  channel: { type: String, enum: ["phonepe", "gpay", "razorpay"], required: true },
+  amount: { type: Number, required: true, min: 0 },
+  verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+  verifiedByName: { type: String, default: null },
+  verifiedAt: { type: Date, default: null },
+  note: { type: String, default: null },
+  adjustment: { type: collectionAdjustmentSchema, default: undefined },
+});
+
 const paymentHistorySchema = new mongoose.Schema(
   {
     company: {
@@ -246,10 +258,11 @@ const paymentHistorySchema = new mongoose.Schema(
       required: true,
     },
 
-    // Existing Customer App fields; absent historical values stay absent.
+    // Saved payment metadata; absent historical values stay absent.
     recordedByName: { type: String, default: undefined },
     source: { type: String, default: undefined },
     verificationStatus: { type: String, default: undefined },
+    verificationHistory: { type: [verificationEntrySchema], default: undefined },
 
     isCollected: {
       type: Boolean,
