@@ -41,4 +41,16 @@ test("dashboard calendar import includes removed vehicles and trustworthy lifecy
   assert.ok(currentRecord.deletedAt);
   assert.equal(legacyRecord.isDeleted, true);
   assert.equal(legacyRecord.deletedAt, null);
+
+  // Exercise the same authenticated endpoints used by Home, including
+  // removed/legacy vehicles. Real controllers and MongoDB, no API substitutes.
+  for (const path of ["/dashboard/stats", "/dashboard/bookings/timeline?scope=live"]) {
+    const denied = await client(ctx.base)("GET", path);
+    assert.equal(denied.status, 401, path);
+    const response = await api("GET", path);
+    assert.equal(response.status, 200, response.json.message);
+    assert.equal(response.json.success, true);
+    if (path.endsWith("stats")) assert.equal(response.json.stats.totalVehicles, 0);
+    else assert.deepEqual(response.json.bookings, []);
+  }
 });

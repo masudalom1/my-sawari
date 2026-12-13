@@ -13,7 +13,9 @@ const rbacEnforcementMode = getRbacEnforcementMode();
 
 const PORT = process.env.PORT || 5000;
 
-connectDB();
+// Do not accept authenticated dashboard reads while Mongoose is still
+// connecting: buffered queries can time out and return 500 during startup.
+await connectDB();
 
 const server = app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
