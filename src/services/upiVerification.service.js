@@ -150,7 +150,7 @@ export function parseUpiQuery(query = {}) {
     method: "all",
     month: "",
     date: "",
-    dateType: "created",
+    dateType: "payment",
     search: "",
     page: "1",
     limit: "25",
@@ -605,7 +605,7 @@ function withDateBasis(row, dateType) {
     ? row.createdAt
     : dateType === "collected"
       ? row.collectedAt
-      : row.effectivePaymentDate;
+      : (row.effectivePaymentDate ?? row.createdAt);
   return {
     ...row,
     dateValue,
@@ -965,9 +965,12 @@ async function readUpiPage(user, filter, signal) {
     ? dateRanges.map((range) => ({ createdAt: range }))
     : filter.dateType === "payment"
       ? dateRanges.map((range) => ({
-          // Either field can be the effective date on legacy records. This
-          // superset is narrowed using the existing precedence below.
-          $or: [{ customPaymentDate: range }, { paymentDate: range }],
+          // Match Operation App payment-date semantics: customPaymentDate -> paymentDate -> createdAt.
+          $or: [
+            { customPaymentDate: range },
+            { customPaymentDate: null, paymentDate: range },
+            { customPaymentDate: null, paymentDate: null, createdAt: range },
+          ],
         }))
       : [];
   const query = {
@@ -989,7 +992,7 @@ async function readUpiPage(user, filter, signal) {
         {
           $set: {
             _upiEffectivePaymentDate: {
-              $ifNull: ["$customPaymentDate", "$paymentDate"],
+              $ifNull: ["$customPaymentDate", { $ifNull: ["$paymentDate", "$createdAt"] }],
             },
           },
         },

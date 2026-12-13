@@ -103,16 +103,43 @@ test("UPI read includes legacy payment-method spellings supported by the shared 
   }
 });
 
-test("relative tabs use IST createdAt; channel, month, date and transaction search compose", async () => {
-  assert.equal((await get("tab=today")).json.total, 3);
-  assert.equal((await get("tab=yesterday")).json.data[0]._id, String(razorpay._id));
-  assert.equal((await get("tab=all&method=gpay")).json.total, 2);
-  assert.equal((await get("tab=all&method=gpay")).json.summary.amount, 500);
-  assert.equal((await get("tab=all&method=mixed")).json.total, 1);
-  assert.equal((await get(`tab=all&month=${today.slice(0, 7)}&date=${today}&search=1234`)).json.total, 3);
-  const empty = await get("tab=all&search=no-match");
-  assert.equal(empty.json.summary.amount, 0); assert.deepEqual(empty.json.groups, []);
-  for (const total of Object.values(empty.json.methodTotals)) assert.deepEqual(total, { amount: 0, count: 0 });
+test("relative tabs use IST payment date with createdAt fallback; channel, month, date and transaction search compose", async () => {
+  const createdTodayPaidYesterday = await make({
+    paymentMethod: "phonepe",
+    amount: 500,
+    paymentDate: `${addDayKeys(today, -1)}T12:00:00+05:30`,
+    customPaymentDate: `${addDayKeys(today, -1)}T12:00:00+05:30`,
+  });
+  const missingPaymentDateToday = await make({
+    paymentMethod: "phonepe",
+    amount: 250,
+    paymentDate: null,
+    customPaymentDate: null,
+  });
+  try {
+    const todayDefault = await get("tab=today");
+    assert.equal(todayDefault.json.dateType, "payment");
+    assert.equal(todayDefault.json.total, 4);
+    assert.equal(todayDefault.json.methodTotals.phonepe.amount, 550);
+    assert.ok(todayDefault.json.data.some((row) => row._id === String(missingPaymentDateToday._id)));
+    assert.ok(!todayDefault.json.data.some((row) => row._id === String(createdTodayPaidYesterday._id)));
+
+    const yesterdayDefault = await get("tab=yesterday");
+    assert.equal(yesterdayDefault.json.total, 2);
+    assert.ok(yesterdayDefault.json.data.some((row) => row._id === String(razorpay._id)));
+    assert.ok(yesterdayDefault.json.data.some((row) => row._id === String(createdTodayPaidYesterday._id)));
+
+    assert.equal((await get("tab=today&dateType=created")).json.total, 5);
+    assert.equal((await get("tab=all&method=gpay")).json.total, 2);
+    assert.equal((await get("tab=all&method=gpay")).json.summary.amount, 500);
+    assert.equal((await get("tab=all&method=mixed")).json.total, 1);
+    assert.equal((await get(`tab=all&month=${today.slice(0, 7)}&date=${today}&search=1234`)).json.total, 4);
+    const empty = await get("tab=all&search=no-match");
+    assert.equal(empty.json.summary.amount, 0); assert.deepEqual(empty.json.groups, []);
+    for (const total of Object.values(empty.json.methodTotals)) assert.deepEqual(total, { amount: 0, count: 0 });
+  } finally {
+    await PaymentHistory.deleteMany({ _id: { $in: [createdTodayPaidYesterday._id, missingPaymentDateToday._id] } });
+  }
 });
 
 test("date type controls UPI filtering, grouping and page/summary results", async () => {
@@ -250,11 +277,18 @@ test("UPI page keeps missing optional dates and times while sorting by the selec
     const all = await get(`tab=all&section=page&dateType=payment&search=${encodeURIComponent(marker)}`);
     assert.equal(all.status, 200);
     assert.deepEqual(all.json.data.map((row) => row._id), [
-      String(rows[3]._id), String(rows[2]._id), String(rows[1]._id), String(rows[0]._id),
+      String(rows[3]._id), String(rows[2]._id), String(rows[0]._id), String(rows[1]._id),
     ]);
     assert.ok(all.json.data.filter((row) => !row.paymentDate).every((row) =>
       row.effectivePaymentDate === null && row.paymentTime === null,
     ));
+
+    const paymentJan2 = await get(
+      `tab=all&section=page&dateType=payment&date=2024-01-02&search=${encodeURIComponent(marker)}`,
+    );
+    assert.equal(paymentJan2.status, 200);
+    assert.deepEqual(paymentJan2.json.data.map((row) => row._id), [String(rows[2]._id), String(rows[0]._id)]);
+    assert.equal(paymentJan2.json.data[1].effectivePaymentDate, null);
 
     const created = await get(
       `tab=all&section=page&dateType=created&date=2024-01-02&search=${encodeURIComponent(marker)}`,
@@ -618,8 +652,8 @@ test("Today and Yesterday use Payment Report recorded-date boundaries; cards ret
   assert.equal((await verify(atEnd, "gpay", 100)).status, 200);
   assert.equal((await verify(beforeStart, "gpay", 100)).status, 200);
   const before = await PaymentHistory.find().sort({ _id: 1 }).lean();
-  const current = (await get("tab=today&search=IST%20filter%20fixture")).json;
-  const previous = (await get("tab=yesterday&search=IST%20filter%20fixture")).json;
+  const current = (await get("tab=today&dateType=created&search=IST%20filter%20fixture")).json;
+  const previous = (await get("tab=yesterday&dateType=created&search=IST%20filter%20fixture")).json;
   assert.deepEqual(new Set(current.data.map((row) => row._id)), new Set([atStart, atEnd, overridden, missingDate].map((row) => String(row._id))));
   assert.deepEqual(new Set(previous.data.map((row) => row._id)), new Set([beforeStart].map((row) => String(row._id))));
   assert.ok(!current.data.some((row) => row._id === String(afterEnd._id)));
@@ -635,7 +669,15 @@ test("Today and Yesterday use Payment Report recorded-date boundaries; cards ret
   }
   assert.equal(current.summary.verified.count, 1); assert.equal(current.summary.pending.count, 3);
   assert.equal(previous.summary.verified.count, 1); assert.equal(previous.summary.pending.count, 0);
-  const all = (await get("tab=all&search=IST%20filter%20fixture")).json;
+  // Default (dateType=payment) aligns with Operation App: effective payment date with createdAt fallback.
+  const defaultToday = (await get("tab=today&search=IST%20filter%20fixture")).json;
+  const defaultYesterday = (await get("tab=yesterday&search=IST%20filter%20fixture")).json;
+  assert.equal(defaultToday.dateBasis, "paymentDate");
+  assert.deepEqual(new Set(defaultToday.data.map((row) => row._id)), new Set([atStart, atEnd, missingDate].map((row) => String(row._id))));
+  assert.deepEqual(new Set(defaultYesterday.data.map((row) => row._id)), new Set([beforeStart, overridden].map((row) => String(row._id))));
+  assert.equal(defaultToday.summary.amount, 300);
+  assert.equal(defaultYesterday.summary.amount, 200);
+  const all = (await get("tab=all&dateType=created&search=IST%20filter%20fixture")).json;
   assert.equal(all.total, 6);
   assert.equal(all.data.find((row) => row._id === String(missingDate._id)).paymentDay, null);
   assert.equal(all.data.find((row) => row._id === String(missingDate._id)).recordedDay, today);
@@ -663,7 +705,7 @@ test("createdAt groups retain missing optional fields, sort deterministically an
   await PaymentHistory.collection.insertMany(fixtures);
   try {
     const before = await PaymentHistory.collection.find({ "customer.fullName": marker }).sort({ _id: 1 }).toArray();
-    const scope = `search=${encodeURIComponent(marker)}&limit=all`;
+    const scope = `dateType=created&search=${encodeURIComponent(marker)}&limit=all`;
     const all = (await get(`tab=all&${scope}`)).json;
     assert.equal(all.total, 6); assert.equal(all.summary.amount, 976.3);
     assert.deepEqual(all.groups.map((group) => group.date), [nextDay, previousDay, null]);
