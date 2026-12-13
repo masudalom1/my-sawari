@@ -40,6 +40,23 @@ test("server exits with a clear message (names only) when required env is missin
   }
 });
 
+test("API does not listen before its database connection is ready", () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "mysawari-db-readiness-"));
+  try {
+    const result = runIn(cwd, [serverPath], {
+      NODE_ENV: "test",
+      PORT: "0",
+      MONGO_URI: "mongodb://127.0.0.1:1/unavailable_test_database",
+      JWT_ACCESS_SECRET: "test-only-readiness-secret",
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /MongoDB connection failed/);
+    assert.doesNotMatch(result.stdout, /Server running on port/);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test(".env is loaded before modules that read process.env at import (Cloudinary, WATI)", () => {
   const firstImport = readFileSync(serverPath, "utf8").match(/^import\s+["'][^"']+["']|^import\s.+$/m)[0];
   assert.equal(firstImport, 'import "dotenv/config"');

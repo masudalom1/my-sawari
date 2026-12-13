@@ -14,7 +14,9 @@ const rbacEnforcementMode = getRbacEnforcementMode();
 
 const PORT = process.env.PORT || 5000;
 
-connectDB();
+// Do not accept authenticated dashboard reads while Mongoose is still
+// connecting: buffered queries can time out and return 500 during startup.
+await connectDB();
 
 // Warm default 30-day customer intelligence report silently after startup so first dashboard visit is instant
 setTimeout(() => {
