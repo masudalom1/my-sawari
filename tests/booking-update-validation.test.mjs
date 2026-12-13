@@ -26,8 +26,14 @@ test("booking partial updates preserve omitted data and validate availability be
   assert.deepEqual(saved.payment, before.payment);
   assert.equal((await api("PUT", path, { toDate: "2026-11-03", dropTime: "18:00" })).status, 200);
   saved = await Booking.findById(record._id).lean();
-  assert.deepEqual(saved.payment, before.payment);
-  assert.equal(saved.totalDays, 2);
+  assert.deepEqual(saved.payment, {
+    ...before.payment,
+    vehicleRent: 3600,
+    rentalRate: 1200,
+    totalAmount: 3900,
+    balanceAmount: 3400,
+  });
+  assert.equal(saved.totalDays, 3);
   assert.equal((await api("PUT", path, { pickup: { landmark: "" }, tripType: "local" })).status, 200);
   saved = await Booking.findById(record._id).lean();
   assert.equal(saved.pickup.landmark, "");

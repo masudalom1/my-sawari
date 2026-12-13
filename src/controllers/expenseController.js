@@ -5,7 +5,7 @@
 // Expenses -> Team Expense: scoped finance approvals, transfers and staff wallets.
 import mongoose from "mongoose";
 import cloudinary from "../config/cloudinary.js";
-import Expense, { CATEGORIES, CATEGORY_LIST, CATEGORY_TO_MAIN, MAIN_CATEGORIES, MAIN_CATEGORY_KEYS, PERMISSION_GIVERS, STATUSES, EXPENSE_SOURCES, PAY_TO, PAYOUT_METHODS, PAYEE_TYPES, TRANSFER_METHODS, WALLET_METHODS, Wallet, WalletTransaction, mainOf } from "../models/Expense.js";
+import Expense, { CATEGORIES, CATEGORY_LIST, CATEGORY_TO_MAIN, DETAILS_REQUIRED_CATEGORIES, MAIN_CATEGORIES, MAIN_CATEGORY_KEYS, PERMISSION_GIVERS, STATUSES, EXPENSE_SOURCES, PAY_TO, PAYOUT_METHODS, PAYEE_TYPES, TRANSFER_METHODS, WALLET_METHODS, Wallet, WalletTransaction, itemAllowsVehicle, mainOf } from "../models/Expense.js";
 import ExpenseCategory from "../models/ExpenseCategory.js";
 import User from "../models/user.model.js";
 import Vehicle from "../models/vehicle.model.js";
@@ -517,10 +517,12 @@ export const createExpense = withUploads(async (req, res) => {
   const categoryMain = customMain?.label ?? categoryMainValue;
   const categoryKey = customCategory?.label ?? category;
   const categoryMainLabel = MAIN_LABEL[categoryMainValue] ?? customMain?.label ?? categoryMainValue;
-  if (category === "other" && str(body.subCategory).length < 2) errors.subCategory = "Write the sub category";
+  const needsSubDetail = DETAILS_REQUIRED_CATEGORIES.has(category);
+  if (needsSubDetail && str(body.subCategory).length < 2) errors.subCategory = "Write the sub category";
   if (!Number.isFinite(amount) || amount <= 0) errors.amount = "Enter a valid amount";
   let vehicle;
-  if ((CATEGORIES.includes(category) || customCategory) && categoryMain === "maintenance") {
+  const allowsVehicle = (CATEGORIES.includes(category) || customCategory) && itemAllowsVehicle(category, categoryMain);
+  if ((CATEGORIES.includes(category) || customCategory) && (categoryMain === "maintenance" || (allowsVehicle && str(body.vehicleId)))) {
     const found = await findVehicle(body.vehicleId);
     if (found.error) errors.vehicleId = found.error;
     else vehicle = found.value;
@@ -582,7 +584,7 @@ export const createExpense = withUploads(async (req, res) => {
     categoryLabel,
     mainCategory: categoryMain,
     mainCategoryLabel: categoryMainLabel,
-    subCategory: category === "other" ? str(body.subCategory).slice(0, 40) : undefined,
+    subCategory: needsSubDetail ? str(body.subCategory).slice(0, 40) : undefined,
     vehicle, // only for Maintenance
     amount,
     expenseAt: expenseAt.value,

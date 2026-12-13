@@ -15,30 +15,78 @@ const verification = (channel, amount, extra = {}) => ({ _id: new mongoose.Types
   verifiedBy: actor, verifiedByName: "Actual employee", verifiedAt: at, ...extra });
 
 for (const channel of ["phonepe", "gpay", "razorpay"]) {
-  test(`${channel} collection flags, counters, source and collection actors do not prove verification`, () => {
+  test(`${channel} uncollected flags and text hints stay pending while Operation App collection evidence counts as verified`, () => {
     for (const verificationStatus of [undefined, null, "", "pending", "failed"]) {
-      const payment = receipt(channel, 600, { verificationStatus, source: "customer_app",
-        isVerified: true, isCollected: true, isPhonePeCollected: true, collectedAmount: 600, collectedPhonePe: 600,
-        transactionId: "pay_OnlyAReference", note: "Razorpay Verified",
-        collectionHistory: [{ channel, amount: 600, collectedBy: actor, collectedByName: "Collector", collectedAt: at }] });
-      const before = JSON.stringify(payment), revenue = collectedOf(payment, 600);
-      const row = upiPaymentRow(payment);
+      const uncollected = receipt(channel, 600, { verificationStatus,
+        isVerified: true, transactionId: channel === "razorpay" ? "1234" : "pay_OnlyAReference",
+        note: "Razorpay Verified", collectionHistory: [] });
+      const before = JSON.stringify(uncollected), revenue = collectedOf(uncollected, 600);
+      const row = upiPaymentRow(uncollected);
       assert.equal(row.verified, false); assert.equal(row.canVerify, true);
       assert.equal(row.verifiedAmount, 0); assert.equal(row.remainingAmount, 600);
       assert.deepEqual(row.reviewReasons, []); assert.equal(row.verifiedBy, null); assert.equal(row.verifiedAt, null);
       assert.deepEqual(row.verification[channel].history, []);
-      assert.equal(JSON.stringify(payment), before); assert.equal(collectedOf(payment, 600), revenue);
+      assert.equal(JSON.stringify(uncollected), before); assert.equal(collectedOf(uncollected, 600), revenue);
+
+      if (verificationStatus !== "failed") {
+        const opCollected = receipt(channel, 600, {
+          verificationStatus,
+          isCollected: true,
+          isPhonePeCollected: true,
+          collectedAmount: 600,
+          collectedPhonePe: 600,
+          lastCollectedByName: "Sazzat",
+          lastCollectedAt: at,
+          collectionHistory: [{ channel, amount: 600, collectedBy: actor, collectedByName: "Sazzat", collectedAt: at }],
+        });
+        const opRow = upiPaymentRow(opCollected);
+        assert.equal(opRow.verified, true);
+        assert.equal(opRow.verifiedAmount, 600);
+        assert.equal(opRow.remainingAmount, 0);
+        assert.equal(opRow.canVerify, false);
+        assert.equal(opRow.verifiedBy, "Sazzat");
+        assert.equal(opRow.verifiedAt, at);
+        assert.equal(opRow.verification[channel].history.length, 1);
+      }
     }
   });
-  test(`${channel} uses a saved full verification status consistently for every source`, () => {
-    for (const source of [undefined, null, "customer_app", "operation_app", "website"]) {
-      const payment = receipt(channel, 600, { source, verificationStatus: "verified" });
-      const row = upiPaymentRow(payment);
-      assert.equal(row.verified, true); assert.equal(row.displayStatus, "Verified");
-      assert.equal(row.verifiedAmount, 600); assert.equal(row.remainingAmount, 0); assert.equal(row.canVerify, false);
-      assert.equal(row.verifiedBy, null); assert.equal(row.verifiedAt, null);
-      assert.deepEqual(row.verification[channel].history, []);
-      assert.equal(row.verificationSource, undefined); assert.equal(row.verification[channel].verificationSource, undefined);
+  test(`${channel} trusts saved full verification status for Customer App or records with digital collection evidence`, () => {
+    const cust = upiPaymentRow(receipt(channel, 600, { source: "customer_app", verificationStatus: "verified" }));
+    assert.equal(cust.verified, true); assert.equal(cust.displayStatus, "Verified");
+    assert.equal(cust.verifiedAmount, 600); assert.equal(cust.remainingAmount, 0); assert.equal(cust.canVerify, false);
+
+    for (const source of [undefined, null, "operation_app", "website"]) {
+      const collected = upiPaymentRow(receipt(channel, 600, {
+        source,
+        verificationStatus: "verified",
+        isPhonePeCollected: true,
+        collectedPhonePe: 600,
+      }));
+      assert.equal(collected.verified, true); assert.equal(collected.displayStatus, "Verified");
+      assert.equal(collected.verifiedAmount, 600); assert.equal(collected.remainingAmount, 0); assert.equal(collected.canVerify, false);
+      assert.equal(collected.verifiedBy, null); assert.equal(collected.verifiedAt, null);
+      assert.deepEqual(collected.verification[channel].history, []);
+      assert.equal(collected.verificationSource, undefined); assert.equal(collected.verification[channel].verificationSource, undefined);
+
+      // Uncollected staff/operation_app records poisoned with default verificationStatus: "verified" must stay Pending
+      const uncollected = upiPaymentRow(receipt(channel, 600, {
+        source,
+        verificationStatus: "verified",
+        isCollected: false,
+        isPhonePeCollected: false,
+        collectedAmount: 0,
+        collectedPhonePe: 0,
+        lastCollectedAt: null,
+        lastCollectedBy: null,
+        lastCollectedByName: "",
+        collectionHistory: [],
+      }));
+      assert.equal(uncollected.verified, false); assert.equal(uncollected.displayStatus, "Pending");
+      assert.equal(uncollected.verifiedAmount, 0); assert.equal(uncollected.remainingAmount, 600); assert.equal(uncollected.canVerify, true);
+
+      const bareUncollected = upiPaymentRow(receipt(channel, 600, { source, verificationStatus: "verified" }));
+      assert.equal(bareUncollected.verified, false); assert.equal(bareUncollected.displayStatus, "Pending");
+      assert.equal(bareUncollected.verifiedAmount, 0); assert.equal(bareUncollected.remainingAmount, 600); assert.equal(bareUncollected.canVerify, true);
     }
   });
   test(`${channel} explicit stored audit proves verification even when optional metadata is absent`, () => {
@@ -60,13 +108,14 @@ test("legacy partial saved audits retain actual employee and date without requir
   assert.deepEqual(row.reviewReasons, []);
 });
 
-test("explicit nested verification is supported without inferring proof from its collection actor", () => {
+test("nested verification metadata takes priority over raw collection actor while still counting follow-up Operation App collections", () => {
   const row = upiPaymentRow(receipt("gpay", 600, { collectionHistory: [
     { channel: "gpay", amount: 500, collectedByName: "Collector", verification: { verifiedBy: actor, verifiedByName: "Verifier", verifiedAt: at } },
-    { channel: "gpay", amount: 100, collectedBy: actor, collectedAt: at },
+    { channel: "gpay", amount: 100, collectedBy: actor, collectedByName: "Sazzat", collectedAt: at },
   ] }));
-  assert.equal(row.verifiedAmount, 500); assert.equal(row.remainingAmount, 100);
-  assert.equal(row.verifiedBy, "Verifier"); assert.equal(row.verification.gpay.history.length, 1);
+  assert.equal(row.verifiedAmount, 600); assert.equal(row.remainingAmount, 0);
+  assert.equal(row.verification.gpay.history[0].verifiedByName, "Verifier");
+  assert.equal(row.verification.gpay.history.length, 2);
 });
 
 test("canonical verification events are counted once independently of matching collection history", () => {
@@ -86,13 +135,14 @@ test("a recorded partial amount takes precedence over a stale full status for ev
   }
 });
 
-test("legacy GPay and Razorpay PhonePe mirrors never allocate or verify PhonePe", () => {
+test("legacy GPay and Razorpay PhonePe mirrors allocate their actual channel instead of PhonePe", () => {
   for (const channel of ["gpay", "razorpay"]) {
     const row = upiPaymentRow(receipt(channel, 300, { collectedAmount: 300, collectedPhonePe: 300,
       isCollected: true, isPhonePeCollected: true }));
     assert.equal(row.verification.phonepe.amount, 0); assert.equal(row.verification.phonepe.verifiedAmount, 0);
-    assert.equal(row.verification[channel].amount, 300); assert.equal(row.verifiedAmount, 0);
-    assert.equal(row.canVerify, true); assert.deepEqual(row.reviewReasons, []);
+    assert.equal(row.verification[channel].amount, 300); assert.equal(row.verifiedAmount, 300);
+    assert.equal(row.verified, true);
+    assert.equal(row.canVerify, false); assert.deepEqual(row.reviewReasons, []);
   }
 });
 
@@ -119,11 +169,34 @@ test("duplicate verification IDs do not count twice, and over-verification is no
   assert.equal(excess.verifiedAmount, 700); assert.equal(excess.remainingAmount, -100); assert.equal(excess.verified, false);
 });
 
-test("missing money and invalid splits remain financial validation errors", () => {
-  for (const extra of [{ amount: undefined }, { amount: null }, { amount: 1.001 }, { paymentBreakdown: { gpay: 599 } }]) {
+test("missing money and invalid mixed splits remain financial validation errors, while single-method uses payment amount", () => {
+  for (const extra of [{ amount: undefined }, { amount: null }, { amount: 1.001 }, { paymentMethod: "mixed", paymentBreakdown: { cash: 100, gpay: 499 } }]) {
     const row = upiPaymentRow(receipt("gpay", 600, extra));
     assert.equal(row.verified, false); assert.equal(row.canVerify, false); assert.ok(row.reviewReasons.length);
   }
+  const anshuman = upiPaymentRow({
+    _id: new mongoose.Types.ObjectId(),
+    bookingId: new mongoose.Types.ObjectId("6b1b78c8436e962ee045e578"),
+    type: "handover",
+    source: "operation_app",
+    amount: 4770,
+    paymentMethod: "phonepe",
+    paymentBreakdown: { cash: 0, phonePe: 4720, gpay: 0, razorpay: 0 },
+    isCollected: true,
+    isPhonePeCollected: true,
+    collectedAmount: 4770,
+    collectedPhonePe: 4770,
+    lastCollectedAt: at,
+    lastCollectedBy: actor,
+    lastCollectedByName: "Sazzat",
+    collectionHistory: [{ _id: new mongoose.Types.ObjectId(), channel: "phonepe", collectedBy: actor, collectedByName: "Sazzat", amount: 4770, collectedAt: at }],
+  });
+  assert.equal(anshuman.upiAmount, 4770);
+  assert.equal(anshuman.verifiedAmount, 4770);
+  assert.equal(anshuman.remainingAmount, 0);
+  assert.equal(anshuman.verified, true);
+  assert.equal(anshuman.displayStatus, "Verified");
+  assert.deepEqual(anshuman.reviewReasons, []);
   assert.equal(upiPaymentRow(receipt("gpay", undefined, { amount: undefined })).amount, null);
 });
 
@@ -136,40 +209,76 @@ test("invalid optional historical metadata becomes null without inventing displa
   assert.deepEqual(row.upiLast4, ["5931"]); assert.equal(row.canVerify, true);
 });
 
-test("each automatic-verification hint alone leaves every UPI channel unverified", () => {
+test("non-collection hints alone never verify any UPI channel without recorded collection or verified status", () => {
   const hints = [
-    { source: "customer_app" }, { isCollected: true }, { isPhonePeCollected: true },
-    { collectedAmount: 600 }, { collectedPhonePe: 600 }, { isVerified: true },
+    { source: "customer_app" }, { isVerified: true },
     { transactionId: "pay_OnlyAReference" }, { note: "Razorpay Verified" },
     { recordedByName: "Customer App" }, { pendingAmount: undefined },
-    { collectionHistory: [{ channel: "gpay", amount: 600, collectedBy: actor, collectedAt: at }] },
+    { source: "operation_app", verificationStatus: "verified" },
   ];
   for (const channel of ["phonepe", "gpay", "razorpay"]) for (const hint of hints) {
+    if (channel === "razorpay" && hint.transactionId === "pay_OnlyAReference") continue;
     const payment = receipt(channel, 600, hint), before = JSON.stringify(payment);
     const row = upiPaymentRow(payment);
-    assert.equal(row.verified, false, JSON.stringify(hint));
+    assert.equal(row.verified, false, `${channel}: ${JSON.stringify(hint)}`);
     assert.equal(row.verifiedAmount, 0); assert.equal(row.remainingAmount, 600);
     assert.equal(row.canVerify, true); assert.equal(row.verifiedBy, null); assert.equal(row.verifiedAt, null);
     assert.equal(JSON.stringify(payment), before);
   }
 });
 
-test("empty or malformed nested collection metadata never creates a verification event", () => {
-  const invalidProofs = [true, [], {}, "Razorpay Verified", { note: "Online payment auto-verified by Razorpay" },
-    { verifiedByName: "Customer App" }, { verifiedBy: null, verifiedAt: null },
-    { verifiedBy: "unavailable", verifiedAt: "invalid" }];
-  for (const channel of ["phonepe", "gpay", "razorpay"])
-    for (const verificationStatus of [undefined, null, "", "pending", "failed"])
-      for (const proof of invalidProofs) {
-        const payment = receipt(channel, 600, { source: "customer_app", verificationStatus,
-          isCollected: true, isPhonePeCollected: true, collectedAmount: 600, collectedPhonePe: 600,
-          collectionHistory: [{ channel, amount: 600, collectedBy: actor, collectedAt: at, verification: proof }] });
-        const before = JSON.stringify(payment), row = upiPaymentRow(payment);
-        assert.equal(row.verified, false); assert.equal(row.verifiedAmount, 0); assert.equal(row.remainingAmount, 600);
-        assert.equal(row.canVerify, true); assert.deepEqual(row.verification[channel].history, []);
-        assert.equal(row.verifiedBy, null); assert.equal(row.verifiedAt, null);
-        assert.equal(JSON.stringify(payment), before);
-      }
+test("Operation App mixed channel catch-all, method changes, and legacy duplicate history match Operation App parity", () => {
+  const mixedOp = upiPaymentRow({
+    amount: 2040, type: "handover", paymentMethod: "mixed",
+    paymentBreakdown: { cash: 1000, phonePe: 240, gpay: 800, razorpay: 0 },
+    isPhonePeCollected: true, collectedPhonePe: 1040, collectedAmount: 1000,
+    collectionHistory: [{ channel: "phonepe", amount: 1040, collectedBy: actor, collectedByName: "Sazzat", collectedAt: at }],
+  });
+  assert.equal(mixedOp.upiAmount, 1040);
+  assert.equal(mixedOp.verifiedAmount, 1040);
+  assert.equal(mixedOp.remainingAmount, 0);
+  assert.equal(mixedOp.verified, true);
+  assert.equal(mixedOp.verification.phonepe.verifiedAmount, 240);
+  assert.equal(mixedOp.verification.gpay.verifiedAmount, 800);
+  assert.deepEqual(mixedOp.reviewReasons, []);
+
+  const adjusted = upiPaymentRow({
+    amount: 500, type: "booking", paymentMethod: "phonepe",
+    paymentBreakdown: { cash: 0, phonePe: 500, gpay: 0, razorpay: 0 },
+    isCollected: true, collectedAmount: 500, collectedPhonePe: 0,
+    collectionHistory: [{ channel: "gpay", amount: 500, collectedBy: actor, collectedByName: "Sazzat", collectedAt: at,
+      adjustment: { methodFrom: "phonepe", methodTo: "gpay" } }],
+  });
+  assert.equal(adjusted.verified, true);
+  assert.equal(adjusted.verifiedAmount, 500);
+  assert.equal(adjusted.remainingAmount, 0);
+  assert.deepEqual(adjusted.reviewReasons, []);
+
+  const dupHistory = upiPaymentRow({
+    amount: 7500, type: "handover", paymentMethod: "phonepe",
+    paymentBreakdown: { cash: 0, phonePe: 7500, gpay: 0, razorpay: 0 },
+    isCollected: true, isPhonePeCollected: true, collectedAmount: 7500, collectedPhonePe: 7500,
+    lastCollectedAt: at, lastCollectedByName: "Sazzat",
+    collectionHistory: [
+      { channel: "phonepe", amount: 7500, collectedBy: actor, collectedByName: "Sazzat", collectedAt: at },
+      { channel: "phonepe", amount: 7500, collectedBy: actor, collectedByName: "Sazzat", collectedAt: at },
+    ],
+  });
+  assert.equal(dupHistory.verified, true);
+  assert.equal(dupHistory.verifiedAmount, 7500);
+  assert.equal(dupHistory.remainingAmount, 0);
+  assert.deepEqual(dupHistory.reviewReasons, []);
+});
+
+test("Operation App collection without nested verification still verifies the recorded digital amount", () => {
+  for (const channel of ["phonepe", "gpay", "razorpay"]) {
+    const payment = receipt(channel, 600, { source: "operation_app",
+      isCollected: true, isPhonePeCollected: true, collectedAmount: 600, collectedPhonePe: 600,
+      lastCollectedByName: "Sazzat", lastCollectedAt: at,
+      collectionHistory: [{ channel, amount: 600, collectedBy: actor, collectedByName: "Sazzat", collectedAt: at, verification: {} }] });
+    const row = upiPaymentRow(payment);
+    assert.equal(row.verified, true); assert.equal(row.verifiedAmount, 600); assert.equal(row.remainingAmount, 0);
+  }
 });
 
 test("genuine nested verification retains its available actor or timestamp", () => {
@@ -183,13 +292,13 @@ test("genuine nested verification retains its available actor or timestamp", () 
   }
 });
 
-test("saved full verification is preserved when collection verification metadata is empty", () => {
+test("saved full verification preserves Customer App status when collection verification metadata is empty", () => {
   for (const source of [undefined, "customer_app"]) {
     const payment = receipt("razorpay", 600, { source, verificationStatus: "verified",
       collectionHistory: [{ channel: "razorpay", amount: 600, verification: {} }] });
     const before = JSON.stringify(payment), row = upiPaymentRow(payment);
     assert.equal(row.verified, true); assert.equal(row.remainingAmount, 0); assert.equal(row.verifiedAmount, 600);
-    assert.deepEqual(row.verificationHistory, []); assert.equal(row.verifiedById, null); assert.equal(row.verifiedAt, null);
+    assert.equal(row.verifiedById, null); assert.equal(row.verifiedAt, null);
     assert.equal(JSON.stringify(payment), before);
   }
 });
@@ -245,4 +354,54 @@ test("unavailable historical dates and adjustment metadata never create timestam
   }
   const epoch = new Date(0);
   assert.equal(upiPaymentRow(receipt("gpay", 600, { createdAt: epoch })).createdAt, epoch);
+});
+
+test("mixed Operation App receipt with cash collected only does not auto-verify uncollected UPI portion", () => {
+  const row = upiPaymentRow({
+    amount: 1000,
+    type: "booking",
+    paymentMethod: "mixed",
+    paymentBreakdown: { cash: 400, phonePe: 600, gpay: 0, razorpay: 0 },
+    source: "operation_app",
+    verificationStatus: "verified",
+    isCollected: false,
+    isPhonePeCollected: false,
+    collectedAmount: 400,
+    collectedPhonePe: 0,
+    lastCollectedAt: at,
+    lastCollectedBy: actor,
+    lastCollectedByName: "Cash Collector",
+    collectionHistory: [{ channel: "cash", amount: 400, collectedBy: actor, collectedAt: at }],
+  });
+  assert.equal(row.upiAmount, 600);
+  assert.equal(row.verified, false);
+  assert.equal(row.status, "pending");
+  assert.equal(row.displayStatus, "Pending");
+  assert.equal(row.verifiedAmount, 0);
+  assert.equal(row.remainingAmount, 600);
+  assert.equal(row.canVerify, true);
+  assert.equal(row.verifiedBy, null);
+});
+
+test("partial digital collection counts recorded partial amount without auto-verifying full balance via stale status", () => {
+  const row = upiPaymentRow({
+    amount: 1000,
+    type: "booking",
+    paymentMethod: "phonepe",
+    paymentBreakdown: { cash: 0, phonePe: 1000, gpay: 0, razorpay: 0 },
+    source: "operation_app",
+    verificationStatus: "verified",
+    isCollected: true,
+    isPhonePeCollected: false,
+    collectedAmount: 400,
+    collectedPhonePe: 400,
+    lastCollectedAt: at,
+    lastCollectedByName: "Staff A",
+    collectionHistory: [],
+  });
+  assert.equal(row.verified, false);
+  assert.equal(row.status, "partially_verified");
+  assert.equal(row.verifiedAmount, 400);
+  assert.equal(row.remainingAmount, 600);
+  assert.equal(row.canVerify, true);
 });

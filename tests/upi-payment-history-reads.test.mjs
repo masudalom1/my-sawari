@@ -34,7 +34,13 @@ test("UPI defaults include historical payment histories of every receipt type an
     };
     if (index % 2) { row.source = "staff"; row.recordedByName = "Recorded employee"; }
     if (index % 5 === 0) { row.source = "customer_app"; row.createdBy = null; }
-    if (index % 3 === 1) row.verificationStatus = "verified";
+    if (index % 3 === 1) {
+      row.verificationStatus = "verified";
+      if (row.source !== "customer_app") {
+        row.isPhonePeCollected = true;
+        row.collectedPhonePe = 100;
+      }
+    }
     if (index % 3 === 2) {
       row.verificationStatus = "partially_verified";
       row.verificationHistory = [{ _id: oid(), channel, amount: 40, verifiedBy: unavailableEmployee,

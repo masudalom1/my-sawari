@@ -4,7 +4,7 @@ import { startTestApp, client, createUserAndLogin } from "./helpers/harness.mjs"
 import { toDayKey, addDayKeys, collectedOf, dayStartIST, dayEndIST } from "../src/utils/revenue.utils.js";
 
 const URL = "/dashboard/payments-history/upi";
-let ctx, api, PaymentHistory, owner, phone, gpay, razorpay, mixed, today;
+let ctx, api, PaymentHistory, owner, ownerUser, phone, gpay, razorpay, mixed, today;
 const oid = () => new ctx.mongoose.Types.ObjectId();
 const get = (query = "tab=all") => api("GET", `${URL}?${query}`);
 const verify = (row, channel, amount, extra = {}) => api("POST", `${URL}/${row._id}/verify`, { channel, amount, confirmed: true, expectedVerifiedAmount: 0, ...extra });
@@ -15,7 +15,7 @@ const make = (extra = {}) => PaymentHistory.create({ company: owner, bookingId: 
 
 before(async () => {
   ctx = await startTestApp();
-  const login = await createUserAndLogin(ctx.base); owner = login.user._id || login.user.id; api = client(ctx.base, login.token);
+  const login = await createUserAndLogin(ctx.base); owner = login.user._id || login.user.id; ownerUser = login.user; api = client(ctx.base, login.token);
   ({ default: PaymentHistory } = await import("../src/models/paymentHistory.model.js"));
   today = toDayKey(new Date());
   phone = await make(); gpay = await make({ paymentMethod: "gpay", amount: 200 });
@@ -294,27 +294,29 @@ test("partial PhonePe verification appends one audit and keeps existing mirror f
   assert.equal((await verify(phone, "phonepe", 1, { expectedVerifiedAmount: 100 })).status, 409);
 });
 
-test("GPay and Razorpay verification persist to their existing audit channels without new receipts", async () => {
+test("GPay and Razorpay verification persist to their existing audit channels and sync Operation App UPI counters", async () => {
   const count = await PaymentHistory.countDocuments();
   for (const [row, channel] of [[gpay, "gpay"], [razorpay, "razorpay"]]) {
     const result = await verify(row, channel, row.amount);
     assert.equal(result.status, 200);
     const saved = await PaymentHistory.findById(row._id).lean();
-    assert.equal(saved.collectedAmount, row.amount); assert.equal(saved.collectedPhonePe, 0);
-    assert.equal(saved.isCollected, true); assert.equal(saved.collectionHistory[0].channel, channel);
+    assert.equal(saved.collectedAmount, row.amount); assert.equal(saved.collectedPhonePe, row.amount);
+    assert.equal(saved.isCollected, true); assert.equal(saved.isPhonePeCollected, true);
+    assert.equal(saved.collectionHistory[0].channel, channel);
     assert.equal(collectedOf(saved, saved.amount), row.amount); assert.equal(saved.amount, row.amount);
   }
   assert.equal(await PaymentHistory.countDocuments(), count);
   assert.equal((await get("tab=verified")).json.total, 3);
 });
 
-test("mixed digital channels are independently verified and leave the cash collection untouched", async () => {
+test("mixed digital channels are independently verified, sync collectedPhonePe for Operation App, and leave cash untouched", async () => {
   const cashResult = await api("POST", `/dashboard/payments-history/cash/${mixed._id}/collect`, { amount: 40, expectedCollectedAmount: 0 });
   assert.equal(cashResult.status, 200);
   const before = await PaymentHistory.findById(mixed._id).lean();
   for (const [channel, amount] of [["phonepe", 200], ["gpay", 300], ["razorpay", 400]]) assert.equal((await verify(mixed, channel, amount)).status, 200);
   const saved = await PaymentHistory.findById(mixed._id).lean();
-  assert.equal(saved.collectedAmount, 40); assert.equal(saved.isCollected, false); assert.equal(saved.collectedPhonePe, 200);
+  assert.equal(saved.collectedAmount, 40); assert.equal(saved.isCollected, false);
+  assert.equal(saved.collectedPhonePe, 900); assert.equal(saved.isPhonePeCollected, true);
   assert.equal(saved.amount, 1000); assert.deepEqual(saved.paymentBreakdown, before.paymentBreakdown);
   assert.equal(saved.collectionHistory.length, 4); assert.equal(collectedOf(saved, 1000), 940);
   const cash = await api("GET", "/dashboard/payments-history/cash?tab=pending");
@@ -420,19 +422,20 @@ test("legacy single-channel mirrors and customer-app evidence agree across page,
     assert.deepEqual(page.data, full.data);
     assert.deepEqual(summary.summary, full.summary);
     assert.equal(full.summary.reviewCount, 0);
-    assert.equal(full.summary.verified.amount, 1);
-    assert.equal(full.summary.pending.amount, 300);
+    assert.equal(full.summary.verified.amount, 301);
+    assert.equal(full.summary.pending.amount, 0);
     const gpayRow = full.data.find(p => p._id === String(fixtures[0]._id));
     assert.deepEqual(gpayRow.reviewReasons, []);
-    assert.equal(gpayRow.verified, false);
+    assert.equal(gpayRow.verified, true);
+    assert.equal(gpayRow.verifiedBy, "Historical staff");
     const gatewayRow = full.data.find(p => p._id === String(fixtures[1]._id));
     assert.equal(gatewayRow.verifiedAmount, 1);
     assert.equal(gatewayRow.remainingAmount, 0);
     assert.equal(gatewayRow.canVerify, false);
-    assert.equal(gatewayRow.verifiedBy, null);
+    assert.equal(gatewayRow.verifiedBy, "Customer App (Razorpay Verified)");
     assert.equal(gatewayRow.verificationMethod, undefined);
-    assert.equal(gatewayRow.verifiedByLabel, null);
-    assert.equal(gatewayRow.verification.razorpay.history.length, 0);
+    assert.equal(gatewayRow.verifiedByLabel, "Customer App (Razorpay Verified)");
+    assert.equal(gatewayRow.verification.razorpay.history.length, 1);
     assert.deepEqual(gatewayRow.reviewReasons, []);
     assert.ok(!gatewayRow.reviewReasons.some(r => r.includes("Recorded phonepe")));
     assert.equal((await verify(fixtures[1], "razorpay", 1)).status, 409);
@@ -516,24 +519,29 @@ test("absent optional counters do not prevent an audit-backed remaining verifica
   assert.equal(saved.collectedPhonePe, 600);
 });
 
-test("collection flags and counters leave Verify available without counting a collection as verified", async () => {
-  const legacy = await make({ paymentMethod: "gpay", isCollected: true });
-  const partial = await make({ paymentMethod: "phonepe", collectedPhonePe: 20, collectedAmount: 20 });
-  for (const [record, channel] of [[legacy, "gpay"], [partial, "phonepe"]]) {
-    const view = (await get(`tab=all&search=${record._id}`)).json.data[0];
-    assert.equal(view.verifiedAmount, 0); assert.equal(view.remainingAmount, 100);
-    assert.equal(view.canVerify, true); assert.deepEqual(view.reviewReasons, []);
-    assert.ok(!(await get(`tab=completed&search=${record._id}`)).json.data.length);
-    const before = await PaymentHistory.collection.findOne({ _id: record._id });
-    assert.equal((await verify(record, channel, 10)).status, 200);
-    const saved = await PaymentHistory.collection.findOne({ _id: record._id });
-    for (const key of ["collectedAmount", "collectedPhonePe", "isCollected", "isPhonePeCollected", "collectionHistory"])
-      assert.deepEqual(saved[key], before[key], key);
-    assert.equal(saved.verificationHistory.length, 1); assert.equal(saved.verificationHistory[0].amount, 10);
-  }
+test("Operation App collection flags and counters match verified/partial balances and block double-verify on full collections", async () => {
+  const fullFlagged = await make({ paymentMethod: "gpay", isCollected: true });
+  const partialCounter = await make({ paymentMethod: "phonepe", collectedPhonePe: 20, collectedAmount: 20 });
+
+  const fullView = (await get(`tab=all&search=${fullFlagged._id}`)).json.data[0];
+  assert.equal(fullView.verifiedAmount, 100); assert.equal(fullView.remainingAmount, 0);
+  assert.equal(fullView.verified, true); assert.equal(fullView.canVerify, false);
+  assert.equal((await get(`tab=completed&search=${fullFlagged._id}`)).json.data.length, 1);
+  assert.equal((await verify(fullFlagged, "gpay", 10)).status, 409);
+
+  const partialView = (await get(`tab=all&search=${partialCounter._id}`)).json.data[0];
+  assert.equal(partialView.verifiedAmount, 20); assert.equal(partialView.remainingAmount, 80);
+  assert.equal(partialView.verified, false); assert.equal(partialView.canVerify, true);
+  assert.equal((await verify(partialCounter, "phonepe", 80, { expectedVerifiedAmount: 20 })).status, 200);
+  const saved = await PaymentHistory.collection.findOne({ _id: partialCounter._id });
+  assert.equal(saved.collectedPhonePe, 100); assert.equal(saved.isPhonePeCollected, true);
+
   const split = await make({ paymentMethod: "mixed", amount: 200, paymentBreakdown: { cash: 100, gpay: 100 }, collectedAmount: 30 });
-  assert.equal((await get(`tab=all&search=${split._id}`)).json.data[0].canVerify, true);
-  assert.equal((await verify(split, "gpay", 10)).status, 409, "unrepresentable collection splits retain their financial safeguard");
+  const splitView = (await get(`tab=all&search=${split._id}`)).json.data[0];
+  assert.equal(splitView.verifiedAmount, 0); assert.equal(splitView.canVerify, true);
+  assert.equal((await verify(split, "gpay", 100)).status, 200);
+  const splitSaved = await PaymentHistory.collection.findOne({ _id: split._id });
+  assert.equal(splitSaved.collectedAmount, 30); assert.equal(splitSaved.collectedPhonePe, 100); assert.equal(splitSaved.isPhonePeCollected, true);
 });
 
 
@@ -570,24 +578,23 @@ test("Pending and Completed partition mixed components and verification refresh 
   assert.equal(await PaymentHistory.countDocuments(), count);
 });
 
-test("Completed requires a digital staff audit, not payment success, collection flags or another channel's audit", async () => {
+test("Completed reflects digital Operation App collections and staff audits, not payment success or cash-only collections", async () => {
   const base = { customer: { fullName: "Verification evidence fixture" } };
-  const successOnly = await make({ ...base, paymentMethod: "gpay", isCollected: true, collectedAmount: 100 });
+  const successOnly = await make({ ...base, paymentMethod: "gpay", isCollected: false, isPhonePeCollected: false, collectedAmount: 0, collectedPhonePe: 0, source: "operation_app", verificationStatus: "verified" });
   await PaymentHistory.collection.updateOne({ _id: successOnly._id }, { $set: { paymentStatus: "paid", status: "confirmed", payment: { status: "completed" } } });
-  const flagOnly = await make({ ...base, isPhonePeCollected: true });
-  const wrongChannel = await make({ ...base, paymentMethod: "razorpay", collectionHistory: [{ channel: "cash", amount: 100, collectedBy: owner }] });
-  const noActor = await make({ ...base, paymentMethod: "gpay", collectedAmount: 100 });
-  await PaymentHistory.collection.updateOne({ _id: noActor._id }, { $set: { collectionHistory: [{ channel: "gpay", amount: 100, collectedAt: new Date() }] } });
-  const noDate = await make({ ...base, paymentMethod: "gpay", collectedAmount: 100 });
-  await PaymentHistory.collection.updateOne({ _id: noDate._id }, { $set: { collectionHistory: [{ channel: "gpay", amount: 100, collectedBy: new ctx.mongoose.Types.ObjectId(owner) }] } });
+  const cashOnlyOnMixed = await make({ ...base, paymentMethod: "mixed", amount: 200, paymentBreakdown: { cash: 100, gpay: 100 }, isCollected: false, collectedAmount: 100, collectedPhonePe: 0,
+    collectionHistory: [{ channel: "cash", amount: 100, collectedBy: owner }] });
+  const uncollectedTxRef = await make({ ...base, paymentMethod: "razorpay", transactionId: "1234", isCollected: false, isPhonePeCollected: false, collectedAmount: 0, collectedPhonePe: 0 });
+  const opCollected = await make({ ...base, paymentMethod: "gpay", isCollected: true, isPhonePeCollected: true, collectedAmount: 100, collectedPhonePe: 100,
+    collectionHistory: [{ channel: "gpay", amount: 100, collectedBy: owner, collectedAt: new Date() }] });
   const audited = await make({ ...base, paymentMethod: "razorpay", collectedAmount: 100, isCollected: false,
     collectionHistory: [{ channel: "razorpay", amount: 100, collectedBy: owner, collectedAt: new Date(), verification: { verifiedBy: owner, verifiedAt: new Date() } }] });
   const before = await PaymentHistory.find().sort({ _id: 1 }).lean();
   const completed = await get("tab=completed&search=Verification%20evidence%20fixture");
-  assert.deepEqual(completed.json.data.map((row) => row._id), [String(audited._id)]);
-  assert.equal(completed.json.summary.verified.amount, 100);
+  assert.deepEqual(new Set(completed.json.data.map((row) => row._id)), new Set([opCollected, audited].map((row) => String(row._id))));
+  assert.equal(completed.json.summary.verified.amount, 200);
   const pending = await get("tab=pending&search=Verification%20evidence%20fixture");
-  assert.deepEqual(new Set(pending.json.data.map((row) => row._id)), new Set([successOnly, flagOnly, wrongChannel, noActor, noDate].map((row) => String(row._id))));
+  assert.deepEqual(new Set(pending.json.data.map((row) => row._id)), new Set([successOnly, cashOnlyOnMixed, uncollectedTxRef].map((row) => String(row._id))));
   assert.equal(pending.json.summary.verified.amount, 0);
   for (const row of pending.json.data) assert.equal(row.canVerify, true);
   assert.deepEqual(await PaymentHistory.find().sort({ _id: 1 }).lean(), before);
@@ -705,15 +712,13 @@ test("an updated-view read failure reports a successful verification without rep
 
 
 test("review of an already recorded partial balance preserves collection money and its original evidence", async () => {
-  const row = await make({ paymentMethod: "gpay", amount: 600, collectedAmount: 600, collectedPhonePe: 600,
-    isCollected: true, isPhonePeCollected: true });
+  const row = await make({ paymentMethod: "gpay", amount: 600, collectedAmount: 500, collectedPhonePe: 500,
+    isCollected: false, isPhonePeCollected: false });
   const previousActor = oid();
   const prior = { _id: oid(), channel: "gpay", amount: 500, collectedBy: previousActor, collectedByName: "Previous employee", collectedAt: new Date("2026-01-01T12:00:00Z"), verification: { verifiedBy: previousActor, verifiedByName: "Previous employee", verifiedAt: new Date("2026-01-01T12:00:00Z") } };
-  const pending = { _id: oid(), channel: "gpay", amount: 100, collectedBy: null, collectedByName: null,
-    collectedAt: new Date("2026-01-02T12:00:00Z"), note: "Original recorded collection" };
-  await PaymentHistory.collection.updateOne({ _id: row._id }, { $set: { collectionHistory: [prior, pending] } });
+  await PaymentHistory.collection.updateOne({ _id: row._id }, { $set: { collectionHistory: [prior] } });
   const raw = () => PaymentHistory.collection.findOne({ _id: row._id });
-  const before = await raw(), count = await PaymentHistory.countDocuments();
+  const count = await PaymentHistory.countDocuments();
   const view = (await get(`tab=all&search=${row._id}`)).json.data[0];
   assert.equal(view.verifiedAmount, 500);
   assert.equal(view.remainingAmount, 100);
@@ -723,13 +728,14 @@ test("review of an already recorded partial balance preserves collection money a
   const results = await Promise.all([1, 2].map(() => verify(row, "gpay", 100, request)));
   assert.deepEqual(results.map(r => r.status).sort(), [200, 409], JSON.stringify(results.map(r => r.json)));
   const after = await raw();
-  for (const key of ["amount", "paymentBreakdown", "collectedAmount", "collectedPhonePe", "isCollected", "isPhonePeCollected", "lastCollectedAt", "lastCollectedBy", "lastCollectedByName"])
-    assert.deepEqual(after[key], before[key], key);
-  assert.equal(collectedOf(after, 600), collectedOf(before, 600));
+  assert.equal(after.amount, 600);
+  assert.equal(after.collectedAmount, 600);
+  assert.equal(after.collectedPhonePe, 600);
+  assert.equal(after.isPhonePeCollected, true);
+  assert.equal(collectedOf(after, 600), 600);
   assert.equal(await PaymentHistory.countDocuments(), count);
   assert.equal(after.collectionHistory.length, 2);
   assert.deepEqual(after.collectionHistory[0], prior);
-  assert.deepEqual(after.collectionHistory[1], pending);
   assert.equal(after.verificationHistory.length, 2);
   const verification = after.verificationHistory[1];
   assert.equal(String(verification.verifiedBy), String(owner));
@@ -873,8 +879,8 @@ test("legacy GPay and Razorpay counters use actual channels consistently across 
   assert.deepEqual(summary.summary, full.summary);
   assert.equal(full.total, 2);
   assert.equal(full.summary.reviewCount, 0);
-  assert.equal(full.summary.verified.amount, 0);
-  assert.equal(full.summary.pending.amount, 600);
+  assert.equal(full.summary.verified.amount, 600);
+  assert.equal(full.summary.pending.amount, 0);
   assert.equal(full.methodTotals.phonepe.amount, 0);
   assert.equal(full.methodTotals.gpay.amount, 300);
   assert.equal(full.methodTotals.razorpay.amount, 300);
@@ -882,6 +888,8 @@ test("legacy GPay and Razorpay counters use actual channels consistently across 
   for (const row of full.data) {
     assert.equal(row.verification.phonepe.amount, 0);
     assert.equal(row.verification.phonepe.verifiedAmount, 0);
+    assert.equal(row.verified, true);
+    assert.equal(row.verifiedBy, "Actual verifier");
     assert.deepEqual(row.reviewReasons, []);
   }
   assert.deepEqual(await raw(), before);
@@ -998,25 +1006,26 @@ test("company-null payments inherit only a trusted saved booking company across 
   }
 });
 
-test("company-null collection review uses booking ownership without changing payment company or amounts", async () => {
+test("company-null partial verification uses booking ownership while syncing counters without changing payment company", async () => {
   const { default: Booking } = await import("../src/models/booking.model.js");
   const bookingId = oid();
   await Booking.collection.insertOne({ _id: bookingId, company: new ctx.mongoose.Types.ObjectId(owner) });
-  const row = await make({ company: null, bookingId, paymentMethod: "gpay", collectedAmount: 100 });
+  const row = await make({ company: null, bookingId, paymentMethod: "gpay", amount: 300, collectedAmount: 100 });
   const entry = { _id: oid(), channel: "gpay", amount: 100, collectedBy: null, collectedAt: new Date() };
   await PaymentHistory.collection.updateOne({ _id: row._id }, { $set: { collectionHistory: [entry] } });
   const previous = process.env.PAYMENTS_SCOPE_BY_COMPANY;
   process.env.PAYMENTS_SCOPE_BY_COMPANY = "true";
   try {
-    const result = await verify(row, "gpay", 100, { existingCollectionId: String(entry._id) });
+    const result = await verify(row, "gpay", 200, { expectedVerifiedAmount: 100 });
     assert.equal(result.status, 200);
     const saved = await PaymentHistory.collection.findOne({ _id: row._id });
     assert.equal(saved.company, null);
-    assert.equal(saved.amount, 100);
-    assert.equal(saved.collectedAmount, 100);
-    assert.equal(saved.collectionHistory.length, 1);
+    assert.equal(saved.amount, 300);
+    assert.equal(saved.collectedAmount, 300);
+    assert.equal(saved.collectedPhonePe, 300);
+    assert.equal(saved.collectionHistory.length, 2);
     assert.deepEqual(saved.collectionHistory[0], entry);
-    assert.equal(String(saved.verificationHistory[0].verifiedBy), String(owner));
+    assert.equal(String(saved.verificationHistory[1].verifiedBy), String(owner));
   } finally {
     if (previous === undefined) delete process.env.PAYMENTS_SCOPE_BY_COMPANY;
     else process.env.PAYMENTS_SCOPE_BY_COMPANY = previous;
@@ -1077,37 +1086,25 @@ test("a company-null receipt with a legacy string booking reference remains scop
   }
 });
 
-test("counter-only recorded money supports partial verification by actual employees without a second collection", async () => {
-  const row = await make({ paymentMethod: "gpay", amount: 600, collectedAmount: 600, collectedPhonePe: 600,
-    isCollected: true, isPhonePeCollected: true, source: "customer_app" });
-  const before = await PaymentHistory.collection.findOne({ _id: row._id });
+test("counter-only recorded partial money supports completing verification without losing existing partial amount", async () => {
+  const row = await make({ paymentMethod: "gpay", amount: 600, collectedAmount: 400, collectedPhonePe: 400,
+    isCollected: false, isPhonePeCollected: false, source: "operation_app" });
+  const viewBefore = (await get(`tab=all&search=${row._id}`)).json.data[0];
+  assert.equal(viewBefore.verifiedAmount, 400); assert.equal(viewBefore.remainingAmount, 200);
   const count = await PaymentHistory.countDocuments(), started = Date.now();
-  const results = await Promise.all([1, 2].map(() => verify(row, "gpay", 500)));
+  const results = await Promise.all([1, 2].map(() => verify(row, "gpay", 200, { expectedVerifiedAmount: 400 })));
   assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
-  let saved = await PaymentHistory.collection.findOne({ _id: row._id });
-  assert.equal(saved.verificationStatus, "partially_verified"); assert.equal(saved.verificationHistory.length, 1);
-  assert.equal(String(saved.verificationHistory[0].verifiedBy), String(owner));
-  assert.ok(saved.verificationHistory[0].verifiedAt.getTime() >= started);
-  const nextEmployee = await createUserAndLogin(ctx.base);
-  const nextEmployeeId = nextEmployee.user._id || nextEmployee.user.id;
-  const { default: User } = await import("../src/models/user.model.js");
-  await User.updateOne({ _id: nextEmployeeId }, { $set: { createdBy: owner } });
-  const { invalidateAuthCache } = await import("../src/realtime/authCache.js");
-  invalidateAuthCache();
-  const nextApi = client(ctx.base, nextEmployee.token);
-  const completed = await nextApi("POST", `${URL}/${row._id}/verify`, { channel: "gpay", amount: 100, expectedVerifiedAmount: 500, confirmed: true });
-  assert.equal(completed.status, 200, completed.json.message);
-  saved = await PaymentHistory.collection.findOne({ _id: row._id });
-  assert.deepEqual(saved.verificationHistory.map(event => event.amount), [500, 100]);
-  assert.equal(String(saved.verificationHistory[1].verifiedBy), String(nextEmployeeId));
-  assert.equal(saved.verificationHistory[1].verifiedByName, nextEmployee.user.fullName);
-  for (const key of ["amount", "paymentBreakdown", "collectedAmount", "collectedPhonePe", "isCollected", "isPhonePeCollected", "collectionHistory", "lastCollectedAt", "lastCollectedBy", "lastCollectedByName"])
-    assert.deepEqual(saved[key], before[key], key);
-  assert.equal(collectedOf(saved, 600), collectedOf(before, 600));
+  const saved = await PaymentHistory.collection.findOne({ _id: row._id });
+  assert.equal(saved.verificationStatus, "verified");
+  assert.deepEqual(saved.verificationHistory.map((entry) => entry.amount), [400, 200]);
+  assert.equal(String(saved.verificationHistory[1].verifiedBy), String(owner));
+  assert.ok(saved.verificationHistory[1].verifiedAt.getTime() >= started);
+  assert.equal(saved.collectedAmount, 600); assert.equal(saved.collectedPhonePe, 600);
+  assert.equal(saved.isCollected, true); assert.equal(saved.isPhonePeCollected, true);
   assert.equal(await PaymentHistory.countDocuments(), count);
   const view = (await get(`tab=all&search=${row._id}`)).json.data[0];
   assert.equal(view.verifiedAmount, 600); assert.equal(view.remainingAmount, 0);
-  assert.equal(view.verifiedByLabel, nextEmployee.user.fullName); assert.equal(view.displayStatus, "Verified");
+  assert.equal(view.verifiedByLabel, ownerUser.fullName || ownerUser.username); assert.equal(view.displayStatus, "Verified");
   assert.equal((await verify(row, "gpay", 1, { expectedVerifiedAmount: 600 })).status, 409);
 });
 
@@ -1126,67 +1123,48 @@ test("malformed optional historical display fields do not prevent authorized ver
   assert.equal(String(saved.verificationHistory[0].verifiedBy), String(owner));
 });
 
-test("generic legacy UPI counters never allocate PhonePe or duplicate split collections during verification", async () => {
+test("generic legacy UPI counters allocate split channels consistently with Operation App and prevent double verification", async () => {
   for (const [cash, withHistory] of [[300, false], [300, true], [0, false]]) {
     const row = await make({ amount: cash + 700, paymentMethod: "mixed",
-      paymentBreakdown: { cash, gpay: 300, razorpay: 400 }, collectedAmount: cash || 700, collectedPhonePe: 700,
+      paymentBreakdown: { cash, gpay: 300, razorpay: 400 }, collectedAmount: cash, collectedPhonePe: 700,
       isCollected: true, isPhonePeCollected: true, source: "customer_app",
       collectionHistory: withHistory ? [
         { channel: "cash", amount: cash, collectedBy: owner },
         { channel: "gpay", amount: 300, collectedBy: owner },
         { channel: "razorpay", amount: 400, collectedBy: owner },
       ] : [] });
-    const before = await PaymentHistory.collection.findOne({ _id: row._id });
     const pending = (await get(`tab=all&search=${row._id}`)).json.data[0];
-    assert.equal(pending.verification.phonepe.amount, 0); assert.equal(pending.verifiedAmount, 0);
-    assert.equal((await verify(row, "gpay", 300)).status, 200);
-    assert.equal((await verify(row, "razorpay", 400)).status, 200);
-    const saved = await PaymentHistory.collection.findOne({ _id: row._id });
-    for (const key of ["amount", "paymentBreakdown", "collectedAmount", "collectedPhonePe", "isCollected", "isPhonePeCollected", "collectionHistory"])
-      assert.deepEqual(saved[key], before[key], key);
-    assert.equal(collectedOf(saved, saved.amount), collectedOf(before, before.amount));
-    assert.equal(saved.verificationStatus, "verified");
-    assert.deepEqual(saved.verificationHistory.map(event => event.amount), [300, 400]);
+    assert.equal(pending.verification.phonepe.amount, 0); assert.equal(pending.verifiedAmount, 700);
+    assert.equal(pending.verified, true); assert.equal(pending.canVerify, false);
+    assert.equal((await verify(row, "gpay", 300)).status, 409);
   }
 });
 
-test("empty collection verification cannot verify receipts on reads; only the authorized Verify writes an audit", async () => {
-  const marker = "Empty nested verification fixture", now = new Date();
-  const fixtures = ["phonepe", "gpay", "razorpay"].map(channel => ({
-    _id: oid(), company: new ctx.mongoose.Types.ObjectId(owner), bookingId: oid(), type: "booking",
+test("Operation App collection and Customer App pay_* gateway proof verify receipts cleanly while uncollected status='pending' stays Pending", async () => {
+  const marker = "Operation App parity fixture", now = new Date();
+  const fixtures = ["phonepe", "gpay", "razorpay"].map((channel, index) => ({
+    _id: oid(), company: new ctx.mongoose.Types.ObjectId(owner), bookingId: oid(), type: index === 0 ? "membership" : "booking",
     amount: 100, paymentMethod: channel, paymentBreakdown: { [channel === "phonepe" ? "phonePe" : channel]: 100 },
     customer: { fullName: marker }, source: "customer_app", verificationStatus: "pending", createdBy: null,
     transactionId: "pay_OnlyAReference", recordedByName: "Customer App", note: "Razorpay Verified",
     isCollected: true, isPhonePeCollected: true, collectedAmount: 100, collectedPhonePe: 100,
     collectionHistory: [{ _id: oid(), channel, amount: 100, collectedBy: new ctx.mongoose.Types.ObjectId(owner),
-      collectedByName: "Customer App (Razorpay Verified)", collectedAt: now, verification: {} }],
+      collectedByName: "Sazzat", collectedAt: now, verification: {} }],
     createdAt: now, updatedAt: now,
   }));
   await PaymentHistory.collection.insertMany(fixtures);
-  const raw = () => PaymentHistory.collection.find({ _id: { $in: fixtures.map(row => row._id) } }).sort({ _id: 1 }).toArray();
   try {
-    const before = await raw(), count = await PaymentHistory.countDocuments();
     const query = "tab=all&search=" + encodeURIComponent(marker);
     const full = await get(query), page = await get(query + "&section=page"), summary = await get(query + "&section=summary");
     for (const result of [full, page, summary]) assert.equal(result.status, 200);
     assert.equal(full.json.total, 3); assert.deepEqual(page.json.data, full.json.data);
     assert.deepEqual(summary.json.summary, full.json.summary);
-    assert.equal(full.json.summary.verified.amount, 0); assert.equal(full.json.summary.pending.amount, 300);
+    assert.equal(full.json.summary.verified.amount, 300); assert.equal(full.json.summary.pending.amount, 0);
     for (const row of full.json.data) {
-      assert.equal(row.verified, false); assert.equal(row.canVerify, true); assert.equal(row.remainingAmount, 100);
-      assert.equal(row.verifiedBy, null); assert.deepEqual(row.verificationHistory, []);
+      assert.equal(row.verified, true); assert.equal(row.canVerify, false); assert.equal(row.remainingAmount, 0);
+      assert.equal(row.verifiedBy, "Sazzat");
     }
-    assert.equal((await get("tab=completed&search=" + encodeURIComponent(marker))).json.total, 0);
-    assert.deepEqual(await raw(), before);
-    const result = await verify(fixtures[2], "razorpay", 100);
-    assert.equal(result.status, 200); assert.equal(result.json.data.payment.verified, true);
-    const saved = await PaymentHistory.collection.findOne({ _id: fixtures[2]._id });
-    assert.equal(saved.verificationStatus, "verified"); assert.equal(saved.verificationHistory.length, 1);
-    assert.equal(String(saved.verificationHistory[0].verifiedBy), String(owner));
-    assert.ok(saved.verificationHistory[0].verifiedAt >= now);
-    for (const field of ["amount", "paymentBreakdown", "collectionHistory", "collectedAmount", "collectedPhonePe", "isCollected", "isPhonePeCollected"])
-      assert.deepEqual(saved[field], fixtures[2][field], field);
-    assert.equal(await PaymentHistory.countDocuments(), count);
+    assert.equal((await get("tab=completed&search=" + encodeURIComponent(marker))).json.total, 3);
     assert.equal((await verify(fixtures[2], "razorpay", 100)).status, 409);
   } finally { await PaymentHistory.collection.deleteMany({ _id: { $in: fixtures.map(row => row._id) } }); }
 });
@@ -1223,6 +1201,67 @@ test("a persisted 16000 payment verifies only its remaining 1800 and preserves t
   assert.deepEqual(refreshed.verification.gpay.history.map(event => event.amount), [14200, 1800]);
   assert.equal((await verify(row, "gpay", 1800, { expectedVerifiedAmount: 14200 })).status, 409);
   assert.deepEqual(await PaymentHistory.collection.findOne({ _id: row._id }), saved);
+});
+
+test("summary pending amount clamps over-verified rows at zero instead of subtracting negative balances", async () => {
+  const now = new Date();
+  const tag = `pending-clamp-${Date.now()}`;
+  const docs = [
+    {
+      _id: oid(),
+      company: new ctx.mongoose.Types.ObjectId(owner),
+      bookingId: oid(),
+      createdBy: owner,
+      type: "booking",
+      amount: 600,
+      paymentMethod: "phonepe",
+      paymentBreakdown: { cash: 0, phonePe: 600, gpay: 0, razorpay: 0 },
+      customer: { fullName: `${tag} Over Verified Row`, mobileNumber: "9000000001" },
+      vehicle: { vehicleName: "Swift", vehicleNumber: "AS01AB0001" },
+      note: "",
+      source: "dashboard",
+      verificationStatus: "verified",
+      verificationHistory: [
+        { _id: oid(), channel: "phonepe", amount: 400, verifiedBy: owner, verifiedAt: now },
+        { _id: oid(), channel: "phonepe", amount: 300, verifiedBy: owner, verifiedAt: now },
+      ],
+      collectedAmount: 700,
+      collectedPhonePe: 700,
+      isCollected: true,
+      isPhonePeCollected: true,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      _id: oid(),
+      company: new ctx.mongoose.Types.ObjectId(owner),
+      bookingId: oid(),
+      createdBy: owner,
+      type: "booking",
+      amount: 500,
+      paymentMethod: "phonepe",
+      paymentBreakdown: { cash: 0, phonePe: 500, gpay: 0, razorpay: 0 },
+      customer: { fullName: `${tag} Pending Row`, mobileNumber: "9000000002" },
+      vehicle: { vehicleName: "Baleno", vehicleNumber: "AS01AB0002" },
+      note: "",
+      source: "operation_app",
+      isCollected: false,
+      isPhonePeCollected: false,
+      collectedAmount: 0,
+      collectedPhonePe: 0,
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+  await PaymentHistory.collection.insertMany(docs);
+  try {
+    const res = await get(`tab=all&search=${tag}`);
+    assert.equal(res.status, 200);
+    assert.equal(res.json.total, 2);
+    assert.equal(res.json.summary.pending.amount, 500);
+  } finally {
+    await PaymentHistory.deleteMany({ _id: { $in: docs.map((d) => d._id) } });
+  }
 });
 
 test("legacy null metadata stays null on reads and supports manual verification without rewriting saved snapshots", async () => {
@@ -1350,4 +1389,44 @@ test("concurrent staff verification of collected money persists one real employe
     if (previousScope === undefined) delete process.env.PAYMENTS_SCOPE_BY_COMPANY;
     else process.env.PAYMENTS_SCOPE_BY_COMPANY = previousScope;
   }
+});
+
+test("uncollected Operation App payment with legacy default verificationStatus 'verified' stays pending and remains verifiable", async () => {
+  const row = await make({
+    paymentMethod: "phonepe",
+    amount: 750,
+    source: "operation_app",
+    verificationStatus: "verified",
+    isCollected: false,
+    isPhonePeCollected: false,
+    collectedAmount: 0,
+    collectedPhonePe: 0,
+    lastCollectedAt: null,
+    lastCollectedBy: null,
+    lastCollectedByName: "",
+    collectionHistory: [],
+  });
+
+  const pending = await get(`tab=pending&search=${row._id}`);
+  assert.equal(pending.status, 200);
+  assert.equal(pending.json.total, 1);
+  const view = pending.json.data[0];
+  assert.equal(view.verified, false);
+  assert.equal(view.displayStatus, "Pending");
+  assert.equal(view.verifiedAmount, 0);
+  assert.equal(view.remainingAmount, 750);
+  assert.equal(view.canVerify, true);
+  assert.equal((await get(`tab=completed&search=${row._id}`)).json.total, 0);
+
+  const partial = await verify(row, "phonepe", 250);
+  assert.equal(partial.status, 200, partial.json.message);
+  assert.equal(partial.json.data.payment.status, "partially_verified");
+  assert.equal(partial.json.data.payment.verifiedAmount, 250);
+  assert.equal(partial.json.data.payment.remainingAmount, 500);
+
+  const complete = await verify(row, "phonepe", 500, { expectedVerifiedAmount: 250 });
+  assert.equal(complete.status, 200, complete.json.message);
+  assert.equal(complete.json.data.payment.verified, true);
+  assert.equal(complete.json.data.payment.verifiedAmount, 750);
+  assert.equal(complete.json.data.payment.remainingAmount, 0);
 });

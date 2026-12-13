@@ -5,7 +5,7 @@ import ApiError from "../utils/ApiError.js";
 import Membership from "../models/membership.model.js";
 import { lookupMembershipDiscount } from "../services/membershipPricing.js";
 import { membershipStatusExpression } from "../services/membershipLifecycle.js";
-import { bookingDuration, bookingTimeMinutes, bookingTimestamp, extraRentalDayChange } from "../../shared/bookingDuration.mjs";
+import { bookingDuration, bookingRentalEditDelta, bookingTimeMinutes, bookingTimestamp, extraRentalDayChange } from "../../shared/bookingDuration.mjs";
 import { formatBookingPaymentTime, validateBookingPaymentTime } from "../../shared/bookingPaymentTime.mjs";
 import { validateNewBookingFields } from "../../shared/newBookingValidation.mjs";
 import { isBlockedByVehicleDeactivation, vehicleDeactivatedResponse } from "../../shared/vehicleDeactivation.mjs";
@@ -4228,8 +4228,15 @@ export const updateBooking = async (req, res, next) => {
     if (pickupMinutes === null || dropMinutes === null) return fail("Invalid pickup or drop time.");
     const duration = bookingDuration({ fromDate, toDate, pickupTime, dropTime, flexibleTime });
     if (!duration) return fail("Invalid pickup/drop date and time.");
-    const extraDayChange = extraRentalDayChange(booking, { flexibleTime, dropTime });
-    if (extraDayChange.days !== 0 && extraDayChange.rate === null) return fail("The saved daily rental rate could not be determined. No changes were saved.", 409);
+    const rentalChange = bookingRentalEditDelta(
+      booking,
+      { fromDate, toDate, pickupTime, dropTime, flexibleTime: has("flexibleTime") ? body.flexibleTime : undefined },
+      { vehiclePricePerDay: vehicle.pricePerDay, hasSavedVehicleRent: originalFare.hasVehicleRent },
+    );
+    if (!rentalChange) return fail("Invalid pickup/drop date and time.");
+    if (rentalChange.days !== 0 && rentalChange.rate === null) {
+      return fail("The saved daily rental rate could not be determined. No changes were saved.", 409);
+    }
     const start = bookingTimestamp(fromDate, pickupTime);
     const end = bookingTimestamp(toDate, dropTime);
     if (end < start || (end === start && typeof booking.flexibleTime !== "boolean")) return fail("Drop date and time must be after pickup date and time.");
@@ -4300,8 +4307,9 @@ export const updateBooking = async (req, res, next) => {
     if (has("flexibleTime") && (typeof booking.flexibleTime === "boolean" || flexibleTime !== true)) booking.flexibleTime = flexibleTime;
     booking.pickupTime = pickupTime.trim();
     booking.dropTime = dropTime.trim();
-    if (datesChanged || changedVehicle) booking.totalDays = duration.days;
-    else if (extraDayChange.days !== 0) booking.totalDays = Math.max(1, Number(booking.totalDays || 1) + extraDayChange.days);
+    if (datesChanged || changedVehicle || rentalChange.days !== 0) {
+      booking.totalDays = Math.max(1, rentalChange.afterDays);
+    }
     if (changedVehicle) {
       booking.vehicleHistory.push({ fromVehicle: { vehicleId: booking.vehicleId, vehicleName: booking.vehicleName, vehicleNumber: booking.vehicleNumber }, toVehicle: { vehicleId: vehicle._id, vehicleName: vehicle.vehicleName, vehicleNumber: vehicle.vehicleNumber }, changedBy: req.user._id, note: "Vehicle changed through booking editor" });
       booking.vehicleId = vehicle._id;
@@ -4329,11 +4337,13 @@ export const updateBooking = async (req, res, next) => {
         }
       }
     }
-    // Only the late-day transition adjusts rental fare automatically. Repeated
-    // saves and later late-drop times retain the recorded fare and collections.
-    if (extraDayChange.days !== 0) {
-      booking.payment.vehicleRent = Math.max(0, Math.round((Number(booking.payment.vehicleRent || 0) + extraDayChange.amount) * 100) / 100);
-      booking.payment.rentalRate = extraDayChange.rate;
+    const hasExplicitVehicleRent = Object.hasOwn(payment, "vehicleRent") || has("vehicleRent");
+    // Recompute rental fare whenever billable days change (date extensions/reductions,
+    // late-drop transitions, or Operation-App 24h+60m extensions), while preserving
+    // explicit vehicleRent overrides, collections, and non-extending saves.
+    if (rentalChange.days !== 0 && !hasExplicitVehicleRent) {
+      booking.payment.vehicleRent = Math.max(0, Math.round((Number(booking.payment.vehicleRent || 0) + rentalChange.amount) * 100) / 100);
+      booking.payment.rentalRate = rentalChange.rate;
     }
     if (booking.isModified("pickup.charge")) {
       booking.payment.pickupCharge = booking.pickupDropRequired && ["pickup", "pickup_drop"].includes(booking.serviceType) ? booking.pickup.charge : 0;

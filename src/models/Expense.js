@@ -39,6 +39,7 @@ export const MAIN_CATEGORIES = [
   { key: "maintenance", label: "Maintenance" },
   { key: "compliance", label: "Fines & Compliance" },
   { key: "gps", label: "GPS & Device" },
+  { key: "office_expense", label: "Office Expense" },
   { key: "others", label: "Others" },
 ];
 
@@ -89,10 +90,29 @@ export const CATEGORY_LIST = [
   // gps & device
   { key: "gps_sim_recharge", label: "GPS Sim Recharge", main: "gps" },
   { key: "gps_fitting", label: "GPS Fitting", main: "gps" },
+  // office expense (no vehicle required)
+  { key: "office_light", label: "Light / Electricity", main: "office_expense" },
+  { key: "office_water", label: "Drinking Water", main: "office_expense" },
+  { key: "office_tea_snacks", label: "Tea / Snacks", main: "office_expense" },
+  { key: "office_stationery", label: "Stationery / Print", main: "office_expense" },
+  { key: "office_wifi", label: "Wi-Fi / Internet", main: "office_expense" },
+  { key: "office_cleaning", label: "Office Cleaning / Supplies", main: "office_expense" },
+  { key: "office_other", label: "Other (Office)", main: "office_expense" },
   // others
   { key: "miscellaneous", label: "Miscellaneous", main: "others" },
   { key: "other", label: "Other", main: "others" }, // needs subCategory text
 ];
+
+export const DETAILS_REQUIRED_CATEGORIES = new Set(["other", "office_other"]);
+const VEHICLE_ALLOWED_MAINS = new Set(["maintenance", "fuel", "toll", "compliance", "gps"]);
+const VEHICLE_PICKUP_KEYS = new Set(["petrol", "toll", "parking"]);
+
+export const itemAllowsVehicle = (category, mainCategory) => {
+  const main = mainCategory || mainOf(category);
+  if (VEHICLE_ALLOWED_MAINS.has(main)) return true;
+  if (main === "pickup/drop") return VEHICLE_PICKUP_KEYS.has(String(category || ""));
+  return false;
+};
 
 const CATEGORY_LABEL_BY_KEY = Object.fromEntries(CATEGORY_LIST.map((c) => [c.key, c.label]));
 const MAIN_LABEL_BY_KEY = Object.fromEntries(MAIN_CATEGORIES.map((m) => [m.key, m.label]));
@@ -115,6 +135,9 @@ export const PAYEE_TYPES = [
   "service_center",
   "tyre_shop",
   "spare_parts",
+  "rapido",
+  "other_driving",
+  "office_utility",
   "person",
   "other",
 ];
@@ -248,7 +271,7 @@ const expenseSchema = new mongoose.Schema(
       maxlength: 40,
       required: [
         function () {
-          return this.category === "other";
+          return DETAILS_REQUIRED_CATEGORIES.has(this.category);
         },
         "Sub category is required when category is Other",
       ],
@@ -336,12 +359,12 @@ expenseSchema.pre("validate", function () {
     }
   }
   if (this.payTo === "self") this.payee = undefined;
-  if (this.category !== "other") this.subCategory = undefined;
+  if (!DETAILS_REQUIRED_CATEGORIES.has(this.category)) this.subCategory = undefined;
   if (CATEGORY_TO_MAIN[this.category]) this.mainCategory = mainOf(this.category);
   else if (this.category && !this.mainCategory) this.invalidate("mainCategory", "Main category is required for a custom category");
-  // vehicle only for Maintenance (required there for new requests)
-  if (this.mainCategory !== "maintenance") this.vehicle = undefined;
-  else if (this.isNew && !this.vehicle?.id) this.invalidate("vehicleId", "Select the vehicle");
+  // vehicle required for Maintenance, allowed for other vehicle categories when provided
+  if (!itemAllowsVehicle(this.category, this.mainCategory)) this.vehicle = undefined;
+  else if (this.isNew && this.mainCategory === "maintenance" && !this.vehicle?.id) this.invalidate("vehicleId", "Select the vehicle");
   if (!this.expenseAt) this.expenseAt = this.createdAt ?? new Date();
 });
 
