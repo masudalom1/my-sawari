@@ -26,6 +26,16 @@ import {
 import { createLeadActivity, getLeadActivities } from "../controllers/leadActivity.controller.js";
 import { getUserInterestAnalytics } from "../controllers/userInterestAnalytics.controller.js";
 import {
+  createAbTest,
+  getAbTests,
+  getCustomerGlobalActivity,
+  getCustomerIntelligenceDirectory,
+  getCustomerIntelligenceSuite,
+  getCustomerSingleIntelligence,
+  triggerIntelligenceCampaign,
+  updateAbTest,
+} from "../controllers/customerIntelligence.controller.js";
+import {
   getCustomerInterestLeadHistory,
   getInterestLeadTeam,
   getSmartLeadInsights,
@@ -39,6 +49,32 @@ router.get("/booking", protect, requirePermission(PERMISSIONS.bookings.view), ge
 router.get("/", protect, requirePermission(PERMISSIONS.bookings.view), getLeads);
 router.post("/", protect, requirePermission(PERMISSIONS.bookings.create), createLead);
 router.get("/app-installs/analytics", protect, requirePermission(PERMISSIONS.appUsers.view), getUserInterestAnalytics);
+router.get("/app-installs/intelligence", protect, requirePermission(PERMISSIONS.appUsers.view), getCustomerIntelligenceSuite);
+router.get("/app-installs/intelligence/directory", protect, requirePermission(PERMISSIONS.appUsers.view), getCustomerIntelligenceDirectory);
+router.get("/app-installs/intelligence/activity", protect, requirePermission(PERMISSIONS.appUsers.view), getCustomerGlobalActivity);
+router.post(
+  "/app-installs/intelligence/campaigns",
+  protect,
+  requirePermission(PERMISSIONS.appUsers.view),
+  requirePermission(PERMISSIONS.bookings.edit),
+  triggerIntelligenceCampaign,
+);
+router.get("/app-installs/intelligence/ab-tests", protect, requirePermission(PERMISSIONS.appUsers.view), getAbTests);
+router.post(
+  "/app-installs/intelligence/ab-tests",
+  protect,
+  requirePermission(PERMISSIONS.appUsers.view),
+  requirePermission(PERMISSIONS.bookings.edit),
+  createAbTest,
+);
+router.patch(
+  "/app-installs/intelligence/ab-tests/:id",
+  protect,
+  requirePermission(PERMISSIONS.appUsers.view),
+  requirePermission(PERMISSIONS.bookings.edit),
+  updateAbTest,
+);
+router.get("/app-installs/:id/intelligence", protect, requirePermission(PERMISSIONS.appUsers.view), getCustomerSingleIntelligence);
 router.get(
   "/app-installs/smart-insights",
   protect,

@@ -7,6 +7,7 @@ import { getRbacEnforcementMode } from "./config/rbacEnforcement.js";
 import app from "./app.js";
 import connectDB from "./config/db.js";
 import { startRealtime, stopRealtime } from "./realtime/changeFeed.js";
+import { warmDefaultIntelligenceCache } from "./services/customerIntelligence.service.js";
 
 validateEnv();
 const rbacEnforcementMode = getRbacEnforcementMode();
@@ -14,6 +15,11 @@ const rbacEnforcementMode = getRbacEnforcementMode();
 const PORT = process.env.PORT || 5000;
 
 connectDB();
+
+// Warm default 30-day customer intelligence report silently after startup so first dashboard visit is instant
+setTimeout(() => {
+  warmDefaultIntelligenceCache().catch(() => {});
+}, 2500).unref();
 
 const server = app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);

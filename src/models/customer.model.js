@@ -30,6 +30,38 @@ const customerSchema = new Schema(
     walletBalance: {
       type: Number,
     },
+
+    sawariCash: {
+      type: Number,
+    },
+
+    rewardsPoints: {
+      type: Number,
+    },
+
+    kycStatus: {
+      type: String,
+      trim: true,
+    },
+
+    signupIp: {
+      type: String,
+      trim: true,
+    },
+
+    membershipId: {
+      type: Schema.Types.ObjectId,
+      ref: "Membership",
+    },
+
+    referredBy: {
+      type: Schema.Types.ObjectId,
+      ref: "Customer",
+    },
+
+    lastActiveAt: {
+      type: Date,
+    },
   },
   {
     timestamps: true,
