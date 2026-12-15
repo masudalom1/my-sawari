@@ -16,6 +16,10 @@ import {
   getVehicleRevenue,
   getVehiclesForImport,
 } from "../controllers/dashboard.controller.js";
+import {
+  getRevenueReport,
+  revenueReportContext,
+} from "../controllers/revenueReport.controller.js";
 import { cacheResponse } from "../realtime/responseCache.js";
 
 // Reused only until the data changes (see realtime/responseCache.js).
@@ -41,6 +45,16 @@ const timeline = cacheResponse({
     req.query.scope === "range" ? DATA_ONLY_MS : TIME_DEPENDENT_MS,
   cacheKey: tenantCacheKey,
 });
+const revenueReport = cacheResponse({
+  maxAgeMs: (req) => req.revenueReport.maxAgeMs,
+  cacheKey: (req) => JSON.stringify([
+    "revenue-report-v1",
+    tenantCacheKey(req),
+    req.revenueReport.scopeHash,
+    req.revenueReport.params,
+  ]),
+  topics: ["vehicles", "bookings", "handovers", "payments", "maintenances", "users", "permissions"],
+});
 
 
 const router = express.Router();
@@ -54,6 +68,9 @@ router.post("/maintenance", protect, requirePermission(PERMISSIONS.dashboard.cre
 router.get("/maintenance", protect, requirePermission(PERMISSIONS.dashboard.view), getMaintenances);
 router.get("/maintenance/timeline", protect, requirePermission(PERMISSIONS.dashboard.view), maintenance, getTimelineMaintenances); // fast: no populate
 router.get("/stats", protect, requirePermission(PERMISSIONS.dashboard.view), timeDependent, getDashboardStats);
+// The compact report combines the same fleet and payment data as the legacy
+// Revenue imports. Enforce both permissions before preparing or reusing it.
+router.get("/revenue/report", protect, requirePermission(PERMISSIONS.revenue.view), requirePermission(PERMISSIONS.dashboard.view), revenueReportContext, revenueReport, getRevenueReport);
 router.get("/revenue/vehicles", protect, requirePermission(PERMISSIONS.vehicleRevenue.view), getVehicleRevenue);
 router.get("/bookingrevenue", protect, requirePermission(PERMISSIONS.revenue.view), getBookingDashboardRevenue);
 router.get("/payments/booking", protect, requirePermission(PERMISSIONS.bookings.view), untilChanged, getBookingPayments);

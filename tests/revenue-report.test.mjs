@@ -67,6 +67,24 @@ test("revenue report matches legacy imports, scopes reads, and invalidates succe
     const normalized = normalizeData(raw);
     await new Promise(resolve => setTimeout(resolve, 400));
     const json = value => JSON.parse(JSON.stringify(value));
+    // Reproduce the browser's exact URL, including its accepted IANA alias.
+    const decemberUrl = "/dashboard/revenue/report?from=2026-12-01&to=2026-12-31&groupBy=day&excludeService=false&timeZone=Asia%2FCalcutta&details=none";
+    const december = await get("GET", decemberUrl);
+    assert.equal(december.status, 200, december.json.message);
+    const expectedDecember = json(buildReport(normalized, { from: "2026-12-01", to: "2026-12-31", groupBy: "day", excludeServiceFromTarget: false, withDetails: true }));
+    delete expectedDecember.bookings;
+    delete expectedDecember.payments;
+    assert.equal(december.json.success, true);
+    assert.equal(december.json.version, "revenue-report-v1");
+    assert.equal(december.json.timeZone, "Asia/Calcutta");
+    assert.deepEqual(december.json.report, expectedDecember);
+    assert.ok(december.json.report.summary.gross > 0, "persisted receipts must not become zero revenue");
+    assert.match(december.headers.get("cache-control"), /private, no-store/);
+    const decemberCached = await get("GET", decemberUrl);
+    assert.equal(decemberCached.status, 200, decemberCached.json.message);
+    assert.equal(decemberCached.headers.get("x-dashboard-cache"), "hit");
+    assert.deepEqual(decemberCached.json, december.json);
+    assert.equal((await client(ctx.base)("GET", decemberUrl)).status, 401, "a warm report remains protected");
     for (const groupBy of ["day", "month", "year"]) for (const exclude of [false, true]) for (const vehicle of [null, String(v1), String(orphan)]) {
       const params = new URLSearchParams({ from: "2026-11-01", to: "2026-11-30", groupBy, excludeService: String(exclude), timeZone: "Asia/Kolkata" });
       if (vehicle) params.set("vehicleId", vehicle);
