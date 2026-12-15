@@ -13,6 +13,7 @@ export const READ_POLICIES = Object.freeze({
   vehicleCatalog: policy(15_000, ["vehicles"]),
   customers: policy(45_000, ["handovers", "returns"]),
   membershipSummary: policy(30_000, ["memberships", "staff"]),
+  memberships: policy(30_000, ["memberships", "bookings", "staff"]),
   expenses: policy(15_000, ["expenses", "staff"]),
   activeRentals: policy(5_000, operations),
   handovers: policy(15_000, operations),
@@ -25,6 +26,7 @@ export const READ_POLICIES = Object.freeze({
   bookingRevenue: policy(30_000, ["payments"]),
   bookingPayments: policy(60_000, [...operations, "extensions"]),
   timeline: policy(20_000, ["bookings", "handovers", "vehicles", "returns"]),
+  qrCodes: policy(30_000, ["qrCodes"]),
   qrTemplates: policy(300_000, ["qrTemplates"]),
 });
 

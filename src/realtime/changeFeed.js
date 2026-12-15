@@ -45,6 +45,9 @@ const TOPIC_BY_COLLECTION = {
   vehiclereturns: "returns",
   extend_booking: "extensions",
   servicetasks: "serviceTasks",
+  refunds: "refunds",
+  referralqrs: "qrCodes",
+  qrtemplates: "qrTemplates",
   // Shared with the customer app and Operation App; not company-scoped, so
   // changes reach every dashboard (the event carries no membership data).
   memberships: "memberships",
@@ -82,8 +85,9 @@ const PERMISSION_USER_FIELDS = new Set([
 // Write requests that only touch accounts (login, roles, ...)
 const ACCOUNT_WRITE_PREFIXES = ["/api/v1/auth"];
 
-const EMIT_DEBOUNCE_MS = 300; // bursts of writes (one handover = several) -> one event
-const EMIT_MAX_WAIT_MS = 1500;
+import { clearTenantResolutionCache, resolveRootCompanyId } from "./tenantResolution.js";
+const EMIT_DEBOUNCE_MS = 50; // bursts of writes (one handover = several) -> one event
+const EMIT_MAX_WAIT_MS = 250;
 const RETRY_MIN_MS = 5_000;
 const RETRY_MAX_MS = 5 * 60_000;
 
@@ -221,6 +225,13 @@ export function topicsForWriteRequest(originalUrl) {
   if (/^\/api\/v1\/expenses(?:[/?]|$)/.test(originalUrl)) return ["expenses"];
   if (/^\/api\/v1\/vehicles(?:[/?]|$)/.test(originalUrl)) return ["vehicles", "maintenances", "bookings", "handovers", "returns"];
   if (/^\/api\/v1\/dashboard\/maintenance(?:[/?]|$)/.test(originalUrl)) return ["maintenances", "vehicles"];
+  if (/^\/api\/v1\/memberships(?:[/?]|$)/.test(originalUrl)) return ["memberships", "payments"];
+  if (/^\/api\/v1\/(?:bookings|leads)(?:[/?]|$)/.test(originalUrl)) return ["bookings", "handovers", "returns", "vehicles", "payments", "refunds", "memberships"];
+  if (/^\/api\/v1\/(?:handover|vehicle-return)(?:[/?]|$)/.test(originalUrl)) return ["bookings", "handovers", "returns", "vehicles", "payments", "refunds"];
+  if (/^\/api\/v1\/refund-requests(?:[/?]|$)/.test(originalUrl)) return ["refunds", "payments", "bookings", "handovers", "returns", "vehicles"];
+  if (/^\/api\/v1\/qr\/templates(?:[/?]|$)/.test(originalUrl)) return ["qrTemplates"];
+  if (/^\/api\/v1\/qr(?:[/?]|$)/.test(originalUrl)) return ["qrCodes"];
+  if (/^\/api\/v1\/(?:dashboard\/payments|payments)(?:[/?]|$)/.test(originalUrl)) return ["payments"];
   // Approval's committed controller/stream events name changed dependencies;
   // a rejection must not evict an unchanged vehicle catalog.
   if (/^\/api\/v1\/extend-booking(?:[/?]|$)/.test(originalUrl)) return ["extensions"];
@@ -236,15 +247,17 @@ export function topicsForWriteRequest(originalUrl) {
       originalUrl,
     );
   return isAccountWrite
-    ? ["users", ...(isPermissionWrite ? ["permissions"] : [])]
+    ? ["users", "staff", ...(isPermissionWrite ? ["permissions"] : [])]
     : ALL_TOPICS;
 }
 
 export function trackWriteRequests(req, res, next) {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+  const requestPath = String(req.originalUrl).split("?")[0];
+  if (req.method === "POST" && /^\/api\/v1\/auth\/refresh(?:-token)?\/?$/i.test(requestPath)) return next();
   // Rental quotes are authenticated reads carried by POST. They must not
   // invalidate caches or announce a rental/payment change on every keystroke.
-  if (req.method === "POST" && /^\/api\/v1\/handover\/rentals\/[^/]+\/quote\/?$/i.test(String(req.originalUrl).split("?")[0])) return next();
+  if (req.method === "POST" && /^\/api\/v1\/handover\/rentals\/[^/]+\/quote\/?$/i.test(requestPath)) return next();
   const topics = topicsForWriteRequest(req.originalUrl);
   invalidate(topics);
   res.on("finish", () => {
@@ -277,9 +290,9 @@ export function topicsFor(change) {
       PERMISSION_USER_FIELDS.has(field.split(".")[0]),
     );
     const changesCreator = changedFields.some((field) =>
-      ["fullName", "role", "accountStatus", "deletedAt"].includes(field.split(".")[0]),
+      ["fullName", "name", "username", "role", "accountStatus", "deletedAt"].includes(field.split(".")[0]),
     );
-    return ["users", ...(changesAccess ? ["permissions"] : []), ...(changesCreator ? ["memberships"] : [])];
+    return ["users", ...(changesAccess ? ["permissions"] : []), ...(changesCreator ? ["staff", "memberships"] : [])];
   }
   if (topic) return [topic];
   return STRUCTURAL_EVENTS.includes(change?.operationType) ? ALL_TOPICS : [];
@@ -402,6 +415,7 @@ async function runChangeStream() {
 
 async function publishChange(change) {
   if (stopped) return;
+  if (change?.ns?.coll === "users") clearTenantResolutionCache();
   const topics = topicsFor(change);
   // Memberships and their customer/creator references are shared across apps.
   // Broadcast only an invalidation; each browser re-fetches through its permissions.
@@ -412,7 +426,8 @@ async function publishChange(change) {
   if (topics.includes("expenses")) markChanged(["expenses"]);
   const scopedTopics = topics.filter((topic) => !["memberships", "serviceTasks", "expenses"].includes(topic));
   if (scopedTopics.length) {
-    const companyId = await companyIdForChange(change);
+    const rawCompanyId = await companyIdForChange(change);
+    const companyId = rawCompanyId ? (await resolveRootCompanyId(rawCompanyId)) || rawCompanyId : null;
     if (!stopped) markChanged(scopedTopics, companyId);
   }
 }

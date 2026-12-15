@@ -1,5 +1,6 @@
 import express from "express";
 
+import { cacheResponse } from "../realtime/responseCache.js";
 import authMiddleware from "../middlewares/auth.middleware.js";
 import restrictTo from "../middlewares/restrictTo.middleware.js";
 import {
@@ -36,9 +37,14 @@ router.get("/me", authMiddleware, getCurrentUser);
 router.get("/permissions/me", authMiddleware, getCurrentEffectivePermissions);
 
 router.post("/reset-password", authMiddleware, resetPassword);
-router.get("/employees",authMiddleware,restrictTo("SUPER_ADMIN"),getAllEmployees);
+const adminDirectoryCache = cacheResponse({
+  maxAgeMs: 60_000,
+  cacheKey: (req) => JSON.stringify([req.user?.businessName || "", req.user?.role || "", req.originalUrl]),
+  topics: ["staff", "users", "permissions"],
+});
+router.get("/employees",authMiddleware,restrictTo("SUPER_ADMIN"),adminDirectoryCache,getAllEmployees);
 router.patch("/employees/:id/role",authMiddleware,restrictTo("SUPER_ADMIN"),updateEmployeeRole);
-router.get("/roles/permissions",authMiddleware,restrictTo("SUPER_ADMIN"),getRolePermissionConfiguration);
+router.get("/roles/permissions",authMiddleware,restrictTo("SUPER_ADMIN"),adminDirectoryCache,getRolePermissionConfiguration);
 router.put("/roles/:role/permissions",authMiddleware,restrictTo("SUPER_ADMIN"),updateRolePermissionConfiguration);
 router.get("/employees/:id/permissions",authMiddleware,restrictTo("SUPER_ADMIN"),getEmployeePermissionOverrides);
 router.put("/employees/:id/permissions",authMiddleware,restrictTo("SUPER_ADMIN"),updateEmployeePermissionOverrides);

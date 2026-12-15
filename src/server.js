@@ -8,6 +8,10 @@ import app from "./app.js";
 import connectDB from "./config/db.js";
 import { startRealtime, stopRealtime } from "./realtime/changeFeed.js";
 import { warmDefaultIntelligenceCache } from "./services/customerIntelligence.service.js";
+import { warmUpiLedger } from "./services/upiVerification.service.js";
+import { warmCashLedger } from "./controllers/paymentHistory.controller.js";
+import { warmBookingPaymentsLedger, warmFleetDashboardCaches } from "./controllers/dashboard.controller.js";
+import { warmRevenueReportCache } from "./services/revenueReport.service.js";
 
 validateEnv();
 const rbacEnforcementMode = getRbacEnforcementMode();
@@ -22,6 +26,16 @@ await connectDB();
 setTimeout(() => {
   warmDefaultIntelligenceCache().catch(() => {});
 }, 2500).unref();
+
+if (process.env.NODE_ENV !== "test") {
+  setTimeout(() => {
+    warmFleetDashboardCaches({ autoRewarm: true }).catch(() => {});
+    warmRevenueReportCache({ autoRewarm: true }).catch(() => {});
+    warmUpiLedger({ autoRewarm: true }).catch(() => {});
+    warmCashLedger().catch(() => {});
+    warmBookingPaymentsLedger({ autoRewarm: true }).catch(() => {});
+  }, 1500).unref();
+}
 
 const server = app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);

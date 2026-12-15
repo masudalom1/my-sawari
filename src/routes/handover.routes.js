@@ -34,7 +34,9 @@ import {
   uploadSingleImage,
 } from "../controllers/handover.controller.js";
 
+import { handoverListCache } from "../realtime/routeCacheHelpers.js";
 const router = express.Router();
+const handoverReadCache = handoverListCache();
 
 router.use(protect);
 const legacyReadAccess = requirePermission(PERMISSIONS.bookings.view);
@@ -102,7 +104,7 @@ router.get("/rentals/:id/operations/:requestId", rentalAccess, asyncHandler(asyn
 router.put("/rentals/edit/:id", rentalAccess, rentalWriteScope, vehicleExchangeUpload, rentalUploadError, updateRental);
 
 //handover api 
-router.get("/list", protect, readAccess, getHandovers);
+router.get("/list", protect, readAccess, handoverReadCache, getHandovers);
 router.patch("/discard/:id", requirePermission(PERMISSIONS.bookings.edit), discardHandoverDraft);
 // no use
 router.get("/all", requirePermission(PERMISSIONS.bookings.view), getAllHandovers);

@@ -14,6 +14,8 @@ import {
   lookupMembershipSaleCustomer,
   revokeMembershipRecord,
 } from "../controllers/membershipManagement.controller.js";
+import { READ_POLICIES } from "../realtime/readPolicies.js";
+import { cacheResponsePreservingNoStore } from "../realtime/routeCacheHelpers.js";
 import { trackWriteRequests } from "../realtime/changeFeed.js";
 
 const router = express.Router();
@@ -77,7 +79,9 @@ router.post(
 // app.js). Sales and revokes opt in per route, so other dashboards refresh.
 const canViewMemberships = requirePermission(PERMISSIONS.memberships.view);
 
-router.get("/summary", protect, canViewMemberships, getMembershipSummary);
+const membershipCache = cacheResponsePreservingNoStore(READ_POLICIES.memberships);
+const membershipSummaryCache = cacheResponsePreservingNoStore(READ_POLICIES.membershipSummary || READ_POLICIES.memberships);
+router.get("/summary", protect, canViewMemberships, membershipSummaryCache, getMembershipSummary);
 router.get(
   "/export",
   protect,
@@ -85,7 +89,7 @@ router.get(
   requirePermission(PERMISSIONS.memberships.export),
   exportMembershipRecords,
 );
-router.get("/", protect, canViewMemberships, listMembershipRecords);
+router.get("/", protect, canViewMemberships, membershipCache, listMembershipRecords);
 router.post(
   "/customer-lookup",
   protect,
@@ -112,7 +116,7 @@ router.post(
   trackWriteRequests,
   revokeMembershipRecord,
 );
-router.get("/:id/bookings", protect, canViewMemberships, getMembershipBookingRecords);
-router.get("/:id", protect, canViewMemberships, getMembershipRecord);
+router.get("/:id/bookings", protect, canViewMemberships, membershipCache, getMembershipBookingRecords);
+router.get("/:id", protect, canViewMemberships, membershipCache, getMembershipRecord);
 
 export default router;

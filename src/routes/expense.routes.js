@@ -10,7 +10,11 @@ import {
   getTeamExpenseMeta, getTeamExpenses, getTeamWallets, getUserWalletTransactions, getTeamWalletOperation, approveExpense, rejectExpense, transferExpense, topUpWallet, deductWallet,
 } from "../controllers/expenseController.js";
 
+import { READ_POLICIES } from "../realtime/readPolicies.js";
+import { cacheResponsePreservingNoStore } from "../realtime/routeCacheHelpers.js";
 const router = express.Router();
+const expenseReadCache = cacheResponsePreservingNoStore(READ_POLICIES.expenses);
+router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
 router.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
 router.use(protect);
 
@@ -25,8 +29,8 @@ const trackingOrOwn = requirePermission([PERMISSIONS.trackExpenses.view, PERMISS
 const team = requirePermission(PERMISSIONS.teamExpense.view);
 const teamAction = action => requirePermission(PERMISSIONS.teamExpense[action]);
 
-router.get("/team/meta", team, getTeamExpenseMeta);
-router.get("/team", team, getTeamExpenses);
+router.get("/team/meta", team, expenseReadCache, getTeamExpenseMeta);
+router.get("/team", team, expenseReadCache, getTeamExpenses);
 router.get("/team/:id", team, (req, _res, next) => { req.expenseTeam = true; next(); }, getExpenseById);
 router.get("/wallet/team", team, getTeamWallets);
 router.get("/wallet/users/:userId/transactions", team, getUserWalletTransactions);
@@ -38,9 +42,9 @@ router.patch("/:id/reject", team, teamAction("reject"), trackWriteRequests, reje
 router.patch("/:id/transfer", team, teamAction("transfer"), trackWriteRequests, transferExpense);
 
 // Static paths first so /:id never captures them.
-router.get("/meta", trackingOrOwn, getMeta);
-router.get("/summary", tracking, getExpenseSummary);
-router.get("/my", ownView, getMyExpenses);
+router.get("/meta", trackingOrOwn, expenseReadCache, getMeta);
+router.get("/summary", tracking, expenseReadCache, getExpenseSummary);
+router.get("/my", ownView, expenseReadCache, getMyExpenses);
 router.get("/my/payout", ownView, getMyLastPayout);
 router.get("/wallet/me", ownView, getMyWallet);
 router.get("/wallet/me/transactions", ownView, getMyWalletTransactions);
@@ -50,7 +54,7 @@ router.get("/:id/attachments/:kind", requirePermission([PERMISSIONS.teamExpense.
 // Mounted before the global write tracker in app.js, so writes add it here.
 router.post("/", ownCreate, trackWriteRequests, expenseUpload, createExpense);
 router.post("/categories", ownCreate, trackWriteRequests, createExpenseCategory);
-router.get("/", tracking, getExpenses);
+router.get("/", tracking, expenseReadCache, getExpenses);
 router.get("/:id", trackingOrOwn, getExpenseById);
 // Personal expense and monitoring contracts stay separate from team finance.
 export default router;

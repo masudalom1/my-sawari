@@ -10,6 +10,22 @@ import { fleetReadScope } from "./fleetReadScope.js";
 import { revenueCalendar } from "./revenueCalendar.js";
 import { createRevenueReportEngine } from "./revenueReportEngine.js";
 import { revenueImportPayment } from "./revenueImportAdapters.js";
+import { cachedValue } from "../realtime/responseCache.js";
+import { isChangeStreamActive, onInvalidate } from "../realtime/changeFeed.js";
+
+const REVENUE_REPORT_TOPICS = ["vehicles", "bookings", "handovers", "returns", "payments", "maintenances"];
+const canonicalReportTz = (tz) => (tz === "Asia/Calcutta" || tz === "Asia/Kolkata" ? "Asia/Kolkata" : tz);
+const currentIstMonthRange = (now = new Date()) => {
+  const cal = revenueCalendar("Asia/Kolkata");
+  const today = cal.toKey(now);
+  const [y, m] = today.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return {
+    from: `${today.slice(0, 7)}-01`,
+    to: `${today.slice(0, 7)}-${String(lastDay).padStart(2, "0")}`,
+    today,
+  };
+};
 
 const DAY = 86400000, PAD = 7 * DAY;
 const KEYS = new Set(["from", "to", "groupBy", "excludeService", "timeZone", "vehicleId", "details"]);
@@ -34,9 +50,11 @@ export async function prepareRevenueReport(query, user, now = new Date()) {
   const params = { from, to, groupBy, details, timeZone, vehicleId: query.vehicleId || null,
     excludeServiceFromTarget: ["true", "1"].includes(query.excludeService), today };
   const ownerIds = scope.records.company?.$in?.map(String).sort() || [];
+  const liveWindowMs = isChangeStreamActive() ? 5 * 60_000 : 30_000;
+  const historicalWindowMs = isChangeStreamActive() ? 10 * 60_000 : 120_000;
   return { params, scope, calendar, now,
     scopeHash: createHash("sha256").update(JSON.stringify([Boolean(scope.records.company), ownerIds])).digest("hex"),
-    maxAgeMs: Math.max(1, Math.min(to < today ? 120_000 : 30_000,
+    maxAgeMs: Math.max(1, Math.min(to < today ? historicalWindowMs : liveWindowMs,
       +calendar.keyToDate(calendar.addDays(today, 1)) - +now)) };
 }
 
@@ -60,16 +78,18 @@ export function revenueBookingWindow(fromField, toField, daysField, lo, hi) {
   ] };
 }
 
-export async function loadRevenueReport(context, signal) {
+async function computeRevenueReport(context, signal) {
   const { params, scope, calendar, now } = context;
   signal?.throwIfAborted();
-  // Catalog order and payment-link precedence intentionally use their two
-  // original sorts. Sorting the link map by price could reassign legacy money.
-  const [vehicles, active] = await Promise.all([
-    Vehicle.find(scope.records).select("_id vehicleName vehicleNumber vehicleType category status pricePerDay createdAt images")
-      .slice("images", 1).sort({ pricePerDay: 1 }).setOptions(option(signal)).lean(),
-    Vehicle.find({ ...scope.records, isDeleted: false }).select("_id payments").setOptions(option(signal)).lean(),
-  ]);
+  // Catalog order and payment-link precedence keep their exact original behavior
+  // while reading all vehicle metadata and payment links in one round-trip.
+  const vehicles = await Vehicle.find(scope.records)
+    .select("_id vehicleName vehicleNumber vehicleType category status pricePerDay createdAt isDeleted payments images")
+    .slice("images", 1)
+    .sort({ pricePerDay: 1 })
+    .setOptions(option(signal))
+    .lean();
+  const active = vehicles.filter((v) => v.isDeleted !== true);
   const vehicleIds = vehicles.map(v => v._id), vehicleById = new Map(vehicles.map(v => [String(v._id), v]));
   const activeIds = active.map(v => v._id), activeSet = new Set(activeIds.map(String));
   const paymentToVehicle = new Map(), linkedIds = [];
@@ -97,46 +117,61 @@ export async function loadRevenueReport(context, signal) {
     bookingId: 1, "booking.bookingAmount": 1, "customer.fullName": 1,
     "vehicle.vehicleId": 1, "vehicle.vehicleName": 1, "vehicle.vehicleNumber": 1, note: 1, createdAt: 1 };
   const walkInBase = { isDeleted: false, handoverStatus: { $ne: "cancelled" }, bookingId: null };
-  const [paymentDocs, bookingDocs, walkIns, vehicleSnapshots, maintenanceDocs] = await Promise.all([
-    active.length ? aggregate(PaymentHistory, [{ $match: { $and: [paymentScope, rangedEligibility, { createdAt: { $gte: lo, $lt: hi } }] } },
-      { $sort: { createdAt: 1 } }, { $project: paymentFields }], signal) : [],
-    aggregate(Booking, [{ $match: { $and: [bookingScope, { isDeleted: false, status: { $ne: "cancelled" } },
-      ...(selected ? [{ vehicleId: new mongoose.Types.ObjectId(selected) }] : []),
-      revenueBookingWindow("fromDate", "toDate", "totalDays", lo, hi)] } }, { $sort: { fromDate: 1 } },
-    { $project: { _id: 1, vehicleId: 1, vehicleName: 1, vehicleNumber: 1, bookingCode: 1, customerName: 1, mobileNumber: 1,
-      fromDate: 1, toDate: 1, pickupTime: 1, dropTime: 1, totalDays: 1, status: 1,
-      "payment.totalAmount": 1, "payment.total": 1, "payment.bookingAmount": 1, "payment.amount": 1 } }], signal),
-    aggregate(Handover, [{ $match: { $and: [walkInScope, walkInBase,
-      ...(selected ? [{ "vehicle.vehicleId": new mongoose.Types.ObjectId(selected) }] : []),
-      revenueBookingWindow("trip.pickupDateTime", "trip.dropDateTime", "trip.numberOfDays", lo, hi)] } }, { $sort: { createdAt: -1 } },
-    { $project: { _id: 1, "vehicle.vehicleId": 1, "vehicle.vehicleName": 1, "vehicle.vehicleNumber": 1,
-      "customer.fullName": 1, "customer.mobileNumber": 1, "trip.pickupDateTime": 1, "trip.dropDateTime": 1, "trip.numberOfDays": 1,
-      handoverStatus: 1, "returnDetails.returnedAt": 1,
-      "payment.totalAmount": 1, "payment.total": 1, "payment.bookingAmount": 1, "payment.amount": 1 } }], signal),
-    // Zero-activity orphan walk-ins remain in the catalog even outside the
-    // selected dates, exactly as ensureVehicle() did for the full import.
-    aggregate(Handover, [{ $match: { $and: [walkInScope, walkInBase] } }, { $sort: { createdAt: -1 } },
-      { $group: { _id: "$vehicle.vehicleId", vehicleName: { $first: "$vehicle.vehicleName" },
-        vehicleNumber: { $first: "$vehicle.vehicleNumber" }, firstAt: { $first: "$createdAt" } } },
-      { $sort: { firstAt: -1 } }], signal),
-    Maintenance.find({ isDeleted: false, vehicle: { $in: selected ? vehicleIds.filter(id => String(id) === selected) : vehicleIds },
-      startDate: { $lt: hi }, $or: [{ endDate: { $gt: lo } }, { completedDate: { $gt: lo } }] })
-      .select("_id vehicle startDate endDate status completedDate").sort({ startDate: 1 }).setOptions(option(signal)).lean(),
-  ]);
+  const paymentDocsPromise = active.length
+    ? aggregate(PaymentHistory, [{ $match: { $and: [paymentScope, rangedEligibility, { createdAt: { $gte: lo, $lt: hi } }] } },
+      { $sort: { createdAt: 1 } }, { $project: paymentFields }], signal)
+    : Promise.resolve([]);
+  const bookingDocsPromise = aggregate(Booking, [{ $match: { $and: [bookingScope, { isDeleted: false, status: { $ne: "cancelled" } },
+    ...(selected ? [{ vehicleId: new mongoose.Types.ObjectId(selected) }] : []),
+    revenueBookingWindow("fromDate", "toDate", "totalDays", lo, hi)] } }, { $sort: { fromDate: 1 } },
+  { $project: { _id: 1, vehicleId: 1, vehicleName: 1, vehicleNumber: 1, bookingCode: 1, customerName: 1, mobileNumber: 1,
+    fromDate: 1, toDate: 1, pickupTime: 1, dropTime: 1, totalDays: 1, status: 1,
+    "payment.totalAmount": 1, "payment.total": 1, "payment.bookingAmount": 1, "payment.amount": 1 } }], signal);
+  const walkInsPromise = aggregate(Handover, [{ $match: { $and: [walkInScope, walkInBase,
+    ...(selected ? [{ "vehicle.vehicleId": new mongoose.Types.ObjectId(selected) }] : []),
+    revenueBookingWindow("trip.pickupDateTime", "trip.dropDateTime", "trip.numberOfDays", lo, hi)] } }, { $sort: { createdAt: -1 } },
+  { $project: { _id: 1, "vehicle.vehicleId": 1, "vehicle.vehicleName": 1, "vehicle.vehicleNumber": 1,
+    "customer.fullName": 1, "customer.mobileNumber": 1, "trip.pickupDateTime": 1, "trip.dropDateTime": 1, "trip.numberOfDays": 1,
+    handoverStatus: 1, "returnDetails.returnedAt": 1,
+    "payment.totalAmount": 1, "payment.total": 1, "payment.bookingAmount": 1, "payment.amount": 1 } }], signal);
+  const vehicleSnapshotsPromise = aggregate(Handover, [{ $match: { $and: [walkInScope, walkInBase] } }, { $sort: { createdAt: -1 } },
+    { $group: { _id: "$vehicle.vehicleId", vehicleName: { $first: "$vehicle.vehicleName" },
+      vehicleNumber: { $first: "$vehicle.vehicleNumber" }, firstAt: { $first: "$createdAt" } } },
+    { $sort: { firstAt: -1 } }], signal);
+  const maintenanceDocsPromise = Maintenance.find({ isDeleted: false, vehicle: { $in: selected ? vehicleIds.filter(id => String(id) === selected) : vehicleIds },
+    startDate: { $lt: hi }, $or: [{ endDate: { $gt: lo } }, { completedDate: { $gt: lo } }] })
+    .select("_id vehicle startDate endDate status completedDate").sort({ startDate: 1 }).setOptions(option(signal)).lean();
+
+  const latestHandoversPromise = bookingDocsPromise.then((bookingDocs) => {
+    const bookingIds = bookingDocs.map((b) => b._id);
+    return bookingIds.length
+      ? aggregate(Handover, [{ $match: { $and: [ownerMatch(scope, { bookingId: { $in: bookingIds } }),
+          { bookingId: { $in: bookingIds }, isDeleted: false, handoverStatus: { $ne: "cancelled" } }] } },
+        { $sort: { createdAt: -1 } }, { $group: { _id: "$bookingId", status: { $first: "$handoverStatus" }, returnedAt: { $first: "$returnDetails.returnedAt" } } }], signal)
+      : [];
+  });
+  const snapshotDocsPromise = Promise.all([bookingDocsPromise, walkInsPromise]).then(([bookingDocs, walkIns]) => {
+    const allSnapshotIds = [...bookingDocs.map((b) => b._id), ...walkIns.map((h) => h._id)];
+    return active.length && allSnapshotIds.length
+      ? aggregate(PaymentHistory, [{ $match: { $and: [paymentScope, eligibility,
+          { bookingId: { $in: [...allSnapshotIds, ...allSnapshotIds.map(String)] }, createdAt: { $exists: true } }] } },
+        { $set: { snapshotAt: { $convert: { input: "$createdAt", to: "date", onError: null, onNull: new Date(0) } } } },
+        { $match: { snapshotAt: { $ne: null } } }, { $sort: { snapshotAt: 1, createdAt: 1 } },
+        { $group: { _id: { $toString: "$bookingId" }, amount: { $last: "$booking.bookingAmount" }, at: { $last: "$snapshotAt" } } }], signal)
+      : [];
+  });
+
+  const [paymentDocs, bookingDocs, walkIns, vehicleSnapshots, maintenanceDocs, latestHandovers, snapshotDocs] =
+    await Promise.all([
+      paymentDocsPromise,
+      bookingDocsPromise,
+      walkInsPromise,
+      vehicleSnapshotsPromise,
+      maintenanceDocsPromise,
+      latestHandoversPromise,
+      snapshotDocsPromise,
+    ]);
   signal?.throwIfAborted();
-  const bookingIds = bookingDocs.map(b => b._id), allSnapshotIds = [...bookingIds, ...walkIns.map(h => h._id)];
-  const [latestHandovers, snapshotDocs] = await Promise.all([
-    bookingIds.length ? aggregate(Handover, [{ $match: { $and: [ownerMatch(scope, { bookingId: { $in: bookingIds } }),
-      { bookingId: { $in: bookingIds }, isDeleted: false, handoverStatus: { $ne: "cancelled" } }] } },
-    { $sort: { createdAt: -1 } }, { $group: { _id: "$bookingId", status: { $first: "$handoverStatus" }, returnedAt: { $first: "$returnDetails.returnedAt" } } }], signal) : [],
-    active.length && allSnapshotIds.length ? aggregate(PaymentHistory, [{ $match: { $and: [paymentScope, eligibility,
-      { bookingId: { $in: [...allSnapshotIds, ...allSnapshotIds.map(String)] }, createdAt: { $exists: true } }] } },
-    // The browser picks the greatest parsed date, ignoring missing/invalid
-    // dates. Explicit null retains Date(null)'s epoch compatibility.
-    { $set: { snapshotAt: { $convert: { input: "$createdAt", to: "date", onError: null, onNull: new Date(0) } } } },
-    { $match: { snapshotAt: { $ne: null } } }, { $sort: { snapshotAt: 1, createdAt: 1 } },
-    { $group: { _id: { $toString: "$bookingId" }, amount: { $last: "$booking.bookingAmount" }, at: { $last: "$snapshotAt" } } }], signal) : [],
-  ]);
   const handoverById = new Map(latestHandovers.map(h => [String(h._id), h]));
   const resolveStatus = (status, h) => !h ? status : h.status === "returned" || h.returnedAt ? "completed" : status === "completed" ? "completed" : "vehicle_handover";
   const bookings = bookingDocs.map(b => {
@@ -168,4 +203,93 @@ export async function loadRevenueReport(context, signal) {
   signal?.throwIfAborted();
   return { success: true, version: "revenue-report-v1", report, excludeService: params.excludeServiceFromTarget,
     timeZone: params.timeZone, generatedAt: now.toISOString() };
+}
+
+export async function loadRevenueReport(context, signal) {
+  if (process.env.DASHBOARD_CACHE !== "off" && isChangeStreamActive()) {
+    const tzKey = canonicalReportTz(context.params.timeZone);
+    const cacheKey = `revenue-report-v1:${JSON.stringify([
+      context.scopeHash,
+      { ...context.params, timeZone: tzKey },
+    ])}`;
+    const result = await cachedValue(
+      cacheKey,
+      () => computeRevenueReport({ ...context, now: new Date() }, undefined),
+      { maxAgeMs: context.maxAgeMs, topics: REVENUE_REPORT_TOPICS },
+    );
+    return result.timeZone === context.params.timeZone
+      ? result
+      : { ...result, timeZone: context.params.timeZone };
+  }
+  return computeRevenueReport(context, signal);
+}
+
+let revenueReportAutoRewarm = false;
+let revenueReportRewarmTimer = null;
+onInvalidate((topics) => {
+  if (!revenueReportAutoRewarm) return;
+  if (topics && !topics.some((t) => REVENUE_REPORT_TOPICS.includes(t))) return;
+  clearTimeout(revenueReportRewarmTimer);
+  revenueReportRewarmTimer = setTimeout(() => {
+    warmRevenueReportCache().catch(() => {});
+  }, 250);
+  revenueReportRewarmTimer.unref?.();
+});
+
+export async function warmRevenueReportCache({ autoRewarm = false } = {}) {
+  if (autoRewarm) revenueReportAutoRewarm = true;
+  if (process.env.DASHBOARD_CACHE === "off" || !isChangeStreamActive()) return null;
+  const now = new Date();
+  const cal = revenueCalendar("Asia/Kolkata");
+  const { from, to, today } = currentIstMonthRange(now);
+  const prevCalDay = cal.addDays(`${today.slice(0, 7)}-01`, -1);
+  const prevMonthFrom = `${prevCalDay.slice(0, 7)}-01`;
+  const [yPrev, mPrev] = prevMonthFrom.split("-").map(Number);
+  const prevLastDay = new Date(Date.UTC(yPrev, mPrev, 0)).getUTCDate();
+  const prevMonthTo = `${prevCalDay.slice(0, 7)}-${String(prevLastDay).padStart(2, "0")}`;
+  const sevenDaysFrom = cal.addDays(today, -6);
+
+  const ranges = [
+    { from, to, excludeService: "false" },
+    { from, to, excludeService: "true" },
+    { from: prevMonthFrom, to: prevMonthTo, excludeService: "false" },
+    { from: today, to: today, excludeService: "false" },
+    { from: sevenDaysFrom, to: today, excludeService: "false" },
+  ];
+
+  // Discover distinct active tenant scopes (SUPER_ADMIN + active businesses)
+  const UserModel = mongoose.models.User;
+  const businesses = UserModel
+    ? await UserModel.distinct("businessName", {
+        accountStatus: "ACTIVE",
+        deletedAt: null,
+        businessName: { $type: "string", $ne: "" },
+      }).catch(() => [])
+    : [];
+  const sampleUsers = [
+    { _id: new mongoose.Types.ObjectId(), role: "SUPER_ADMIN" },
+    ...businesses.map((businessName) => ({
+      _id: new mongoose.Types.ObjectId(),
+      role: "ADMIN",
+      businessName,
+    })),
+  ];
+
+  const seenScopes = new Set();
+  const jobs = [];
+  for (const user of sampleUsers) {
+    for (const r of ranges) {
+      const ctx = await prepareRevenueReport(
+        { ...r, groupBy: "day", timeZone: "Asia/Kolkata", details: "none" },
+        user,
+        now,
+      ).catch(() => null);
+      if (!ctx) continue;
+      const scopeRangeKey = `${ctx.scopeHash}:${r.from}:${r.to}:${r.excludeService}`;
+      if (seenScopes.has(scopeRangeKey)) continue;
+      seenScopes.add(scopeRangeKey);
+      jobs.push(loadRevenueReport(ctx));
+    }
+  }
+  return Promise.allSettled(jobs);
 }

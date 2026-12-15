@@ -1,4 +1,5 @@
 import express from "express";
+import { cacheResponse } from "../realtime/responseCache.js";
 import protect from "../middlewares/auth.middleware.js";
 import requirePermission from "../middlewares/requirePermission.middleware.js";
 import { PERMISSIONS } from "../config/rbacPermissions.js";
@@ -44,14 +45,18 @@ import {
 
 const router = express.Router();
 
+const appUsersReadCache = cacheResponse({
+  maxAgeMs: 20_000,
+  topics: ["memberships", "bookings", "handovers", "vehicles", "staff", "users", "permissions"],
+});
 router.get("/dashboard", protect, requirePermission(PERMISSIONS.bookings.view), getLeadDashboardStats);
 router.get("/booking", protect, requirePermission(PERMISSIONS.bookings.view), getBookingsDashboard);
 router.get("/", protect, requirePermission(PERMISSIONS.bookings.view), getLeads);
 router.post("/", protect, requirePermission(PERMISSIONS.bookings.create), createLead);
-router.get("/app-installs/analytics", protect, requirePermission(PERMISSIONS.appUsers.view), getUserInterestAnalytics);
-router.get("/app-installs/intelligence", protect, requirePermission(PERMISSIONS.appUsers.view), getCustomerIntelligenceSuite);
-router.get("/app-installs/intelligence/directory", protect, requirePermission(PERMISSIONS.appUsers.view), getCustomerIntelligenceDirectory);
-router.get("/app-installs/intelligence/activity", protect, requirePermission(PERMISSIONS.appUsers.view), getCustomerGlobalActivity);
+router.get("/app-installs/analytics", protect, requirePermission(PERMISSIONS.appUsers.view), appUsersReadCache, getUserInterestAnalytics);
+router.get("/app-installs/intelligence", protect, requirePermission(PERMISSIONS.appUsers.view), appUsersReadCache, getCustomerIntelligenceSuite);
+router.get("/app-installs/intelligence/directory", protect, requirePermission(PERMISSIONS.appUsers.view), appUsersReadCache, getCustomerIntelligenceDirectory);
+router.get("/app-installs/intelligence/activity", protect, requirePermission(PERMISSIONS.appUsers.view), appUsersReadCache, getCustomerGlobalActivity);
 router.post(
   "/app-installs/intelligence/campaigns",
   protect,
@@ -80,6 +85,7 @@ router.get(
   protect,
   requirePermission(PERMISSIONS.appUsers.view),
   requirePermission(PERMISSIONS.bookings.view),
+  appUsersReadCache,
   getSmartLeadInsights,
 );
 router.get(
@@ -87,9 +93,10 @@ router.get(
   protect,
   requirePermission(PERMISSIONS.appUsers.view),
   requirePermission(PERMISSIONS.bookings.edit),
+  appUsersReadCache,
   getInterestLeadTeam,
 );
-router.get("/app-installs", protect, requirePermission(PERMISSIONS.appUsers.view), getAppInstalls);
+router.get("/app-installs", protect, requirePermission(PERMISSIONS.appUsers.view), appUsersReadCache, getAppInstalls);
 router.get(
   "/app-installs/:id/interest-lead",
   protect,

@@ -21,6 +21,8 @@ function referenceId(value) {
   return id ? String(id) : null;
 }
 
+import { resolveRootCompanyId } from "./tenantResolution.js";
+
 export function companyIdForUser(user) {
   return referenceId(user?.company) ||
     referenceId(user?.createdBy) ||
@@ -58,7 +60,7 @@ export async function authenticateSocket(socket, next) {
     );
     socket.data.userId = String(user._id);
     socket.data.role = user.role;
-    socket.data.companyId = companyIdForUser(user);
+    socket.data.companyId = (await resolveRootCompanyId(user)) || companyIdForUser(user);
     socket.data.tokenExp = typeof decoded.exp === "number" ? decoded.exp : null;
     next();
   } catch (err) {
@@ -142,7 +144,7 @@ export async function revalidateSockets(io) {
     if (user.role !== socket.data.role) {
       socket.data.role = user.role;
     }
-    socket.data.companyId = companyIdForUser(user);
+    socket.data.companyId = (await resolveRootCompanyId(user)) || companyIdForUser(user);
     const subscribed = applyRooms(socket);
     if (previousCompanyId !== socket.data.companyId) {
       socket.emit("realtime:ready", {

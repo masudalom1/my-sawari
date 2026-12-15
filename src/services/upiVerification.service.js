@@ -4,6 +4,8 @@ import User from "../models/user.model.js";
 import Booking from "../models/booking.model.js";
 import ApiError from "../utils/ApiError.js";
 import { packedBatches } from "../utils/packedRead.js";
+import { cachedValue } from "../realtime/responseCache.js";
+import { isChangeStreamActive, onInvalidate } from "../realtime/changeFeed.js";
 import {
   classifyPayment,
   normalizePaymentMethod,
@@ -25,6 +27,52 @@ const DATE_BASIS = {
   created: "createdAt",
   payment: "paymentDate",
   collected: "collectedDate",
+};
+const toTimestampMs = (value) => {
+  if (!value) return -Infinity;
+  const ms = value instanceof Date ? value.getTime() : new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : -Infinity;
+};
+const upiScopeKey = (user) => {
+  if (process.env.PAYMENTS_SCOPE_BY_COMPANY !== "true") return "global";
+  return String(staffId(user?.company ?? user?.createdBy ?? user?._id) || "");
+};
+const upiLedgerTopics = () =>
+  process.env.PAYMENTS_SCOPE_BY_COMPANY === "true"
+    ? ["payments", "users", "bookings"]
+    : ["payments", "staff"];
+const baseDigitalQuery = () => ({
+  type: { $in: UPI_RECEIPT_TYPES },
+  $and: [digitalPaymentCandidate],
+});
+const upiDateMatches = (filter, today, yesterday, { includeTab = true } = {}) => {
+  const dateRanges = [];
+  if (filter.date) {
+    dateRanges.push({ $gte: dayStartIST(filter.date), $lte: dayEndIST(filter.date) });
+  } else if (filter.month) {
+    dateRanges.push({
+      $gte: dayStartIST(`${filter.month}-01`),
+      $lt: dayStartIST(monthStart(filter.month)),
+    });
+  }
+  if (includeTab && (filter.tab === "today" || filter.tab === "yesterday")) {
+    const tabDay = filter.tab === "today" ? today : yesterday;
+    dateRanges.push({ $gte: dayStartIST(tabDay), $lte: dayEndIST(tabDay) });
+  }
+  if (filter.dateType === "created") {
+    return dateRanges.map((range) => ({ createdAt: range }));
+  }
+  if (filter.dateType === "payment") {
+    return dateRanges.map((range) => ({
+      // Match Operation App payment-date semantics: customPaymentDate -> paymentDate -> createdAt.
+      $or: [
+        { customPaymentDate: range },
+        { customPaymentDate: null, paymentDate: range },
+        { customPaymentDate: null, paymentDate: null, createdAt: range },
+      ],
+    }));
+  }
+  return [];
 };
 const monthStart = (month) => {
   const [year, monthNumber] = month.split("-").map(Number);
@@ -615,21 +663,558 @@ function withDateBasis(row, dateType) {
   };
 }
 
+function fastScopedSummaryView(row, channels, dateType) {
+  let amountPaise = 0;
+  let verifiedPaise = 0;
+  let remainingPaise = 0;
+  let positiveCount = 0;
+  let allVerified = true;
+  let anyVerified = false;
+  let collectedAt = null;
+  let collectedMs = -Infinity;
+  const matchedChannels = [];
+  for (const ch of channels) {
+    const part = row.verification[ch];
+    if (!(part.amount > 0)) continue;
+    positiveCount += 1;
+    matchedChannels.push(ch);
+    amountPaise += Math.round(part.amount * 100);
+    verifiedPaise += Math.round(part.verifiedAmount * 100);
+    remainingPaise += Math.round(part.remainingAmount * 100);
+    if (part.verified) anyVerified = true;
+    else allVerified = false;
+    const ms = toTimestampMs(part.collectedAt);
+    if (ms > collectedMs) {
+      collectedMs = ms;
+      collectedAt = part.collectedAt;
+    }
+  }
+  if (amountPaise <= 0) return null;
+  const dateValue = dateType === "created"
+    ? row.createdAt
+    : dateType === "collected"
+      ? collectedAt
+      : (row.effectivePaymentDate ?? row.createdAt);
+  const dateDay = dateType === "created"
+    ? row.recordedDay
+    : dateType === "collected"
+      ? (collectedMs > -Infinity ? toDayKey(collectedMs) : null)
+      : (row.effectivePaymentDate ? row.paymentDay : row.recordedDay);
+  return {
+    visibleChannels: matchedChannels,
+    upiAmount: amountPaise / 100,
+    verifiedAmount: verifiedPaise / 100,
+    remainingAmount: remainingPaise / 100,
+    amountPaise,
+    verifiedPaise,
+    remainingPaise,
+    verified: row.reviewReasons.length === 0 && positiveCount > 0 && allVerified,
+    anyVerified,
+    hasReview: row.reviewReasons.length > 0,
+    dateValue,
+    dateDay,
+    dateMs: toTimestampMs(dateValue),
+  };
+}
+
+function addSummaryValues(acc, scoped) {
+  acc.count += 1;
+  acc.amount += scoped.amountPaise;
+  if (scoped.anyVerified) acc.verifiedCount += 1;
+  acc.verifiedAmount += scoped.verifiedPaise;
+  if (!scoped.verified) {
+    acc.pendingCount += 1;
+    acc.pendingAmount += Math.max(0, scoped.remainingPaise);
+  }
+  if (scoped.hasReview) acc.reviewCount += 1;
+}
+
+function matchesSearchWithAmounts(row, upiAmount, remainingAmount, search) {
+  return (
+    !search ||
+    [
+      row.customer?.fullName,
+      row.customer?.mobileNumber,
+      row.vehicle?.vehicleName,
+      row.vehicle?.vehicleNumber,
+      row._id,
+      row.bookingId,
+      row.transactionId,
+      ...(row.upiLast4 ?? []),
+      upiAmount,
+      remainingAmount,
+    ].some((value) =>
+      String(value ?? "")
+        .toLowerCase()
+        .includes(search),
+    )
+  );
+}
+
+function sortByDateMsDesc(entries, msOf) {
+  return entries.sort(
+    (a, b) =>
+      msOf(b) - msOf(a) ||
+      String(b._id ?? b.row?._id).localeCompare(String(a._id ?? a.row?._id)),
+  );
+}
+
+async function buildUpiLedger(user) {
+  const candidate = baseDigitalQuery();
+  const scope = await upiScope(user, { candidate });
+  const paymentQuery = { ...candidate, ...scope };
+  const payments = await PaymentHistory.find(paymentQuery)
+    .select(viewFields)
+    .lean();
+
+  const entries = payments.map((payment) => {
+    const row = scopeToChannels(upiPaymentRow(payment), UPI_CHANNELS);
+    const createdMs = toTimestampMs(row.createdAt);
+    const effectiveMs = row.effectivePaymentDate ? toTimestampMs(row.effectivePaymentDate) : createdMs;
+    const effectivePaymentDay = row.effectivePaymentDate ? row.paymentDay : row.recordedDay;
+    return {
+      row,
+      createdMs,
+      effectiveMs,
+      effectivePaymentDay,
+    };
+  });
+
+  const creatorIds = [
+    ...new Set(
+      entries
+        .map((entry) => entry.row.createdBy)
+        .filter((id) => mongoose.isObjectIdOrHexString(id))
+        .map(String),
+    ),
+  ];
+  const creators = creatorIds.length
+    ? await User.find({ _id: { $in: creatorIds } })
+        .select("fullName username")
+        .lean()
+    : [];
+  const creatorsById = new Map(
+    creators.map((creator) => [String(creator._id), creatorSnapshot(creator)]),
+  );
+
+  const byPayment = [...entries].sort(
+    (a, b) =>
+      b.effectiveMs - a.effectiveMs ||
+      String(b.row._id).localeCompare(String(a.row._id)),
+  );
+  const byCreated = [...entries].sort(
+    (a, b) =>
+      b.createdMs - a.createdMs ||
+      String(b.row._id).localeCompare(String(a.row._id)),
+  );
+
+  const ledger = { entries, byPayment, byCreated, creatorsById, viewCache: new Map() };
+  // Pre-build initial tabs in memory so first page open serves in microseconds.
+  for (const tab of ["all", "pending", "today"]) {
+    for (const section of ["page", "summary"]) {
+      serveUpiFromLedger(ledger, parseUpiQuery({ tab, method: "all", dateType: "payment", page: "1", limit: "25", section }));
+    }
+  }
+  return ledger;
+}
+
+function accumulateSummaryFromRows(entries, filter, today, yesterday, search) {
+  const methodKeys = ["all", ...UPI_CHANNELS];
+  const methodsToScan = [...new Set([...methodKeys, filter.method])];
+  const methodAccumulators = Object.fromEntries(
+    methodKeys.map((method) => [method, createSummaryAccumulator()]),
+  );
+  const statsAccumulators = Object.fromEntries(
+    TABS.map((tab) => [tab, createSummaryAccumulator()]),
+  );
+  const selectedSummary = createSummaryAccumulator();
+
+  for (const entry of entries) {
+    const row = entry.row ?? entry;
+    for (const method of methodsToScan) {
+      if (UPI_CHANNELS.includes(method) && row.verification[method].amount <= 0) continue;
+      if (method === "mixed" && row.paymentMethod !== "mixed") continue;
+      const channels = UPI_CHANNELS.includes(method) ? [method] : UPI_CHANNELS;
+      const baseScoped = fastScopedSummaryView(row, channels, filter.dateType);
+      if (
+        !baseScoped ||
+        !matchesSearchWithAmounts(row, baseScoped.upiAmount, baseScoped.remainingAmount, search)
+      ) {
+        continue;
+      }
+
+      const tabOk = (tab, target) =>
+        target &&
+        (!filter.month || target.dateDay?.startsWith(`${filter.month}-`)) &&
+        (!filter.date || target.dateDay === filter.date) &&
+        ((tab !== "today" && tab !== "yesterday") ||
+          target.dateDay === (tab === "today" ? today : yesterday));
+
+      if (method === filter.method) {
+        for (const tab of TABS) {
+          let target = baseScoped;
+          if ((tab === "pending" || tab === "completed") && baseScoped.visibleChannels.length > 1) {
+            const sub = baseScoped.visibleChannels.filter(
+              (ch) => row.verification[ch].verified === (tab === "completed"),
+            );
+            target = sub.length ? fastScopedSummaryView(row, sub, filter.dateType) : null;
+          } else if (tab === "pending") {
+            if (!baseScoped.visibleChannels.some((ch) => !row.verification[ch].verified)) target = null;
+          } else if (tab === "completed") {
+            if (!baseScoped.anyVerified) target = null;
+          }
+          if (tabOk(tab, target)) addSummaryValues(statsAccumulators[tab], target);
+        }
+        let selectedTarget = baseScoped;
+        if (
+          (filter.tab === "pending" || filter.tab === "completed") &&
+          baseScoped.visibleChannels.length > 1
+        ) {
+          const sub = baseScoped.visibleChannels.filter(
+            (ch) => row.verification[ch].verified === (filter.tab === "completed"),
+          );
+          selectedTarget = sub.length ? fastScopedSummaryView(row, sub, filter.dateType) : null;
+        } else if (filter.tab === "pending") {
+          if (!baseScoped.visibleChannels.some((ch) => !row.verification[ch].verified)) selectedTarget = null;
+        } else if (filter.tab === "completed") {
+          if (!baseScoped.anyVerified) selectedTarget = null;
+        }
+        if (tabOk(filter.tab, selectedTarget)) addSummaryValues(selectedSummary, selectedTarget);
+      }
+
+      if (methodKeys.includes(method)) {
+        let methodTarget = baseScoped;
+        if (
+          (filter.tab === "pending" || filter.tab === "completed") &&
+          baseScoped.visibleChannels.length > 1
+        ) {
+          const sub = baseScoped.visibleChannels.filter(
+            (ch) => row.verification[ch].verified === (filter.tab === "completed"),
+          );
+          methodTarget = sub.length ? fastScopedSummaryView(row, sub, filter.dateType) : null;
+        } else if (filter.tab === "pending") {
+          if (!baseScoped.visibleChannels.some((ch) => !row.verification[ch].verified)) methodTarget = null;
+        } else if (filter.tab === "completed") {
+          if (!baseScoped.anyVerified) methodTarget = null;
+        }
+        if (tabOk(filter.tab, methodTarget)) addSummaryValues(methodAccumulators[method], methodTarget);
+      }
+    }
+  }
+
+  const summary = finishSummary(selectedSummary);
+  const methodTotals = Object.fromEntries(
+    methodKeys.map((method) => {
+      const total = finishSummary(methodAccumulators[method]);
+      return [method, { amount: total.amount, count: total.count }];
+    }),
+  );
+  const stats = Object.fromEntries(
+    TABS.map((tab) => [tab, finishSummary(statsAccumulators[tab])]),
+  );
+  return { summary, methodTotals, stats };
+}
+
+function serveUpiFromLedger(ledger, filter) {
+  const today = toDayKey(new Date());
+  const yesterday = addDayKeys(today, -1);
+  const search = filter.search.toLowerCase();
+  const cacheKey = JSON.stringify([
+    filter.section,
+    filter.tab,
+    filter.method,
+    search,
+    filter.month,
+    filter.date,
+    filter.dateType,
+    filter.page,
+    filter.limit,
+    today,
+  ]);
+  const cachedView = ledger.viewCache?.get(cacheKey);
+  if (cachedView) return cachedView;
+  const cacheAndReturn = (payload) => {
+    if (ledger.viewCache) {
+      if (ledger.viewCache.size >= 64) {
+        ledger.viewCache.delete(ledger.viewCache.keys().next().value);
+      }
+      ledger.viewCache.set(cacheKey, payload);
+    }
+    return payload;
+  };
+
+  if (filter.section === "summary") {
+    const { summary, methodTotals, stats } = accumulateSummaryFromRows(
+      ledger.entries,
+      filter,
+      today,
+      yesterday,
+      search,
+    );
+    const total = summary.count;
+    const totalPages =
+      filter.limit === "all"
+        ? 1
+        : Math.max(1, Math.ceil(total / Number(filter.limit)));
+    return cacheAndReturn({
+      success: true,
+      dateType: filter.dateType,
+      dateBasis: DATE_BASIS[filter.dateType],
+      total,
+      summary,
+      methodTotals,
+      stats: { ...stats, verified: stats.completed },
+      pagination: {
+        page: 1,
+        pageSize: filter.limit === "all" ? "all" : Number(filter.limit),
+        total,
+        totalPages,
+        from: total ? 1 : 0,
+        to: filter.limit === "all" ? total : Math.min(total, Number(filter.limit)),
+      },
+      today,
+      yesterday,
+    });
+  }
+
+  const orderedEntries =
+    filter.dateType === "created"
+      ? ledger.byCreated
+      : filter.dateType === "payment"
+        ? ledger.byPayment
+        : ledger.entries;
+
+  const isMethodChannelScoped = UPI_CHANNELS.includes(filter.method);
+  const channels = isMethodChannelScoped ? [filter.method] : UPI_CHANNELS;
+  const skip = filter.limit === "all" ? 0 : (filter.page - 1) * Number(filter.limit);
+  const pageSize = filter.limit === "all" ? Infinity : Number(filter.limit);
+  const end = filter.limit === "all" ? Infinity : skip + pageSize;
+  const needsRuntimeSort = filter.dateType === "collected";
+  const matched = [];
+  const tailRows = [];
+  let total = 0;
+
+  for (const entry of orderedEntries) {
+    let row = entry.row;
+    if (filter.method === "mixed" && row.paymentMethod !== "mixed") continue;
+    if (isMethodChannelScoped && row.verification[filter.method].amount <= 0) continue;
+
+    let scopedRow =
+      isMethodChannelScoped &&
+      !(row.visibleChannels.length === 1 && row.visibleChannels[0] === filter.method)
+        ? scopeToChannels(row, channels)
+        : row;
+    if (scopedRow.upiAmount <= 0) continue;
+    if (search && !matchesSearchWithAmounts(scopedRow, scopedRow.upiAmount, scopedRow.remainingAmount, search)) {
+      continue;
+    }
+
+    if (filter.tab === "pending" || filter.tab === "completed") {
+      const targetVerified = filter.tab === "completed";
+      const matchingChannels = scopedRow.visibleChannels.filter(
+        (ch) => scopedRow.verification[ch].verified === targetVerified,
+      );
+      if (!matchingChannels.length) continue;
+      if (matchingChannels.length !== scopedRow.visibleChannels.length) {
+        scopedRow = scopeToChannels(scopedRow, matchingChannels);
+      }
+      if (scopedRow.upiAmount <= 0) continue;
+    }
+
+    const datedRow =
+      filter.dateType === "payment"
+        ? {
+            ...scopedRow,
+            dateValue: scopedRow.effectivePaymentDate ?? scopedRow.createdAt,
+            dateDay: entry.effectivePaymentDay,
+          }
+        : filter.dateType === "created"
+          ? {
+              ...scopedRow,
+              dateValue: scopedRow.createdAt,
+              dateDay: scopedRow.recordedDay,
+            }
+          : withDateBasis(scopedRow, filter.dateType);
+
+    if (
+      (filter.month && !datedRow.dateDay?.startsWith(`${filter.month}-`)) ||
+      (filter.date && datedRow.dateDay !== filter.date) ||
+      (filter.tab === "today" && datedRow.dateDay !== today) ||
+      (filter.tab === "yesterday" && datedRow.dateDay !== yesterday)
+    ) {
+      continue;
+    }
+
+    total += 1;
+    if (needsRuntimeSort || filter.section === "all" || filter.limit === "all") {
+      const sortMs =
+        filter.dateType === "payment"
+          ? entry.effectiveMs
+          : filter.dateType === "created"
+            ? entry.createdMs
+            : toTimestampMs(datedRow.dateValue);
+      matched.push({ row: datedRow, sortMs });
+      continue;
+    }
+    const rank = total - 1;
+    if (rank >= skip && rank < end) matched.push({ rank, row: datedRow });
+    tailRows.push({ rank, row: datedRow });
+    if (tailRows.length > pageSize) tailRows.shift();
+  }
+
+  const totalPages =
+    filter.limit === "all" ? 1 : Math.max(1, Math.ceil(total / pageSize));
+  const page = filter.limit === "all" ? 1 : Math.min(filter.page, totalPages);
+  const pageSkip = filter.limit === "all" ? 0 : (page - 1) * pageSize;
+
+  let selectedRows;
+  if (needsRuntimeSort) {
+    matched.sort(
+      (a, b) =>
+        b.sortMs - a.sortMs ||
+        String(b.row._id).localeCompare(String(a.row._id)),
+    );
+    selectedRows =
+      filter.limit === "all"
+        ? matched.map((item) => item.row)
+        : matched.slice(pageSkip, pageSkip + pageSize).map((item) => item.row);
+  } else if (filter.section === "all" || filter.limit === "all") {
+    selectedRows =
+      filter.limit === "all"
+        ? matched.map((item) => item.row)
+        : matched.slice(pageSkip, pageSkip + pageSize).map((item) => item.row);
+  } else {
+    selectedRows = (page === filter.page ? matched : tailRows)
+      .filter(({ rank }) => rank >= pageSkip && rank < pageSkip + pageSize)
+      .map(({ row }) => row);
+  }
+
+  const visibleData = selectedRows.map((row) => ({
+    ...row,
+    createdBy: ledger.creatorsById.get(String(row.createdBy)) || null,
+  }));
+  const dates = new Map();
+  for (const row of visibleData) {
+    if (!dates.has(row.dateDay)) dates.set(row.dateDay, { date: row.dateDay, payments: [] });
+    dates.get(row.dateDay).payments.push(row);
+  }
+  const groups = [...dates.values()].map((group) => ({
+    ...group,
+    count: group.payments.length,
+    amount: group.payments.reduce((sum, row) => sum + Math.round(row.upiAmount * 100), 0) / 100,
+  }));
+
+  if (filter.section === "page") {
+    const hasNext = page < totalPages;
+    return cacheAndReturn({
+      success: true,
+      data: visibleData,
+      dateType: filter.dateType,
+      dateBasis: DATE_BASIS[filter.dateType],
+      groups,
+      total,
+      pagination: {
+        page,
+        pageSize: filter.limit === "all" ? "all" : Number(filter.limit),
+        total,
+        totalRecords: total,
+        totalPages,
+        limit: filter.limit === "all" ? "all" : pageSize,
+        from: visibleData.length ? pageSkip + 1 : 0,
+        to: visibleData.length ? pageSkip + visibleData.length : 0,
+        hasPrevious: page > 1,
+        hasNext: filter.limit === "all" ? false : hasNext,
+        hasPreviousPage: page > 1,
+        hasNextPage: hasNext,
+      },
+      hasMore: hasNext,
+      today,
+      yesterday,
+    });
+  }
+
+  const { summary, methodTotals, stats } = accumulateSummaryFromRows(
+    ledger.entries,
+    filter,
+    today,
+    yesterday,
+    search,
+  );
+  return cacheAndReturn({
+    success: true,
+    data: visibleData,
+    dateType: filter.dateType,
+    dateBasis: DATE_BASIS[filter.dateType],
+    groups,
+    total,
+    summary,
+    methodTotals,
+    stats: { ...stats, verified: stats.completed },
+    pagination: {
+      page,
+      pageSize: filter.limit === "all" ? "all" : Number(filter.limit),
+      total,
+      totalPages,
+      from: total ? pageSkip + 1 : 0,
+      to: pageSkip + visibleData.length,
+    },
+    today,
+    yesterday,
+  });
+}
+
+let upiAutoRewarm = false;
+let upiRewarmTimer = null;
+onInvalidate((topics) => {
+  if (!upiAutoRewarm) return;
+  const deps = upiLedgerTopics();
+  if (topics && !topics.some((t) => deps.includes(t))) return;
+  clearTimeout(upiRewarmTimer);
+  upiRewarmTimer = setTimeout(() => {
+    warmUpiLedger().catch(() => {});
+  }, 250);
+  upiRewarmTimer.unref?.();
+});
+
+export async function warmUpiLedger({ autoRewarm = false } = {}) {
+  if (autoRewarm) upiAutoRewarm = true;
+  if (
+    process.env.DASHBOARD_CACHE === "off" ||
+    process.env.PAYMENTS_SCOPE_BY_COMPANY === "true" ||
+    !isChangeStreamActive()
+  ) {
+    return null;
+  }
+  return cachedValue(
+    `upi-ledger-v1:${upiScopeKey({})}`,
+    () => buildUpiLedger({}),
+    { maxAgeMs: 10 * 60_000, topics: upiLedgerTopics() },
+  );
+}
+
 export async function readUpiView(user, query, options = {}) {
   const filter = parseUpiQuery(query);
+  if (options.signal?.aborted) throw options.signal.reason || new DOMException("Aborted", "AbortError");
+  if (process.env.DASHBOARD_CACHE !== "off" && isChangeStreamActive()) {
+    const ledger = await cachedValue(
+      `upi-ledger-v1:${upiScopeKey(user)}`,
+      () => buildUpiLedger(user),
+      { maxAgeMs: 10 * 60_000, topics: upiLedgerTopics() },
+    );
+    if (options.signal?.aborted) throw options.signal.reason || new DOMException("Aborted", "AbortError");
+    return serveUpiFromLedger(ledger, filter);
+  }
   if (filter.section === "page") return readUpiPage(user, filter, options.signal);
-  const createdAtRange = filter.dateType === "created" && filter.date
-    ? { $gte: dayStartIST(filter.date), $lte: dayEndIST(filter.date) }
-    : filter.dateType === "created" && filter.month
-      ? {
-          $gte: dayStartIST(`${filter.month}-01`),
-          $lt: dayStartIST(monthStart(filter.month)),
-        }
-      : null;
+  const today = toDayKey(new Date()),
+    yesterday = addDayKeys(today, -1);
+  const dateMatches = filter.section === "summary"
+    ? upiDateMatches(filter, today, yesterday, { includeTab: false })
+    : filter.dateType === "created"
+      ? upiDateMatches(filter, today, yesterday, { includeTab: false })
+      : [];
   const paymentQuery = {
     type: { $in: UPI_RECEIPT_TYPES },
-    $and: [digitalPaymentCandidate],
-    ...(createdAtRange ? { createdAt: createdAtRange } : {}),
+    $and: [digitalPaymentCandidate, ...dateMatches],
   };
   Object.assign(paymentQuery, await upiScope(user, { candidate: paymentQuery, signal: options.signal }));
   if (filter.section === "summary")
@@ -637,8 +1222,6 @@ export async function readUpiView(user, query, options = {}) {
   const payments = await PaymentHistory.find(paymentQuery)
     .select(viewFields)
     .setOptions({ signal: options.signal }).lean();
-  const today = toDayKey(new Date()),
-    yesterday = addDayKeys(today, -1);
   const search = filter.search.toLowerCase();
   // Normalize before eligibility filtering so legacy method spellings are
   // not discarded by an exact-match MongoDB paymentMethod query.
@@ -723,12 +1306,17 @@ export async function readUpiView(user, query, options = {}) {
   const stats = Object.fromEntries(
     TABS.map((tab) => [tab, summaryOf(forTab(matches, tab))]),
   );
-  const rows = selectedRows.sort(
-    (a, b) =>
-      (b.dateValue ? new Date(b.dateValue).getTime() : -Infinity) -
-        (a.dateValue ? new Date(a.dateValue).getTime() : -Infinity) ||
-      String(b._id).localeCompare(String(a._id)),
-  );
+  const rows = selectedRows
+    .map((row) => ({
+      row,
+      ms: toTimestampMs(row.dateValue),
+    }))
+    .sort(
+      (a, b) =>
+        b.ms - a.ms ||
+        String(b.row._id).localeCompare(String(a.row._id)),
+    )
+    .map((item) => item.row);
   const totalPages =
     filter.limit === "all"
       ? 1
@@ -856,59 +1444,59 @@ async function readUpiSummary(filter, query, signal) {
     signal,
   });
 
-  for await (const batch of cursor) {
-   for (const payment of batch) {
-    const row = upiPaymentRow(payment);
-
-    for (const method of methodsToScan) {
-      if (UPI_CHANNELS.includes(method) && row.verification[method].amount <= 0) continue;
-      if (method === "mixed" && row.paymentMethod !== "mixed") continue;
-      const scoped = withDateBasis(
-        scopeToChannels(
-          row,
-          UPI_CHANNELS.includes(method) ? [method] : UPI_CHANNELS,
-        ),
-        filter.dateType,
+  const tabMatches = (row, baseScoped, tab) => {
+    let target = baseScoped;
+    if ((tab === "pending" || tab === "completed") && baseScoped.visibleChannels.length > 1) {
+      const sub = baseScoped.visibleChannels.filter(
+        (ch) => row.verification[ch].verified === (tab === "completed"),
       );
-      if (
-        scoped.upiAmount <= 0 ||
-        (method === "mixed" && scoped.paymentMethod !== "mixed") ||
-        (UPI_CHANNELS.includes(method) &&
-          scoped.verification[method].amount <= 0) ||
-        !matchesUpiSearch(scoped, search)
-      )
-        continue;
+      target = sub.length ? fastScopedSummaryView(row, sub, filter.dateType) : null;
+    } else if (tab === "pending") {
+      if (!baseScoped.visibleChannels.some((ch) => !row.verification[ch].verified)) return null;
+    } else if (tab === "completed") {
+      if (!baseScoped.anyVerified) return null;
+    }
+    if (
+      !target ||
+      (filter.month && !target.dateDay?.startsWith(`${filter.month}-`)) ||
+      (filter.date && target.dateDay !== filter.date) ||
+      ((tab === "today" || tab === "yesterday") &&
+        target.dateDay !== (tab === "today" ? today : yesterday))
+    ) {
+      return null;
+    }
+    return target;
+  };
 
-      if (method === filter.method) {
-        for (const tab of TABS) {
-          const tabRow = upiRowForTab(scoped, tab, filter, today, yesterday);
-          if (tabRow) addSummaryRow(statsAccumulators[tab], tabRow);
+  for await (const batch of cursor) {
+    for (const payment of batch) {
+      const row = upiPaymentRow(payment);
+      for (const method of methodsToScan) {
+        if (UPI_CHANNELS.includes(method) && row.verification[method].amount <= 0) continue;
+        if (method === "mixed" && row.paymentMethod !== "mixed") continue;
+        const channels = UPI_CHANNELS.includes(method) ? [method] : UPI_CHANNELS;
+        const baseScoped = fastScopedSummaryView(row, channels, filter.dateType);
+        if (
+          !baseScoped ||
+          !matchesSearchWithAmounts(row, baseScoped.upiAmount, baseScoped.remainingAmount, search)
+        ) {
+          continue;
         }
-        const selectedRow = upiRowForTab(
-          scoped,
-          filter.tab,
-          filter,
-          today,
-          yesterday,
-        );
-        if (selectedRow) addSummaryRow(selectedSummary, selectedRow);
-      }
-
-      if (methodKeys.includes(method)) {
-        const selectedTabRow = upiRowForTab(
-          scoped,
-          filter.tab,
-          filter,
-          today,
-          yesterday,
-        );
-        if (selectedTabRow)
-          addSummaryRow(methodAccumulators[method], selectedTabRow);
+        if (method === filter.method) {
+          for (const tab of TABS) {
+            const tabTarget = tabMatches(row, baseScoped, tab);
+            if (tabTarget) addSummaryValues(statsAccumulators[tab], tabTarget);
+          }
+          const selectedTarget = tabMatches(row, baseScoped, filter.tab);
+          if (selectedTarget) addSummaryValues(selectedSummary, selectedTarget);
+        }
+        if (methodKeys.includes(method)) {
+          const methodTarget = tabMatches(row, baseScoped, filter.tab);
+          if (methodTarget) addSummaryValues(methodAccumulators[method], methodTarget);
+        }
       }
     }
   }
-
-   }
   const summary = finishSummary(selectedSummary);
   const methodTotals = Object.fromEntries(
     methodKeys.map((method) => {
@@ -1058,12 +1646,15 @@ async function readUpiPage(user, filter, signal) {
   const page = filter.limit === "all" ? 1 : Math.min(filter.page, totalPages);
   const pageSkip = filter.limit === "all" ? 0 : (page - 1) * pageSize;
   const selectedRows = needsFullSort
-    ? pageRows.sort(
-        (a, b) =>
-          (b.dateValue ? new Date(b.dateValue).getTime() : -Infinity) -
-            (a.dateValue ? new Date(a.dateValue).getTime() : -Infinity) ||
-          String(b._id).localeCompare(String(a._id)),
-      ).slice(pageSkip, pageSkip + pageSize)
+    ? pageRows
+        .map((row) => ({ row, ms: toTimestampMs(row.dateValue) }))
+        .sort(
+          (a, b) =>
+            b.ms - a.ms ||
+            String(b.row._id).localeCompare(String(a.row._id)),
+        )
+        .slice(pageSkip, pageSkip + pageSize)
+        .map((item) => item.row)
     : (page === filter.page ? pageRows : tailRows)
         .filter(({ rank }) => rank >= pageSkip && rank < pageSkip + pageSize)
         .map(({ row }) => row);

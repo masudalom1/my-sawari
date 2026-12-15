@@ -2,14 +2,19 @@ import express from "express";
 import protect from "../middlewares/auth.middleware.js";
 import requirePermission from "../middlewares/requirePermission.middleware.js";
 import { PERMISSIONS } from "../config/rbacPermissions.js";
+import { cacheResponse } from "../realtime/responseCache.js";
 import { getServiceTasks, getServiceTaskById, getTasksForBookings, getTeamMembers, assignServiceTask, startServiceTask, reachServiceTask, completeServiceTask } from "../controllers/serviceTaskController.js";
 
 const router = express.Router();
+const serviceReadCache = cacheResponse({
+  maxAgeMs: 15_000,
+  topics: ["serviceTasks", "bookings", "users", "permissions"],
+});
 router.use(protect, requirePermission(PERMISSIONS.pickupDrop.view));
 router.use((_req, res, next) => { res.set("Cache-Control", "private, no-store"); next(); });
-router.get("/", getServiceTasks);
+router.get("/", serviceReadCache, getServiceTasks);
 router.get("/team-members", requirePermission(PERMISSIONS.pickupDrop.edit), getTeamMembers);
-router.get("/by-bookings", getTasksForBookings);
+router.get("/by-bookings", serviceReadCache, getTasksForBookings);
 router.get("/:id", getServiceTaskById);
 router.patch("/:id/assign", requirePermission(PERMISSIONS.pickupDrop.edit), assignServiceTask);
 router.patch("/:id/start", requirePermission(PERMISSIONS.pickupDrop.edit), startServiceTask);

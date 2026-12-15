@@ -191,7 +191,7 @@ export const getRefundRequests = async (req, res, next) => {
       .toISOString()
       .slice(0, 10);
 
-    const [listResult, summaryResult] = await Promise.all([
+    const [listResult, summaryResult, permissionContext, actionAccess] = await Promise.all([
       RefundRequest.aggregate(refundListPipeline(filters)),
       RefundRequest.aggregate([
         { $set: { refundedAt: { $ifNull: ["$refundedAt", { $max: { $map: {
@@ -201,14 +201,20 @@ export const getRefundRequests = async (req, res, next) => {
         } } }] } } },
         summaryExpressions(today, monthStart, nextMonthStart),
       ]),
+      resolveRequestPermissions(req),
+      refundActionScope(req.user),
     ]);
 
     const ids = (listResult[0]?.rows || []).map(row => row._id);
     const total = listResult[0]?.count[0]?.total || 0;
-    const requests = await populatedRequests(RefundRequest.find({ _id: { $in: ids } })).lean();
-    const { effectivePermissions } = await resolveRequestPermissions(req);
-    const actionAccess = await refundActionScope(req.user);
-    const actionable = new Set((await RefundRequest.find({ ...actionAccess, _id: { $in: ids } }).select("_id").lean()).map(row => String(row._id)));
+    const { effectivePermissions } = permissionContext;
+    const [requests, actionableRows] = ids.length
+      ? await Promise.all([
+          populatedRequests(RefundRequest.find({ _id: { $in: ids } })).lean(),
+          RefundRequest.find({ ...actionAccess, _id: { $in: ids } }).select("_id").lean(),
+        ])
+      : [[], []];
+    const actionable = new Set(actionableRows.map(row => String(row._id)));
     const byId = new Map(requests.map(request => [String(request._id), { ...requestView(request),
       ...refundActionView(request, effectivePermissions, actionable.has(String(request._id))) }]));
 

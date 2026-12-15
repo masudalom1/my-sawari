@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import mongoose from "mongoose";
 import { cachedValue } from "../realtime/responseCache.js";
+import { isChangeStreamActive, onInvalidate } from "../realtime/changeFeed.js";
 import { parallelFind, parallelFindIn, sortLikeMongo } from "../utils/parallelFind.js";
 import { packedFind } from "../utils/packedRead.js";
 import { readAbort } from "../utils/readAbort.js";
@@ -12,6 +13,7 @@ import PaymentHistory, {
 } from "../models/paymentHistory.model.js";
 import Handover from "../models/handover.model.js";
 import VehicleReturn from "../models/vehicleReturn.model.js";
+import User from "../models/user.model.js";
 import {
   allocateRevenuePayment,
   revenuePaymentAmount,
@@ -85,50 +87,65 @@ function exchangeHistory(handover) {
     .sort((a, b) => new Date(a.changedAt) - new Date(b.changedAt));
 }
 
+const FLEET_IMPORT_CACHE_KEY = "fleet-import-v1";
+const FLEET_IMPORT_TOPICS = ["vehicles"];
+const FLEET_MAINT_CACHE_KEY = "fleet-maintenance-timeline-v1";
+const FLEET_MAINT_TOPICS = ["maintenances", "vehicles"];
+const FLEET_STATS_TOPICS = ["vehicles", "bookings", "handovers", "returns", "maintenances"];
+const FLEET_LIVE_HOME_CACHE_KEY = "fleet-timeline-live-home-v1";
+const FLEET_LIVE_HOME_TOPICS = ["bookings", "handovers", "returns", "vehicles"];
+
+async function computeVehiclesForImportPayload() {
+  const vehicles = await Vehicle.find({})
+    .select({
+      vehicleName: 1,
+      vehicleNumber: 1,
+      vehicleType: 1,
+      category: 1,
+      status: 1,
+      pricePerDay: 1,
+      createdAt: 1,
+      deletedAt: 1,
+      isDeleted: 1,
+      deactivation: 1,
+      images: { $slice: 1 }, // only the first image is returned below
+    })
+    .sort({ pricePerDay: 1 })
+    .lean();
+
+  const formattedVehicles = vehicles.map((vehicle) => ({
+    _id: vehicle._id,
+    vehicleName: vehicle.vehicleName,
+    vehicleNumber: vehicle.vehicleNumber,
+    vehicleType: vehicle.vehicleType,
+    category: vehicle.category || null,
+    image: vehicle.images?.[0]?.url || null,
+    status: vehicle.status,
+    pricePerDay: vehicle.pricePerDay || 0,
+    createdAt: vehicle.createdAt || null,
+    deletedAt: vehicle.deletedAt || null,
+    isDeleted: vehicle.isDeleted === true,
+    deactivationDate: vehicleDeactivationDate(vehicle),
+  }));
+
+  return {
+    success: true,
+    count: formattedVehicles.length,
+    vehicles: formattedVehicles,
+  };
+}
+
 export const getVehiclesForImport = async (req, res) => {
   try {
-    const vehicles = await Vehicle.find({})
-      .select({
-        vehicleName: 1,
-        vehicleNumber: 1,
-        vehicleType: 1,
-        category: 1,
-        status: 1,
-        pricePerDay: 1,
-        createdAt: 1,
-        deletedAt: 1,
-        isDeleted: 1,
-        deactivation: 1,
-        images: { $slice: 1 }, // only the first image is returned below
-      })
-      .sort({ pricePerDay: 1 })
-      .lean();
+    const payload =
+      process.env.DASHBOARD_CACHE !== "off" && isChangeStreamActive()
+        ? await cachedValue(FLEET_IMPORT_CACHE_KEY, computeVehiclesForImportPayload, {
+            maxAgeMs: 5 * 60_000,
+            topics: FLEET_IMPORT_TOPICS,
+          })
+        : await computeVehiclesForImportPayload();
 
-    const formattedVehicles = vehicles.map((vehicle) => ({
-      _id: vehicle._id,
-      vehicleName: vehicle.vehicleName,
-      vehicleNumber: vehicle.vehicleNumber,
-      vehicleType: vehicle.vehicleType,
-
-      // Optional field
-      category: vehicle.category || null,
-
-      image: vehicle.images?.[0]?.url || null,
-      status: vehicle.status,
-      pricePerDay: vehicle.pricePerDay || 0,
-      createdAt: vehicle.createdAt || null,
-      deletedAt: vehicle.deletedAt || null,
-      isDeleted: vehicle.isDeleted === true,
-      // Last bookable day (YYYY-MM-DD) of a deactivated vehicle; the colour
-      // sheet ends the row's timeline there.
-      deactivationDate: vehicleDeactivationDate(vehicle),
-    }));
-
-    return res.status(200).json({
-      success: true,
-      count: formattedVehicles.length,
-      vehicles: formattedVehicles,
-    });
+    return res.status(200).json(payload);
   } catch (error) {
     console.error("Get vehicles for import error:", error);
 
@@ -148,18 +165,21 @@ export const getVehiclesForImport = async (req, res) => {
 const TIMELINE_DAY_MS = 24 * 60 * 60 * 1000;
 const RECENT_CHANGE_MS = 2 * TIMELINE_DAY_MS; // recently returned / completed / cancelled
 const LIVE_LOOKBACK_MS = 30 * TIMELINE_DAY_MS; // not-handed-over bookings this old still count
+const HOME_LIVE_LOOKAHEAD_MS = 90 * TIMELINE_DAY_MS; // Home timeline bounds far-future upcoming bookings; scope=availability reads all open windows
 const RANGE_PAD_MS = 2 * TIMELINE_DAY_MS;
 const MAX_RANGE_MS = 400 * TIMELINE_DAY_MS;
+const MAX_CUSTOMER_SUGGESTIONS = 100;
 
 const BOOKING_FIELDS =
-  "_id bookingCode customerName mobileNumber destination fromDate toDate " +
+  "_id bookingCode customerName mobileNumber alternateMobileNumber destination fromDate toDate " +
   "pickupTime dropTime flexibleTime originalEndDate totalDays vehicleId vehicleName vehicleNumber status " +
-  "pickup.location pickup.landmark";
+  "pickup.location pickup.landmark bookingAmount payment.bookingAmountPaid payment.bookingAmount";
 
 const HANDOVER_FIELDS =
-  "_id bookingId customer.fullName customer.mobileNumber customer.destination " +
+  "_id bookingId customer.fullName customer.mobileNumber customer.alternateMobileNumber customer.destination " +
   "vehicle.vehicleId vehicle.vehicleName vehicle.vehicleNumber " +
   "trip.pickupDateTime trip.dropDateTime trip.numberOfDays " +
+  "payment.bookingAmountPaid payment.bookingAmount " +
   "handoverStatus returnDetails.returnedAt createdAt" +
   // ADDED: vehicle exchanges (for the colour sheet split)
   " vehicleHistory.oldVehicle vehicleHistory.newVehicle vehicleHistory.changedAt vehicleHistory.reason";
@@ -172,6 +192,15 @@ const BOOKING_HANDOVER_FIELDS =
 
 // ---------- Same rules as dashboard.controller.js ----------
 
+function resolveBookingAmount(doc) {
+  const raw =
+    doc?.bookingAmount ??
+    doc?.payment?.bookingAmountPaid ??
+    doc?.payment?.bookingAmount;
+  if (raw === undefined || raw === null || raw === "") return null;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : null;
+}
 
 function formatBooking(booking, handover) {
   return {
@@ -179,6 +208,7 @@ function formatBooking(booking, handover) {
     bookingCode: booking.bookingCode,
     customerName: booking.customerName,
     mobileNumber: booking.mobileNumber,
+    alternateMobileNumber: booking.alternateMobileNumber || "",
     destination: booking.destination,
     fromDate: booking.fromDate,
     toDate: booking.toDate,
@@ -192,6 +222,7 @@ function formatBooking(booking, handover) {
     vehicleNumber: booking.vehicleNumber || "",
     status: resolveStatus(booking.status, handover),
     pickup: booking.pickup,
+    bookingAmount: resolveBookingAmount(booking),
     isWalkIn: false,
     ...handoverFields(handover),
   };
@@ -203,6 +234,7 @@ function formatWalkIn(h) {
     bookingCode: "",
     customerName: h.customer?.fullName || "",
     mobileNumber: h.customer?.mobileNumber || "",
+    alternateMobileNumber: h.customer?.alternateMobileNumber || "",
     destination: h.customer?.destination || "",
     fromDate: h.trip?.pickupDateTime || null,
     toDate: h.trip?.dropDateTime || null,
@@ -214,6 +246,7 @@ function formatWalkIn(h) {
     vehicleNumber: h.vehicle?.vehicleNumber || "",
     status: resolveStatus("active", h),
     pickup: null,
+    bookingAmount: resolveBookingAmount(h),
     isWalkIn: true,
     ...handoverFields(h),
   };
@@ -256,15 +289,17 @@ async function loadBookingsWithHandovers(filter) {
 }
 
 // ---------- scope=live ----------
-async function loadLiveBookings(now) {
+async function loadLiveBookings(now, { home = false } = {}) {
   const recent = new Date(now.getTime() - RECENT_CHANGE_MS);
   const lookback = new Date(now.getTime() - LIVE_LOOKBACK_MS);
+  const horizon = home ? new Date(now.getTime() + HOME_LIVE_LOOKAHEAD_MS) : null;
+  const homeFutureBound = horizon ? { fromDate: { $lte: horizon } } : {};
 
   const liveBase = { isDeleted: false, status: { $ne: "cancelled" } };
   const liveRules = [
     { status: { $in: HANDED_OVER_STATUSES } }, // ongoing / overdue
-    { status: { $ne: "completed" }, toDate: { $gte: lookback } }, // upcoming
-    { updatedAt: { $gte: recent } }, // just changed
+    { status: { $ne: "completed" }, toDate: { $gte: lookback }, ...homeFutureBound }, // upcoming
+    { updatedAt: { $gte: recent }, ...homeFutureBound }, // just changed
   ];
 
   const firstRound = Promise.all([
@@ -346,38 +381,64 @@ async function loadRangeBookings(from, to) {
   const lo = new Date(from.getTime() - RANGE_PAD_MS);
   const hi = new Date(to.getTime() + RANGE_PAD_MS);
 
-  const [[bookings, latest], walkIns] = await Promise.all([
+  const rangeHandoverFilter = {
+    isDeleted: false,
+    handoverStatus: { $ne: "cancelled" },
+    $and: [
+      {
+        $or: [
+          { "trip.pickupDateTime": { $lt: hi } },
+          { createdAt: { $lt: hi } },
+        ],
+      },
+      {
+        $or: [
+          { "trip.dropDateTime": { $gt: lo } },
+          { "returnDetails.returnedAt": { $gt: lo } },
+          {
+            handoverStatus: { $ne: "returned" },
+            "returnDetails.returnedAt": null,
+          },
+        ],
+      },
+    ],
+  };
+
+  const [rangeHandovers, [dateBookings, dateLatest]] = await Promise.all([
+    parallelFind(Handover, rangeHandoverFilter, {
+      select: HANDOVER_FIELDS,
+      sort: { createdAt: -1 },
+    }),
     loadBookingsWithHandovers({
       isDeleted: false,
       status: { $ne: "cancelled" },
       fromDate: { $lt: hi },
       toDate: { $gt: lo },
     }),
-
-    parallelFind(Handover, {
-      isDeleted: false,
-      handoverStatus: { $ne: "cancelled" },
-      bookingId: null,
-      $and: [
-        {
-          $or: [
-            { "trip.pickupDateTime": { $lt: hi } },
-            { createdAt: { $lt: hi } },
-          ],
-        },
-        {
-          $or: [
-            { "trip.dropDateTime": { $gt: lo } },
-            { "returnDetails.returnedAt": { $gt: lo } },
-            {
-              handoverStatus: { $ne: "returned" },
-              "returnDetails.returnedAt": null,
-            },
-          ],
-        },
-      ],
-    }, { select: HANDOVER_FIELDS, sort: { createdAt: -1 } }),
   ]);
+
+  const loadedBookingIds = new Set(dateBookings.map((b) => String(b._id)));
+  const missingBookingIds = [
+    ...new Set(
+      rangeHandovers
+        .filter((h) => h.bookingId && !loadedBookingIds.has(String(h.bookingId)))
+        .map((h) => h.bookingId),
+    ),
+  ];
+
+  const [extraBookings, extraLatest] = missingBookingIds.length
+    ? await loadBookingsWithHandovers({
+        isDeleted: false,
+        status: { $ne: "cancelled" },
+        _id: { $in: missingBookingIds },
+      })
+    : [[], new Map()];
+
+  const walkIns = rangeHandovers.filter((h) => !h.bookingId);
+  const bookings = sortLikeMongo([...dateBookings, ...extraBookings], {
+    fromDate: 1,
+  });
+  const latest = new Map([...dateLatest, ...extraLatest]);
 
   return { bookings: formatTimeline(bookings, walkIns, latest), removedIds: [] };
 }
@@ -388,10 +449,255 @@ function parseDateParam(value) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+// ---------- scope=availability ----------
+async function loadAvailabilityBookings() {
+  const [[bookings, latest], walkIns] = await Promise.all([
+    loadBookingsWithHandovers({
+      isDeleted: false,
+      status: { $nin: ["cancelled", "completed"] },
+    }),
+    parallelFind(
+      Handover,
+      {
+        isDeleted: false,
+        bookingId: null,
+        handoverStatus: { $nin: ["returned", "cancelled"] },
+        "returnDetails.returnedAt": null,
+      },
+      { select: HANDOVER_FIELDS, sort: { createdAt: -1 } },
+    ),
+  ]);
+
+  const openBookings = bookings.filter((booking) => {
+    const handover = latest.get(String(booking._id));
+    return (
+      !handover ||
+      (handover.handoverStatus !== "returned" &&
+        !handover.returnDetails?.returnedAt)
+    );
+  });
+
+  return {
+    bookings: formatTimeline(openBookings, walkIns, latest),
+    removedIds: [],
+  };
+}
+
+// ---------- scope=search ----------
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function normalizePhoneForSearch(value) {
+  const digits = String(value ?? "").replace(/\D/g, "");
+  if (digits.length === 14 && digits.startsWith("0091")) return digits.slice(-10);
+  if (digits.length === 12 && digits.startsWith("91")) return digits.slice(-10);
+  if (digits.length === 11 && digits.startsWith("0")) return digits.slice(-10);
+  return digits;
+}
+
+function phoneMatchesQuery(value, query) {
+  const rawQuery = String(query ?? "").trim();
+  if (!rawQuery || !/^[+\d\s().-]+$/.test(rawQuery)) return false;
+  const phone = normalizePhoneForSearch(value);
+  const searchedPhone = normalizePhoneForSearch(rawQuery);
+  return Boolean(phone && searchedPhone.length >= 4 && phone.includes(searchedPhone));
+}
+
+function collectHandoverVehicleIds(handover, out) {
+  if (!handover) return;
+  if (handover.vehicle?.vehicleId) out.add(String(handover.vehicle.vehicleId));
+  for (const h of handover.vehicleHistory || []) {
+    if (h?.oldVehicle?.vehicleId) out.add(String(h.oldVehicle.vehicleId));
+    if (h?.newVehicle?.vehicleId) out.add(String(h.newVehicle.vehicleId));
+  }
+}
+
+async function searchTimelineVehicles(searchQuery) {
+  const literalPattern = new RegExp(escapeRegExp(searchQuery), "i");
+  const isPhoneInput = /^[+\d\s().-]+$/.test(searchQuery);
+  const searchedDigits = isPhoneInput ? normalizePhoneForSearch(searchQuery) : "";
+  const phonePattern =
+    searchedDigits.length >= 4 ? new RegExp([...searchedDigits].join("\\D*")) : null;
+
+  const bookingClauses = [
+    { customerName: literalPattern },
+    { bookingCode: literalPattern },
+    { mobileNumber: literalPattern },
+    { alternateMobileNumber: literalPattern },
+    ...(phonePattern
+      ? [{ mobileNumber: phonePattern }, { alternateMobileNumber: phonePattern }]
+      : []),
+  ];
+
+  const walkInClauses = [
+    { "customer.fullName": literalPattern },
+    { "customer.mobileNumber": literalPattern },
+    { "customer.alternateMobileNumber": literalPattern },
+    ...(phonePattern
+      ? [
+          { "customer.mobileNumber": phonePattern },
+          { "customer.alternateMobileNumber": phonePattern },
+        ]
+      : []),
+  ];
+
+  const [candidateBookings, candidateWalkIns] = await Promise.all([
+    Booking.find({
+      isDeleted: false,
+      status: { $ne: "cancelled" },
+      $or: bookingClauses,
+    })
+      .select("_id vehicleId customerName bookingCode mobileNumber alternateMobileNumber")
+      .lean(),
+    Handover.find({
+      isDeleted: false,
+      handoverStatus: { $ne: "cancelled" },
+      bookingId: null,
+      $or: walkInClauses,
+    })
+      .select(
+        "customer.fullName customer.mobileNumber customer.alternateMobileNumber " +
+          "vehicle.vehicleId vehicleHistory.oldVehicle.vehicleId vehicleHistory.newVehicle.vehicleId",
+      )
+      .lean(),
+  ]);
+
+  const matchesTextOrPhone = (texts, phones) =>
+    texts.some((t) => t && literalPattern.test(String(t))) ||
+    phones.some((p) => p && (literalPattern.test(String(p)) || phoneMatchesQuery(p, searchQuery)));
+
+  const matchedBookings = candidateBookings.filter((b) =>
+    matchesTextOrPhone(
+      [b.customerName, b.bookingCode],
+      [b.mobileNumber, b.alternateMobileNumber],
+    ),
+  );
+  const matchedWalkIns = candidateWalkIns.filter((h) =>
+    matchesTextOrPhone(
+      [h.customer?.fullName],
+      [h.customer?.mobileNumber, h.customer?.alternateMobileNumber],
+    ),
+  );
+
+  const matchedBookingIds = matchedBookings.map((b) => b._id);
+  const linkedHandovers = matchedBookingIds.length
+    ? await Handover.find({
+        isDeleted: false,
+        handoverStatus: { $ne: "cancelled" },
+        bookingId: { $in: matchedBookingIds },
+      })
+        .select("vehicle.vehicleId vehicleHistory.oldVehicle.vehicleId vehicleHistory.newVehicle.vehicleId")
+        .lean()
+    : [];
+
+  const matchedVehicleIds = new Set();
+  for (const b of matchedBookings) {
+    if (b.vehicleId) matchedVehicleIds.add(String(b.vehicleId));
+  }
+  for (const h of linkedHandovers) collectHandoverVehicleIds(h, matchedVehicleIds);
+  for (const h of matchedWalkIns) collectHandoverVehicleIds(h, matchedVehicleIds);
+
+  return {
+    bookings: [],
+    removedIds: [],
+    matchedVehicleIds: [...matchedVehicleIds],
+  };
+}
+
+// ---------- scope=customers ----------
+async function loadCustomerSuggestions() {
+  const [recentBookings, recentWalkIns] = await Promise.all([
+    Booking.find({
+      isDeleted: false,
+      status: { $ne: "cancelled" },
+      mobileNumber: { $exists: true, $nin: ["", null] },
+    })
+      .select("customerName mobileNumber createdAt")
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(250)
+      .lean(),
+    Handover.find({
+      isDeleted: false,
+      handoverStatus: { $ne: "cancelled" },
+      bookingId: null,
+      "customer.mobileNumber": { $exists: true, $nin: ["", null] },
+    })
+      .select("customer.fullName customer.mobileNumber createdAt")
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(100)
+      .lean(),
+  ]);
+
+  const entries = [
+    ...recentBookings.map((b) => ({
+      phone: String(b.mobileNumber || "").trim(),
+      name: String(b.customerName || "").trim(),
+      at: b.createdAt ? new Date(b.createdAt).getTime() : 0,
+    })),
+    ...recentWalkIns.map((h) => ({
+      phone: String(h.customer?.mobileNumber || "").trim(),
+      name: String(h.customer?.fullName || "").trim(),
+      at: h.createdAt ? new Date(h.createdAt).getTime() : 0,
+    })),
+  ].sort((a, b) => b.at - a.at);
+
+  const byPhone = new Map();
+  for (const entry of entries) {
+    if (!entry.phone) continue;
+    const name =
+      entry.name && entry.name !== "Unknown Customer" ? entry.name : "";
+    const existing = byPhone.get(entry.phone);
+    if (!existing) {
+      if (byPhone.size >= MAX_CUSTOMER_SUGGESTIONS) continue;
+      byPhone.set(entry.phone, { phone: entry.phone, name });
+    } else if (!existing.name && name) {
+      existing.name = name;
+    }
+  }
+
+  return {
+    bookings: [],
+    removedIds: [],
+    customerSuggestions: [...byPhone.values()],
+  };
+}
+
+async function computeLiveHomeTimelinePayload() {
+  const now = new Date();
+  const result = await loadLiveBookings(now, { home: true });
+  return {
+    success: true,
+    scope: "live",
+    generatedAt: now,
+    count: result.bookings.length,
+    bookings: result.bookings,
+    removedIds: result.removedIds || [],
+  };
+}
+
 export const getTimelineBookings = async (req, res) => {
   try {
     const now = new Date();
-    const scope = req.query.scope === "range" ? "range" : "live";
+    const rawScope = String(req.query.scope || "").trim();
+    const scope = ["range", "availability", "search", "customers"].includes(rawScope)
+      ? rawScope
+      : "live";
+    const view = String(req.query.view || "").trim();
+
+    if (
+      scope === "live" &&
+      view === "home" &&
+      process.env.DASHBOARD_CACHE !== "off" &&
+      isChangeStreamActive()
+    ) {
+      const payload = await cachedValue(
+        FLEET_LIVE_HOME_CACHE_KEY,
+        computeLiveHomeTimelinePayload,
+        { maxAgeMs: 30_000, topics: FLEET_LIVE_HOME_TOPICS },
+      );
+      return res.status(200).json(payload);
+    }
 
     let result;
 
@@ -413,8 +719,21 @@ export const getTimelineBookings = async (req, res) => {
       }
 
       result = await loadRangeBookings(from, to);
+    } else if (scope === "availability") {
+      result = await loadAvailabilityBookings();
+    } else if (scope === "search") {
+      const search = String(req.query.search || "").trim();
+      if (!search) {
+        return res.status(400).json({
+          success: false,
+          message: "search needs a non-empty 'search' query.",
+        });
+      }
+      result = await searchTimelineVehicles(search);
+    } else if (scope === "customers") {
+      result = await loadCustomerSuggestions();
     } else {
-      result = await loadLiveBookings(now);
+      result = await loadLiveBookings(now, { home: view === "home" });
     }
 
     return res.status(200).json({
@@ -423,7 +742,13 @@ export const getTimelineBookings = async (req, res) => {
       generatedAt: now,
       count: result.bookings.length,
       bookings: result.bookings,
-      removedIds: result.removedIds,
+      removedIds: result.removedIds || [],
+      ...(result.matchedVehicleIds !== undefined
+        ? { matchedVehicleIds: result.matchedVehicleIds }
+        : {}),
+      ...(result.customerSuggestions !== undefined
+        ? { customerSuggestions: result.customerSuggestions }
+        : {}),
     });
   } catch (error) {
     console.error("Get timeline bookings error:", error);
@@ -435,35 +760,47 @@ export const getTimelineBookings = async (req, res) => {
   }
 };
 
+async function computeTimelineMaintenancesPayload() {
+  const maintenances = await Maintenance.find({ isDeleted: false })
+    .select("_id vehicle startDate endDate status completedDate")
+    .sort({ startDate: 1 })
+    .lean();
+
+  const now = new Date();
+  const normalized = maintenances.map((m) => {
+    let endDate = m.endDate;
+    if (m.status === "Completed") {
+      if (m.completedDate) {
+        endDate = m.completedDate;
+      } else if (endDate && new Date(endDate) > now) {
+        endDate = now;
+      }
+    }
+    return {
+      ...m,
+      endDate,
+    };
+  });
+
+  return {
+    success: true,
+    count: normalized.length,
+    data: normalized,
+  };
+}
+
 // Same records as getMaintenances, without populate (timeline needs ids only)
 export const getTimelineMaintenances = async (req, res) => {
   try {
-    const maintenances = await Maintenance.find({ isDeleted: false })
-      .select("_id vehicle startDate endDate status completedDate")
-      .sort({ startDate: 1 })
-      .lean();
+    const payload =
+      process.env.DASHBOARD_CACHE !== "off" && isChangeStreamActive()
+        ? await cachedValue(FLEET_MAINT_CACHE_KEY, computeTimelineMaintenancesPayload, {
+            maxAgeMs: 60_000,
+            topics: FLEET_MAINT_TOPICS,
+          })
+        : await computeTimelineMaintenancesPayload();
 
-    const now = new Date();
-    const normalized = maintenances.map((m) => {
-      let endDate = m.endDate;
-      if (m.status === "Completed") {
-        if (m.completedDate) {
-          endDate = m.completedDate;
-        } else if (endDate && new Date(endDate) > now) {
-          endDate = now;
-        }
-      }
-      return {
-        ...m,
-        endDate,
-      };
-    });
-
-    return res.status(200).json({
-      success: true,
-      count: normalized.length,
-      data: normalized,
-    });
+    return res.status(200).json(payload);
   } catch (error) {
     console.error("Get timeline maintenances error:", error);
     return res.status(500).json({
@@ -1231,8 +1568,9 @@ function getBusinessDayWindow(dateParam, now) {
 
 export const getDashboardStats = async (req, res) => {
   try {
+    const dateParam = req.query.date ? String(req.query.date) : "";
     const now = new Date();
-    const window = getBusinessDayWindow(req.query.date, now);
+    const window = getBusinessDayWindow(dateParam || undefined, now);
 
     if (!window) {
       return res.status(400).json({
@@ -1241,19 +1579,89 @@ export const getDashboardStats = async (req, res) => {
       });
     }
 
-    const { start: dayStart, end: dayEnd } = window;
+    const computePayload = async () => {
+      const { start: dayStart, end: dayEnd } = window;
     const overdueCutoff = new Date(
       now.getTime() - OVERDUE_GRACE_HOURS * HOUR_MS,
     );
 
     // -----------------------------------
-    // 1. Vehicles (source of truth for total + service)
+    // 1. Start independent queries concurrently (vehicles, open handovers, stale count)
+    //    and chain dependent lookups immediately upon resolution.
     // -----------------------------------
-    const vehicles = await Vehicle.find({ isDeleted: false })
+    const PAD_MS = 2 * DAY_MS;
+    const earliest = Math.min(dayStart.getTime(), overdueCutoff.getTime());
+    const latest = Math.max(dayEnd.getTime(), now.getTime());
+
+    const vehiclesPromise = Vehicle.find({ isDeleted: false })
       .select(
         "_id vehicleName category status maintenance.reason maintenance.estimatedCompletionDate",
       )
-      .lean();
+      .lean()
+      .exec();
+    const openHandoversPromise = Handover.find({
+      isDeleted: false,
+      handoverStatus: { $nin: ["returned", "cancelled"] },
+      "returnDetails.returnedAt": null,
+    })
+      .select(
+        "_id bookingId vehicle.vehicleId vehicleHistory.newVehicle vehicleHistory.changedAt",
+      )
+      .lean()
+      .exec();
+    const staleActivePromise = Booking.countDocuments({
+      isDeleted: false,
+      status: { $in: HANDED_OVER_STATUSES },
+      toDate: { $lt: new Date(overdueCutoff.getTime() - DAY_MS) },
+    }).exec();
+
+    const bookingsPromise = vehiclesPromise.then((vehicles) =>
+      Booking.find({
+        isDeleted: false,
+        status: { $ne: "cancelled" },
+        vehicleId: { $in: vehicles.map((v) => v._id) },
+        fromDate: { $lt: new Date(latest + PAD_MS) },
+        toDate: { $gt: new Date(earliest - PAD_MS) },
+      })
+        .select(
+          "_id bookingCode customerName mobileNumber vehicleId fromDate toDate pickupTime dropTime status",
+        )
+        .lean()
+        .exec(),
+    );
+    const latestHandoversPromise = bookingsPromise.then((bookings) =>
+      latestHandoverByBooking(bookings.map((b) => b._id)),
+    );
+    const deadBookingsPromise = openHandoversPromise.then((openHandovers) => {
+      const linkedBookingIds = openHandovers
+        .filter((h) => h.bookingId)
+        .map((h) => h.bookingId);
+      return linkedBookingIds.length
+        ? Booking.find({
+            _id: { $in: linkedBookingIds },
+            $or: [{ isDeleted: true }, { status: { $in: ["cancelled", "completed"] } }],
+          })
+            .select("_id")
+            .lean()
+            .exec()
+        : [];
+    });
+
+    const [
+      vehicles,
+      bookings,
+      openHandovers,
+      deadBookings,
+      latestHandovers,
+      staleActiveBookings,
+    ] = await Promise.all([
+      vehiclesPromise,
+      bookingsPromise,
+      openHandoversPromise,
+      deadBookingsPromise,
+      latestHandoversPromise,
+      staleActivePromise,
+    ]);
 
     const allIds = vehicles.map((v) => String(v._id));
     const vehicleIdSet = new Set(allIds);
@@ -1279,27 +1687,6 @@ export const getDashboardStats = async (req, res) => {
         estimatedCompletionDate: v.maintenance?.estimatedCompletionDate || null,
       };
     }
-
-    // -----------------------------------
-    // 2. Only bookings whose dates can touch today or "now".
-    //    2-day padding because the exact times live in pickupTime/dropTime
-    //    strings — the precise check happens in JS below.
-    // -----------------------------------
-    const PAD_MS = 2 * DAY_MS;
-    const earliest = Math.min(dayStart.getTime(), overdueCutoff.getTime());
-    const latest = Math.max(dayEnd.getTime(), now.getTime());
-
-    const bookings = await Booking.find({
-      isDeleted: false,
-      status: { $ne: "cancelled" },
-      vehicleId: { $in: vehicles.map((v) => v._id) },
-      fromDate: { $lt: new Date(latest + PAD_MS) },
-      toDate: { $gt: new Date(earliest - PAD_MS) },
-    })
-      .select(
-        "_id bookingCode customerName mobileNumber vehicleId fromDate toDate pickupTime dropTime status",
-      )
-      .lean();
 
     const bookedSet = new Set();
     const onRentSet = new Set();
@@ -1403,35 +1790,8 @@ export const getDashboardStats = async (req, res) => {
     // -----------------------------------
     const notAvailableSet = new Set(serviceSet);
 
-    const [latestHandovers, openHandovers] = await Promise.all([
-      latestHandoverByBooking(bookings.map((b) => b._id)),
-      Handover.find({
-        isDeleted: false,
-        handoverStatus: { $nin: ["returned", "cancelled"] },
-        "returnDetails.returnedAt": null,
-      })
-        .select(
-          "_id bookingId vehicle.vehicleId vehicleHistory.newVehicle vehicleHistory.changedAt",
-        )
-        .lean(),
-    ]);
-
     // Unreturned handovers whose booking was cancelled / deleted don't count
-    const linkedBookingIds = openHandovers
-      .filter((h) => h.bookingId)
-      .map((h) => h.bookingId);
-    const deadBookingIds = new Set(
-      linkedBookingIds.length
-        ? (
-            await Booking.find({
-              _id: { $in: linkedBookingIds },
-              $or: [{ isDeleted: true }, { status: { $in: ["cancelled", "completed"] } }],
-            })
-              .select("_id")
-              .lean()
-          ).map((b) => String(b._id))
-        : [],
-    );
+    const deadBookingIds = new Set(deadBookings.map((b) => String(b._id)));
 
     for (const h of openHandovers) {
       if (h.bookingId && deadBookingIds.has(String(h.bookingId))) continue;
@@ -1484,15 +1844,8 @@ export const getDashboardStats = async (req, res) => {
     const unbookedIds = allIds.filter((id) => !notAvailableSet.has(id));
 
     // -----------------------------------
-    // 4. Diagnostics: bookings still marked handed over whose drop date is
-    //    long past. These are what inflated "On Rent" before — mark them
-    //    completed to clean the data.
+    // 4. Diagnostics: stale active booking count already loaded concurrently above.
     // -----------------------------------
-    const staleActiveBookings = await Booking.countDocuments({
-      isDeleted: false,
-      status: { $in: HANDED_OVER_STATUSES },
-      toDate: { $lt: new Date(overdueCutoff.getTime() - DAY_MS) },
-    });
 
     const byCategory = (ids) => {
       const out = { car: 0, bike: 0 };
@@ -1500,42 +1853,53 @@ export const getDashboardStats = async (req, res) => {
       return out;
     };
 
-    return res.status(200).json({
-      success: true,
-      window: {
-        start: dayStart,
-        end: dayEnd,
-        timezone: "Asia/Kolkata",
-        businessDayStartHour: BUSINESS_DAY_START_HOUR,
-      },
-      stats: {
-        totalVehicles: allIds.length,
-        bookedToday: bookedSet.size,
-        unbookedToday: unbookedIds.length,
-        onRentToday: onRentSet.size,
-        maintenanceToday: serviceSet.size,
-      },
-      breakdown: {
-        totalVehicles: byCategory(allIds),
-        bookedToday: byCategory(bookedSet),
-        unbookedToday: byCategory(unbookedIds),
-        onRentToday: byCategory(onRentSet),
-        maintenanceToday: byCategory(serviceSet),
-      },
-      vehicleIds: {
-        booked: [...bookedSet],
-        unbooked: unbookedIds,
-        onRent: [...onRentSet],
-        maintenance: [...serviceSet],
-      },
-      // Per-vehicle details for the card hover lists
-      bookingDetails,
-      serviceDetails,
-      diagnostics: {
-        bookingsChecked: bookings.length,
-        staleActiveBookings,
-      },
-    });
+      return {
+        success: true,
+        window: {
+          start: dayStart,
+          end: dayEnd,
+          timezone: "Asia/Kolkata",
+          businessDayStartHour: BUSINESS_DAY_START_HOUR,
+        },
+        stats: {
+          totalVehicles: allIds.length,
+          bookedToday: bookedSet.size,
+          unbookedToday: unbookedIds.length,
+          onRentToday: onRentSet.size,
+          maintenanceToday: serviceSet.size,
+        },
+        breakdown: {
+          totalVehicles: byCategory(allIds),
+          bookedToday: byCategory(bookedSet),
+          unbookedToday: byCategory(unbookedIds),
+          onRentToday: byCategory(onRentSet),
+          maintenanceToday: byCategory(serviceSet),
+        },
+        vehicleIds: {
+          booked: [...bookedSet],
+          unbooked: unbookedIds,
+          onRent: [...onRentSet],
+          maintenance: [...serviceSet],
+        },
+        // Per-vehicle details for the card hover lists
+        bookingDetails,
+        serviceDetails,
+        diagnostics: {
+          bookingsChecked: bookings.length,
+          staleActiveBookings,
+        },
+      };
+    };
+
+    const payload =
+      process.env.DASHBOARD_CACHE !== "off" && isChangeStreamActive()
+        ? await cachedValue(`fleet-stats-v1:${dateParam || "today"}`, computePayload, {
+            maxAgeMs: 30_000,
+            topics: FLEET_STATS_TOPICS,
+          })
+        : await computePayload();
+
+    return res.status(200).json(payload);
   } catch (error) {
     console.error("Get dashboard stats error:", error);
 
@@ -1557,50 +1921,53 @@ export const getVehicleRevenue = async (req, res) => {
       return res.status(400).json({ success: false, message: range.error });
     }
     const { from, to, today, excludeService } = range;
+    const computePayload = async () => {
+      const allVehicles = await loadRevenueVehicles();
+      const rated = allVehicles.filter((v) => Number(v.pricePerDay) > 0);
+      const ratedIds = rated.map((v) => v._id);
+      const stats = new Map(
+        rated.map((v) => [String(v._id), emptyRevenueTotals()]),
+      );
 
-    // ---------------------------------------
-    // Step 2: vehicles. Only ones with a price per day have a target.
-    // ---------------------------------------
-    const allVehicles = await loadRevenueVehicles();
-    const rated = allVehicles.filter((v) => Number(v.pricePerDay) > 0);
-    const ratedIds = rated.map((v) => v._id);
-    const stats = new Map(
-      rated.map((v) => [String(v._id), emptyRevenueTotals()]),
-    );
+      const [payments, bookings, serviceDays] = await Promise.all([
+        loadRevenuePayments(allVehicles, from, to),
+        loadRevenueBookings(ratedIds, from, to),
+        loadRevenueServiceDays(ratedIds, from, to),
+      ]);
 
-    // ---------------------------------------
-    // Step 3: only the records that touch the range
-    // ---------------------------------------
-    const [payments, bookings, serviceDays] = await Promise.all([
-      loadRevenuePayments(allVehicles, from, to),
-      loadRevenueBookings(ratedIds, from, to),
-      loadRevenueServiceDays(ratedIds, from, to),
-    ]);
+      applyPayments(stats, payments, range);
+      applyBookings(stats, bookings, range);
+      applyFleetDays(stats, rated, serviceDays, range);
 
-    // ---------------------------------------
-    // Step 4: add everything up
-    // ---------------------------------------
-    applyPayments(stats, payments, range);
-    applyBookings(stats, bookings, range);
-    applyFleetDays(stats, rated, serviceDays, range);
+      const vehicles = rated
+        .map((v) => toRevenueRow(v, stats.get(String(v._id))))
+        .sort((a, b) => b.net - a.net);
 
-    // ---------------------------------------
-    // Step 5: response
-    // ---------------------------------------
-    const vehicles = rated
-      .map((v) => toRevenueRow(v, stats.get(String(v._id))))
-      .sort((a, b) => b.net - a.net);
+      return {
+        success: true,
+        count: vehicles.length,
+        generatedAt: new Date(),
+        range: { from, to, today, days: daysBetweenKeys(from, to) + 1 },
+        excludeService,
+        totals: finalizeRevenueTotals(sumRevenueTotals(stats)),
+        unratedCount: allVehicles.length - rated.length,
+        vehicles,
+      };
+    };
 
-    return res.status(200).json({
-      success: true,
-      count: vehicles.length,
-      generatedAt: new Date(),
-      range: { from, to, today, days: daysBetweenKeys(from, to) + 1 },
-      excludeService,
-      totals: finalizeRevenueTotals(sumRevenueTotals(stats)),
-      unratedCount: allVehicles.length - rated.length,
-      vehicles,
-    });
+    const payload =
+      process.env.DASHBOARD_CACHE !== "off" && isChangeStreamActive()
+        ? await cachedValue(
+            `vehicle-revenue-v1:${from}:${to}:${Boolean(excludeService)}`,
+            computePayload,
+            {
+              maxAgeMs: to < today ? 120_000 : 30_000,
+              topics: ["vehicles", "payments", "bookings", "handovers", "returns", "maintenances"],
+            },
+          )
+        : await computePayload();
+
+    return res.status(200).json(payload);
   } catch (error) {
     console.error("Get vehicle revenue error:", error);
     return res.status(500).json({
@@ -2466,9 +2833,23 @@ export const getBookingDashboardRevenue = async (req, res) => {
         ? new mongoose.Types.ObjectId(String(rawCompany))
         : null;
 
-    const data = await loadBookingRevenue(params, companyId, now);
+    const computePayload = async () => {
+      const data = await loadBookingRevenue(params, companyId, now);
+      return { success: true, generatedAt: now, ...data };
+    };
+    const payload =
+      process.env.DASHBOARD_CACHE !== "off" && isChangeStreamActive()
+        ? await cachedValue(
+            `booking-revenue-v1:${companyId ? String(companyId) : "all"}:${JSON.stringify(params)}`,
+            computePayload,
+            {
+              maxAgeMs: 30_000,
+              topics: ["payments", "bookings", "handovers", "returns"],
+            },
+          )
+        : await computePayload();
 
-    return res.status(200).json({ success: true, generatedAt: now, ...data });
+    return res.status(200).json(payload);
   } catch (error) {
     console.error("Get booking revenue error:", error);
 
@@ -2915,7 +3296,10 @@ const buildBookingLedgers = async (bookingIds, companyId) => {
   // ---------- 2. Handovers ----------
   // Same set as { $or: [{ bookingId: { $in: ids } }, { _id: { $in: refs } }] }:
   // the ones referenced only from Booking.handover are read here.
-  const handoverRefs = [...bookingByHandoverRef.keys()].map(toObjId);
+  const seenHandoverIds = new Set(handoversByBookingId.map((h) => String(h._id)));
+  const handoverRefs = [...bookingByHandoverRef.keys()]
+    .filter((id) => !seenHandoverIds.has(id))
+    .map(toObjId);
   const handoversByRef = handoverRefs.length
     ? await Handover.find({
       isDeleted: { $ne: true },
@@ -3357,6 +3741,750 @@ const summarizeLedgers = (ledgers) => {
 };
 
 // ============================================================
+// IN-MEMORY ALL BOOKINGS SNAPSHOT (sub-ms reads while change stream is active)
+// ============================================================
+const BOOKING_PAYMENTS_TOPICS = ["bookings", "handovers", "returns", "payments", "staff"];
+const BOOKING_PAYMENTS_RAW_KEY = "booking-payments-raw-v1";
+const BOOKING_PAYMENTS_MAX_QUERY_CACHE = 64;
+const BOOKING_PAYMENTS_CACHE_MAX_AGE_MS = 10 * 60_000;
+const BOOKING_SHEET_FIELDS =
+  "_id type company bookingId handoverId createdAt bookingMonth customer.fullName customer.mobileNumber " +
+  "vehicle.vehicleName vehicle.vehicleNumber booking.fromDate booking.toDate booking.bookingAmount " +
+  "amount paymentMethod paymentBreakdown upiLast4 isCollected collectedAmount collectedPhonePe lastCollectedAt createdBy note";
+const BOOKING_LEDGER_SELECT =
+  "_id company bookingCode status totalDays fromDate toDate isDeleted handover mobileNumber vehicleNumber " +
+  "payment.vehicleRent payment.fastagAmount payment.pickupCharge payment.dropCharge " +
+  "payment.securityDeposit payment.discountAmount payment.totalAmount";
+const HANDOVER_LEDGER_SELECT =
+  "_id company bookingId handoverStatus createdAt customer.mobileNumber vehicle.vehicleNumber " +
+  "payment.totalFare payment.fastTagPayableAmount payment.billSummary.pickupCharge " +
+  "payment.billSummary.dropCharge payment.extraCharges payment.securityDeposit " +
+  "payment.discountAmount payment.totalAmount payment.balanceAmount " +
+  "trip.pickupDateTime trip.dropDateTime trip.numberOfDays " +
+  "extensionBills.billNumber extensionBills.extensionAmount extensionBills.totalFareAfterThisBill";
+const RETURN_LEDGER_SELECT =
+  "_id company handover createdAt receivingTime " +
+  "settlementDetails.amountCollected settlementDetails.paymentBreakdown " +
+  "settlementDetails.paymentMode settlementDetails.status settlementDetails.finalBalance " +
+  "settlementDetails.lateReturnFine settlementDetails.extraKmFine " +
+  "settlementDetails.fuelUsageAmount settlementDetails.damageAmount";
+
+const normMobile10 = (s) => String(s || "").replace(/\D/g, "").slice(-10);
+const normVehiclePlate = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+const safeTimeMs = (d) => {
+  const t = d ? new Date(d).getTime() : NaN;
+  return Number.isNaN(t) ? null : t;
+};
+const compareNewestFirst = (a, b) => {
+  const ta = safeTimeMs(a?.createdAt) ?? -Infinity;
+  const tb = safeTimeMs(b?.createdAt) ?? -Infinity;
+  if (ta !== tb) return tb - ta;
+  const ia = String(a?._id || "");
+  const ib = String(b?._id || "");
+  return ib > ia ? 1 : ib < ia ? -1 : 0;
+};
+const compareSortValues = (a, b, field, dir) => {
+  const getVal = (doc) => {
+    if (field === "createdAt") return safeTimeMs(doc?.createdAt);
+    if (field === "amount") return doc?.amount == null ? null : Number(doc.amount);
+    if (field === "booking.fromDate") return safeTimeMs(doc?.booking?.fromDate);
+    if (field === "bookingMonth") return doc?.bookingMonth ?? null;
+    return safeTimeMs(doc?.createdAt);
+  };
+  const va = getVal(a);
+  const vb = getVal(b);
+  if (va !== vb) {
+    if (va == null) return dir === 1 ? -1 : 1;
+    if (vb == null) return dir === 1 ? 1 : -1;
+    if (va < vb) return dir === 1 ? -1 : 1;
+    if (va > vb) return dir === 1 ? 1 : -1;
+  }
+  const ia = String(a?._id || "");
+  const ib = String(b?._id || "");
+  return ib > ia ? 1 : ib < ia ? -1 : 0;
+};
+
+function computeBookingLedgersFromRaw(bookingIds, companyStr, raw) {
+  const ids = (bookingIds || []).filter(Boolean).map(String);
+  const uniqueIds = [...new Set(ids)];
+  const ledgers = new Map();
+  if (!uniqueIds.length) return ledgers;
+
+  const idSet = new Set(uniqueIds);
+  const DAY = 24 * 60 * 60 * 1000;
+  const matchesCompany = (doc) => !companyStr || String(doc?.company || "") === companyStr;
+
+  const bookingByHandoverRef = new Map();
+  for (const id of uniqueIds) {
+    const b = raw.bookingById.get(id);
+    if (b?.handover) bookingByHandoverRef.set(String(b.handover), id);
+  }
+
+  const handoverMap = new Map();
+  for (const id of uniqueIds) {
+    const list = raw.handoversByBookingId.get(id);
+    if (!list) continue;
+    for (const h of list) handoverMap.set(String(h._id), h);
+  }
+  for (const hId of bookingByHandoverRef.keys()) {
+    const h = raw.handoversById.get(hId);
+    if (h) handoverMap.set(hId, h);
+  }
+  const handovers = [...handoverMap.values()].sort(compareNewestFirst);
+
+  const handoverToBooking = new Map();
+  const latestHandover = new Map();
+  for (const h of handovers) {
+    const hId = String(h._id);
+    const bid = h.bookingId ? String(h.bookingId) : bookingByHandoverRef.get(hId);
+    if (!bid || !idSet.has(bid)) continue;
+    handoverToBooking.set(hId, bid);
+    if (!latestHandover.has(bid)) latestHandover.set(bid, h);
+  }
+
+  const returns = [];
+  for (const hId of handoverToBooking.keys()) {
+    const list = raw.returnsByHandoverId.get(hId);
+    if (list) for (const r of list) returns.push(r);
+  }
+  returns.sort(compareNewestFirst);
+  const returnByBooking = new Map();
+  for (const r of returns) {
+    const bid = handoverToBooking.get(String(r.handover));
+    if (bid && !returnByBooking.has(bid)) returnByBooking.set(bid, r);
+  }
+
+  const accs = new Map();
+  const usedPaymentIds = new Set();
+  const addPayment = (bid, p, how) => {
+    const key = String(p._id);
+    if (usedPaymentIds.has(key)) return;
+    usedPaymentIds.add(key);
+
+    const acc = accs.get(bid) || {
+      ...Object.fromEntries(Object.values(TYPE_TO_FIELD).map((f) => [f, 0])),
+      netCash: 0,
+      netPhonePe: 0,
+      netRazorpay: 0,
+      paymentCount: 0,
+      lastPaymentAt: null,
+      linkedById: 0,
+      linkedByHandover: 0,
+      linkedByMatch: 0,
+      items: [],
+    };
+    const amt = num(p.amount);
+    const sign = p.type === "refund" ? -1 : 1;
+    const bd = p.paymentBreakdown || {};
+    let cash = num(bd.cash);
+    let phonePe = num(bd.phonePe);
+    let razorpay = num(bd.razorpay);
+    if (cash + phonePe + razorpay === 0) {
+      if (p.paymentMethod === "cash") cash = amt;
+      else if (p.paymentMethod === "phonepe") phonePe = amt;
+      else if (p.paymentMethod === "razorpay") razorpay = amt;
+    }
+    const field = TYPE_TO_FIELD[p.type];
+    if (field) acc[field] += amt;
+    acc.netCash += sign * cash;
+    acc.netPhonePe += sign * phonePe;
+    acc.netRazorpay += sign * razorpay;
+    acc.paymentCount += 1;
+    acc[how] += 1;
+    acc.items.push({ at: safeTimeMs(p.createdAt), amt, type: p.type });
+    if (p.createdAt && (!acc.lastPaymentAt || p.createdAt > acc.lastPaymentAt)) {
+      acc.lastPaymentAt = p.createdAt;
+    }
+    accs.set(bid, acc);
+  };
+
+  // Rules 1 + 2: linked by bookingId or handoverId (in memory, zero DB queries)
+  const idLinkedSeen = new Set();
+  const collectIdPayment = (p) => {
+    if (!matchesCompany(p)) return;
+    const pid = String(p._id);
+    if (idLinkedSeen.has(pid)) return;
+    idLinkedSeen.add(pid);
+    const b = p.bookingId ? String(p.bookingId) : null;
+    const h = p.handoverId ? String(p.handoverId) : null;
+    if (h && handoverToBooking.has(h)) addPayment(handoverToBooking.get(h), p, "linkedByHandover");
+    else if (b && idSet.has(b)) addPayment(b, p, "linkedById");
+    else if (b && handoverToBooking.has(b)) addPayment(handoverToBooking.get(b), p, "linkedByHandover");
+  };
+  for (const id of uniqueIds) {
+    const list = raw.paymentsByBookingId.get(id);
+    if (list) for (const p of list) collectIdPayment(p);
+  }
+  for (const hId of handoverToBooking.keys()) {
+    const byHo = raw.paymentsByHandoverId.get(hId);
+    if (byHo) for (const p of byHo) collectIdPayment(p);
+    const byBk = raw.paymentsByBookingId.get(hId);
+    if (byBk) for (const p of byBk) collectIdPayment(p);
+  }
+
+  // Rule 3: same customer mobile + vehicle + trip window (indexed by mobile10 in memory)
+  const windows = [];
+  for (const key of uniqueIds) {
+    const bk = raw.bookingById.get(key);
+    const ho = latestHandover.get(key);
+    const mobile = normMobile10(ho?.customer?.mobileNumber || bk?.mobileNumber);
+    const vehicle = normVehiclePlate(ho?.vehicle?.vehicleNumber || bk?.vehicleNumber);
+    const start = safeTimeMs(ho?.trip?.pickupDateTime) ?? safeTimeMs(bk?.fromDate);
+    let end = safeTimeMs(ho?.trip?.dropDateTime) ?? safeTimeMs(bk?.toDate);
+    if (!ho?.trip?.dropDateTime && end !== null) end += DAY;
+    if (mobile.length === 10 && vehicle && start !== null && end !== null) {
+      windows.push({ bid: key, mobile, vehicle, start, end });
+    }
+  }
+  if (windows.length) {
+    const byCustomerVehicle = new Map();
+    const mobiles = new Set();
+    let minStart = Infinity;
+    let maxEnd = -Infinity;
+    for (const w of windows) {
+      const k = `${w.mobile}|${w.vehicle}`;
+      if (!byCustomerVehicle.has(k)) byCustomerVehicle.set(k, []);
+      byCustomerVehicle.get(k).push(w);
+      mobiles.add(w.mobile);
+      if (w.start < minStart) minStart = w.start;
+      if (w.end > maxEnd) maxEnd = w.end;
+    }
+    const winMin = minStart - 2 * DAY;
+    const winMax = maxEnd + 15 * DAY;
+    for (const mobile of mobiles) {
+      const candidates = raw.paymentsByMobile10.get(mobile);
+      if (!candidates) continue;
+      for (const p of candidates) {
+        if (!matchesCompany(p)) continue;
+        if (usedPaymentIds.has(String(p._id))) continue;
+        const paidAt = safeTimeMs(p.createdAt);
+        if (paidAt === null || paidAt < winMin || paidAt > winMax) continue;
+        if (p.bookingId) {
+          const otherId = String(p.bookingId);
+          if (!idSet.has(otherId) && raw.bookingById.has(otherId)) continue;
+        }
+        const list = byCustomerVehicle.get(`${mobile}|${normVehiclePlate(p.vehicle?.vehicleNumber)}`);
+        if (!list) continue;
+        const pFrom = safeTimeMs(p.booking?.fromDate);
+        const pTo = safeTimeMs(p.booking?.toDate) ?? pFrom;
+        const fits = list.filter((w) => {
+          if (pFrom !== null) return pFrom <= w.end + DAY && pTo >= w.start - DAY;
+          return paidAt >= w.start - 2 * DAY && paidAt <= w.end + 15 * DAY;
+        });
+        if (!fits.length) continue;
+        fits.sort((a, b) => Math.abs(paidAt - a.start) - Math.abs(paidAt - b.start));
+        addPayment(fits[0].bid, p, "linkedByMatch");
+      }
+    }
+  }
+
+  for (const key of uniqueIds) {
+    if (ledgers.has(key)) continue;
+    const pay = accs.get(key) || { items: [] };
+    const bk = raw.bookingById.get(key) || null;
+    const ho = latestHandover.get(key) || null;
+    const ret = returnByBooking.get(key) || null;
+    const l = emptyLedger();
+
+    for (const field of Object.values(TYPE_TO_FIELD)) l[field] = round2(pay[field]);
+    l.totalReceived = round2(INFLOW_FIELDS.reduce((s, f) => s + l[f], 0));
+    l.netReceived = round2(l.totalReceived - l.refundPaid);
+    l.paymentCount = pay.paymentCount || 0;
+    l.lastPaymentAt = pay.lastPaymentAt || null;
+
+    let netCash = num(pay.netCash);
+    let netPhonePe = num(pay.netPhonePe);
+    let netRazorpay = num(pay.netRazorpay);
+    const RETURN_WINDOW_MS = 2 * 60 * 60 * 1000;
+    const retAt = ret ? (safeTimeMs(ret.receivingTime) ?? safeTimeMs(ret.createdAt)) : null;
+    const atOrAfterReturn = (i) => retAt !== null && i.at !== null && i.at >= retAt - RETURN_WINDOW_MS;
+
+    if (ret) {
+      const st = ret.settlementDetails || {};
+      const collected = num(st.amountCollected);
+      l.returnCollected = round2(collected);
+      l.returnedAt = ret.receivingTime || ret.createdAt || null;
+      const loggedAtReturn = pay.items.filter((i) => i.type !== "refund" && atOrAfterReturn(i)).reduce((s, i) => s + i.amt, 0);
+      const unlogged = round2(Math.max(0, collected - loggedAtReturn));
+      l.returnCollectedUnlogged = unlogged;
+      if (unlogged > 0) {
+        const bd = st.paymentBreakdown || {};
+        const bdCash = num(bd.cash);
+        const bdPhonePe = num(bd.phonePe);
+        const bdRazorpay = num(bd.razorpay);
+        const bdTotal = bdCash + bdPhonePe + bdRazorpay;
+        if (bdTotal > 0) {
+          const share = unlogged / bdTotal;
+          netCash += bdCash * share;
+          netPhonePe += bdPhonePe * share;
+          netRazorpay += bdRazorpay * share;
+        } else if (st.paymentMode === "Cash") netCash += unlogged;
+        else if (st.paymentMode === "PhonePe") netPhonePe += unlogged;
+        else if (st.paymentMode === "Razorpay") netRazorpay += unlogged;
+      }
+    }
+
+    l.totalPaid = round2(l.netReceived + l.returnCollectedUnlogged);
+    l.netCash = round2(netCash);
+    l.netPhonePe = round2(netPhonePe);
+    l.netRazorpay = round2(netRazorpay);
+    l.splitDiff = round2(l.totalPaid - l.netCash - l.netPhonePe - l.netRazorpay);
+
+    const additionalBeforeReturn = pay.items
+      .filter((i) => i.type === "additional_charge" && !atOrAfterReturn(i))
+      .reduce((s, i) => s + i.amt, 0);
+
+    if (bk) {
+      l.bookingCode = bk.bookingCode || "";
+      l.bookingStatus = bk.isDeleted ? "deleted" : bk.status || "";
+    }
+    if (ho) {
+      l.handoverStatus = ho.handoverStatus || "";
+      l.handoverBill = numOrNull(ho.payment?.totalAmount);
+      l.handoverBalance = numOrNull(ho.payment?.balanceAmount);
+    }
+    if (ret) {
+      l.returnStatus = ret.settlementDetails?.status || "";
+      l.returnFinalBalance = numOrNull(ret.settlementDetails?.finalBalance);
+    }
+    l.handoverPickupAt = ho?.trip?.pickupDateTime ?? null;
+    l.handoverDropAt = ho?.trip?.dropDateTime ?? null;
+    l.tripDays = ho?.trip?.numberOfDays ?? bk?.totalDays ?? null;
+    l.currentDropAt = ho?.trip?.dropDateTime ?? bk?.toDate ?? null;
+
+    const cancelled =
+      (ho && ho.handoverStatus === "cancelled") ||
+      (!ho && bk && (bk.isDeleted || bk.status === "cancelled"));
+    if (cancelled) {
+      l.dueSource = "cancelled";
+      l.totalBill = 0;
+      l.currentDue = 0;
+      l.refundDue = round2(Math.max(0, l.totalPaid));
+    } else {
+      Object.assign(l, computeBill({ bk, ho, ret, additionalChargePaid: additionalBeforeReturn }));
+      l.dueSource = ret ? "return" : ho ? "handover" : "booking";
+      const balance = round2(l.totalBill - l.totalPaid);
+      l.currentDue = balance > 0 ? balance : 0;
+      l.refundDue = balance < 0 ? round2(-balance) : 0;
+    }
+    ledgers.set(key, l);
+  }
+  return ledgers;
+}
+
+const formatBookingSheetRow = (p, ledgers, userNameById) => {
+  const ledger = ledgers.get(String(p.bookingId)) || emptyLedger();
+  return {
+    _id: p._id,
+    bookingId: p.bookingId,
+    paymentDate: p.createdAt,
+    bookingMonth:
+      p.bookingMonth ||
+      toBookingMonth(p.booking?.fromDate) ||
+      toBookingMonth(p.booking?.toDate) ||
+      toBookingMonth(ledger.handoverPickupAt) ||
+      toBookingMonth(ledger.handoverDropAt) ||
+      "",
+    customerName: p.customer?.fullName || "",
+    mobileNumber: p.customer?.mobileNumber || "",
+    vehicleName: p.vehicle?.vehicleName || "",
+    vehicleNumber: p.vehicle?.vehicleNumber || "",
+    fromDate: p.booking?.fromDate || ledger.handoverPickupAt || null,
+    toDate: p.booking?.toDate || ledger.handoverDropAt || null,
+    bookingAmount: p.booking?.bookingAmount || 0,
+    amount: p.amount || 0,
+    paymentMethod: p.paymentMethod,
+    cash: p.paymentBreakdown?.cash || 0,
+    phonePe: p.paymentBreakdown?.phonePe || 0,
+    razorpay: p.paymentBreakdown?.razorpay || 0,
+    upiLast4: Array.isArray(p.upiLast4) ? p.upiLast4.join(", ") : p.upiLast4 || "",
+    isCollected: !!p.isCollected,
+    collectedAmount: p.collectedAmount || 0,
+    collectedPhonePe: p.collectedPhonePe || 0,
+    lastCollectedAt: p.lastCollectedAt || null,
+    createdByName: p.createdBy ? userNameById.get(String(p.createdBy)) || "" : "",
+    note: p.note || "",
+    ...ledger,
+  };
+};
+
+const summarizePaymentsSlice = (payments) => {
+  const s = {
+    totalAmount: 0,
+    totalCash: 0,
+    totalPhonePe: 0,
+    totalRazorpay: 0,
+    totalCollected: 0,
+    totalCollectedPhonePe: 0,
+    collectedCount: 0,
+  };
+  for (const p of payments) {
+    s.totalAmount += num(p.amount);
+    s.totalCash += num(p.paymentBreakdown?.cash);
+    s.totalPhonePe += num(p.paymentBreakdown?.phonePe);
+    s.totalRazorpay += num(p.paymentBreakdown?.razorpay);
+    s.totalCollected += num(p.collectedAmount);
+    s.totalCollectedPhonePe += num(p.collectedPhonePe);
+    if (p.isCollected) s.collectedCount += 1;
+  }
+  return s;
+};
+
+async function buildBookingPaymentsRawSnapshot() {
+  const t0 = performance.now();
+  const [allPayments, allBookings, allHandovers, allReturns, allUsers] = await Promise.all([
+    PaymentHistory.find({}).select(BOOKING_SHEET_FIELDS).batchSize(1000).lean(),
+    Booking.find({}).select(BOOKING_LEDGER_SELECT).batchSize(1000).lean(),
+    Handover.find({ isDeleted: { $ne: true } }).select(HANDOVER_LEDGER_SELECT).batchSize(1000).lean(),
+    VehicleReturn.find({}).select(RETURN_LEDGER_SELECT).batchSize(1000).lean(),
+    User.find({}).select("_id name").lean(),
+  ]);
+
+  const userNameById = new Map(allUsers.map((u) => [String(u._id), u.name || ""]));
+  const bookingById = new Map(allBookings.map((b) => [String(b._id), b]));
+  const handoversById = new Map();
+  const handoversByBookingId = new Map();
+  for (const h of allHandovers) {
+    handoversById.set(String(h._id), h);
+    if (h.bookingId) {
+      const k = String(h.bookingId);
+      if (!handoversByBookingId.has(k)) handoversByBookingId.set(k, []);
+      handoversByBookingId.get(k).push(h);
+    }
+  }
+  for (const list of handoversByBookingId.values()) list.sort(compareNewestFirst);
+
+  const returnsByHandoverId = new Map();
+  for (const r of allReturns) {
+    if (!r.handover) continue;
+    const k = String(r.handover);
+    if (!returnsByHandoverId.has(k)) returnsByHandoverId.set(k, []);
+    returnsByHandoverId.get(k).push(r);
+  }
+  for (const list of returnsByHandoverId.values()) list.sort(compareNewestFirst);
+
+  const bookingPayments = [];
+  const paymentsByBookingId = new Map();
+  const paymentsByHandoverId = new Map();
+  const paymentsByMobile10 = new Map();
+  for (const p of allPayments) {
+    if (p.type === "booking") bookingPayments.push(p);
+    if (p.bookingId) {
+      const k = String(p.bookingId);
+      if (!paymentsByBookingId.has(k)) paymentsByBookingId.set(k, []);
+      paymentsByBookingId.get(k).push(p);
+    }
+    if (p.handoverId) {
+      const k = String(p.handoverId);
+      if (!paymentsByHandoverId.has(k)) paymentsByHandoverId.set(k, []);
+      paymentsByHandoverId.get(k).push(p);
+    }
+    const mobile = normMobile10(p.customer?.mobileNumber);
+    if (mobile.length === 10) {
+      if (!paymentsByMobile10.has(mobile)) paymentsByMobile10.set(mobile, []);
+      paymentsByMobile10.get(mobile).push(p);
+    }
+  }
+  bookingPayments.sort(compareNewestFirst);
+
+  const raw = {
+    allBookings,
+    allHandovers,
+    bookingPayments,
+    bookingById,
+    handoversById,
+    handoversByBookingId,
+    returnsByHandoverId,
+    paymentsByBookingId,
+    paymentsByHandoverId,
+    paymentsByMobile10,
+    userNameById,
+    defaultLedgers: null,
+    defaultSummary: null,
+    queryCache: new Map(),
+  };
+
+  // Pre-build the global unfiltered ledger & default page=1/limit=50 response once
+  const allDistinctIds = [...new Set(bookingPayments.map((p) => (p.bookingId ? String(p.bookingId) : null)).filter(Boolean))];
+  raw.defaultLedgers = computeBookingLedgersFromRaw(allDistinctIds, "", raw);
+  raw.defaultSummary = {
+    ...summarizePaymentsSlice(bookingPayments),
+    count: bookingPayments.length,
+    pendingCount: bookingPayments.length - bookingPayments.reduce((c, p) => c + (p.isCollected ? 1 : 0), 0),
+    ledger: summarizeLedgers(raw.defaultLedgers),
+    ledgerError: false,
+    ledgerErrorMessage: "",
+  };
+  const firstPageRows = bookingPayments.slice(0, 50).map((p) => formatBookingSheetRow(p, raw.defaultLedgers, userNameById));
+  raw.queryCache.set(
+    JSON.stringify(["", "", "", "", "", "", "", "createdAt", "desc", 1, 50, false]),
+    {
+      success: true,
+      columns: ALL_BOOKING_PAYMENT_COLUMNS,
+      rows: firstPageRows,
+      summary: raw.defaultSummary,
+      pagination: {
+        total: bookingPayments.length,
+        page: 1,
+        limit: 50,
+        totalPages: Math.ceil(bookingPayments.length / 50),
+      },
+    },
+  );
+  console.log(
+    `[booking-payments-snapshot] warmed payments=${allPayments.length} bookings=${allBookings.length} ` +
+      `handovers=${allHandovers.length} returns=${allReturns.length} in ${(performance.now() - t0).toFixed(1)}ms`,
+  );
+  return raw;
+}
+
+function getMonthBookingIdSetFromRaw(month, raw) {
+  const [y, m] = month.split("-").map(Number);
+  const startMs = Date.UTC(y, m - 1, 1) - IST_OFFSET_MS;
+  const endMs = Date.UTC(y, m, 1) - IST_OFFSET_MS;
+  const inRange = (d) => {
+    const t = safeTimeMs(d);
+    return t !== null && t >= startMs && t < endMs;
+  };
+  const monthBookingIds = new Set();
+  for (const b of raw.allBookings) {
+    if (inRange(b.fromDate)) monthBookingIds.add(String(b._id));
+  }
+  const candidates = new Set();
+  const hoBookingIds = new Set();
+  const hoIds = new Set();
+  for (const h of raw.allHandovers) {
+    if (inRange(h.trip?.pickupDateTime)) {
+      hoIds.add(String(h._id));
+      if (h.bookingId) hoBookingIds.add(String(h.bookingId));
+    }
+  }
+  for (const p of raw.bookingPayments) {
+    const bid = p.bookingId ? String(p.bookingId) : null;
+    if (!bid) continue;
+    if (inRange(p.booking?.fromDate)) {
+      if (!monthBookingIds.has(bid)) candidates.add(bid);
+    } else if (p.booking?.fromDate == null) {
+      const hid = p.handoverId ? String(p.handoverId) : null;
+      if (hoBookingIds.has(bid) || (hid && hoIds.has(hid)) || hoIds.has(bid)) {
+        if (!monthBookingIds.has(bid)) candidates.add(bid);
+      }
+    }
+  }
+  for (const bid of candidates) {
+    const bk = raw.bookingById.get(bid);
+    if (!bk || bk.fromDate == null) monthBookingIds.add(bid);
+  }
+  return monthBookingIds;
+}
+
+function queryBookingPaymentsFromSnapshot(raw, params) {
+  const {
+    companyStr,
+    month,
+    fromDate,
+    toDate,
+    paymentMethod,
+    isCollected,
+    search,
+    sortField,
+    sortOrder,
+    pageNum,
+    limitNum,
+    exportAll,
+  } = params;
+  const key = JSON.stringify([
+    companyStr,
+    month || "",
+    fromDate || "",
+    toDate || "",
+    paymentMethod || "",
+    isCollected || "",
+    search || "",
+    sortField,
+    sortOrder,
+    exportAll ? 1 : pageNum,
+    exportAll ? 0 : limitNum,
+    exportAll,
+  ]);
+  const cachedPayload = raw.queryCache.get(key);
+  if (cachedPayload) return cachedPayload;
+
+  const isGlobalUnfiltered =
+    !companyStr && !month && !fromDate && !toDate && !paymentMethod && !isCollected && !search;
+
+  let filtered;
+  if (isGlobalUnfiltered) {
+    filtered = raw.bookingPayments;
+  } else {
+    const monthSet = month ? getMonthBookingIdSetFromRaw(month, raw) : null;
+    let fromMs = null;
+    let toMsVal = null;
+    if (fromDate) {
+      const d = new Date(fromDate);
+      if (!isNaN(d)) fromMs = d.getTime();
+    }
+    if (toDate) {
+      const d = new Date(toDate);
+      if (!isNaN(d)) {
+        d.setUTCHours(23, 59, 59, 999);
+        toMsVal = d.getTime();
+      }
+    }
+    const rx = search ? new RegExp(escapeRegex(search), "i") : null;
+    filtered = raw.bookingPayments.filter((p) => {
+      if (companyStr && String(p.company || "") !== companyStr) return false;
+      if (monthSet) {
+        const bid = p.bookingId ? String(p.bookingId) : null;
+        if (!bid || !monthSet.has(bid)) return false;
+      }
+      if (fromMs !== null || toMsVal !== null) {
+        const t = safeTimeMs(p.createdAt);
+        if (t === null) return false;
+        if (fromMs !== null && t < fromMs) return false;
+        if (toMsVal !== null && t > toMsVal) return false;
+      }
+      if (paymentMethod && p.paymentMethod !== paymentMethod) return false;
+      if (isCollected === "true" && !p.isCollected) return false;
+      if (isCollected === "false" && p.isCollected) return false;
+      if (rx) {
+        if (
+          !rx.test(p.customer?.fullName || "") &&
+          !rx.test(p.customer?.mobileNumber || "") &&
+          !rx.test(p.vehicle?.vehicleNumber || "") &&
+          !rx.test(p.vehicle?.vehicleName || "")
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }
+
+  const ordered =
+    sortField === "createdAt" && sortOrder === "desc"
+      ? filtered
+      : [...filtered].sort((a, b) => compareSortValues(a, b, sortField, sortOrder === "asc" ? 1 : -1));
+
+  const total = ordered.length;
+  const pagePayments = exportAll ? ordered : ordered.slice((pageNum - 1) * limitNum, pageNum * limitNum);
+
+  let ledgers;
+  let summary;
+  if (isGlobalUnfiltered) {
+    ledgers = raw.defaultLedgers;
+    summary = raw.defaultSummary;
+  } else {
+    const distinctIds = [...new Set(ordered.map((p) => (p.bookingId ? String(p.bookingId) : null)).filter(Boolean))];
+    ledgers = computeBookingLedgersFromRaw(distinctIds, companyStr, raw);
+    const agg = summarizePaymentsSlice(ordered);
+    summary = {
+      ...agg,
+      count: total,
+      pendingCount: total - agg.collectedCount,
+      ledger: summarizeLedgers(ledgers),
+      ledgerError: false,
+      ledgerErrorMessage: "",
+    };
+  }
+
+  const rows = pagePayments.map((p) => formatBookingSheetRow(p, ledgers, raw.userNameById));
+  const payload = {
+    success: true,
+    columns: ALL_BOOKING_PAYMENT_COLUMNS,
+    rows,
+    summary,
+    pagination: exportAll
+      ? { total, page: 1, limit: total, totalPages: 1 }
+      : { total, page: pageNum, limit: limitNum, totalPages: Math.ceil(total / limitNum) },
+  };
+  if (raw.queryCache.size >= BOOKING_PAYMENTS_MAX_QUERY_CACHE) {
+    raw.queryCache.delete(raw.queryCache.keys().next().value);
+  }
+  raw.queryCache.set(key, payload);
+  return payload;
+}
+
+let bookingPaymentsAutoRewarm = false;
+let bookingPaymentsRewarmTimer = null;
+onInvalidate((topics) => {
+  if (!bookingPaymentsAutoRewarm) return;
+  if (topics && !topics.some((t) => BOOKING_PAYMENTS_TOPICS.includes(t))) return;
+  clearTimeout(bookingPaymentsRewarmTimer);
+  bookingPaymentsRewarmTimer = setTimeout(() => {
+    warmBookingPaymentsLedger().catch(() => {});
+  }, 250);
+  bookingPaymentsRewarmTimer.unref?.();
+});
+
+let fleetAutoRewarm = false;
+const fleetRewarmTimers = new Map();
+function scheduleFleetWarm(key, topics, fn) {
+  if (!fleetAutoRewarm) return;
+  if (topics && !topics.some((t) => key.topics.includes(t))) return;
+  clearTimeout(fleetRewarmTimers.get(key.id));
+  const timer = setTimeout(() => {
+    fn().catch(() => {});
+  }, 250);
+  timer.unref?.();
+  fleetRewarmTimers.set(key.id, timer);
+}
+const FLEET_WARM_TARGETS = [
+  { id: "import", topics: FLEET_IMPORT_TOPICS, run: () => cachedValue(FLEET_IMPORT_CACHE_KEY, computeVehiclesForImportPayload, { maxAgeMs: 5 * 60_000, topics: FLEET_IMPORT_TOPICS }) },
+  { id: "maint", topics: FLEET_MAINT_TOPICS, run: () => cachedValue(FLEET_MAINT_CACHE_KEY, computeTimelineMaintenancesPayload, { maxAgeMs: 60_000, topics: FLEET_MAINT_TOPICS }) },
+  { id: "liveHome", topics: FLEET_LIVE_HOME_TOPICS, run: () => cachedValue(FLEET_LIVE_HOME_CACHE_KEY, computeLiveHomeTimelinePayload, { maxAgeMs: 30_000, topics: FLEET_LIVE_HOME_TOPICS }) },
+  {
+    id: "stats",
+    topics: FLEET_STATS_TOPICS,
+    run: () => new Promise((resolve, reject) => {
+      const res = {
+        statusCode: 200,
+        status(c) { this.statusCode = c; return this; },
+        json(body) { resolve(body); return this; },
+      };
+      getDashboardStats({ query: {} }, res).catch(reject);
+    }),
+  },
+  {
+    id: "vehicleRevenue",
+    topics: ["vehicles", "payments", "bookings", "handovers", "returns", "maintenances"],
+    run: () => new Promise((resolve, reject) => {
+      const now = new Date();
+      const istToday = new Date(now.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
+      const [y, m] = istToday.split("-").map(Number);
+      const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      const from = `${istToday.slice(0, 7)}-01`;
+      const to = `${istToday.slice(0, 7)}-${String(lastDay).padStart(2, "0")}`;
+      const res = {
+        statusCode: 200,
+        status(c) { this.statusCode = c; return this; },
+        json(body) { resolve(body); return this; },
+      };
+      getVehicleRevenue({ query: { from, to } }, res).catch(reject);
+    }),
+  },
+];
+onInvalidate((topics) => {
+  if (!fleetAutoRewarm) return;
+  for (const target of FLEET_WARM_TARGETS) scheduleFleetWarm(target, topics, target.run);
+});
+
+export async function warmFleetDashboardCaches({ autoRewarm = false } = {}) {
+  if (autoRewarm) fleetAutoRewarm = true;
+  if (process.env.DASHBOARD_CACHE === "off" || !isChangeStreamActive()) return null;
+  return Promise.allSettled(FLEET_WARM_TARGETS.map((target) => target.run()));
+}
+
+export async function warmBookingPaymentsLedger({ autoRewarm = false } = {}) {
+  if (autoRewarm) bookingPaymentsAutoRewarm = true;
+  if (process.env.DASHBOARD_CACHE === "off" || !isChangeStreamActive()) return null;
+  return cachedValue(BOOKING_PAYMENTS_RAW_KEY, buildBookingPaymentsRawSnapshot, {
+    maxAgeMs: BOOKING_PAYMENTS_CACHE_MAX_AGE_MS,
+    topics: BOOKING_PAYMENTS_TOPICS,
+  });
+}
+
+// ============================================================
 // CONTROLLER
 // ============================================================
 export const getBookingPayments = async (req, res) => {
@@ -3387,6 +4515,54 @@ export const getBookingPayments = async (req, res) => {
           .json({ success: false, message: "Invalid company id" });
       }
       filter.company = new mongoose.Types.ObjectId(company);
+    }
+
+    const companyStr = company ? String(new mongoose.Types.ObjectId(company)) : "";
+    const normalizedMethod =
+      paymentMethod && ["cash", "phonepe", "razorpay", "mixed"].includes(paymentMethod)
+        ? paymentMethod
+        : "";
+    const normalizedCollected =
+      isCollected === "true" || isCollected === "false" ? isCollected : "";
+    const normalizedSearch = search?.trim() || "";
+    const sortField = SORTABLE_FIELDS.includes(sortBy) ? sortBy : "createdAt";
+    const normalizedSortOrder = sortOrder === "asc" ? "asc" : "desc";
+    const exportAll = all === "true";
+    const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+    const limitNum = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 500);
+
+    // Sub-millisecond in-memory snapshot path when change stream keeps caches exact.
+    if (process.env.DASHBOARD_CACHE !== "off" && isChangeStreamActive()) {
+      const monthValid = !month || /^\d{4}-(0[1-9]|1[0-2])$/.test(month);
+      if (!monthValid) {
+        return res
+          .status(400)
+          .json({ success: false, message: "month must be YYYY-MM" });
+      }
+      const rawSnapshot = await cachedValue(
+        BOOKING_PAYMENTS_RAW_KEY,
+        buildBookingPaymentsRawSnapshot,
+        {
+          maxAgeMs: BOOKING_PAYMENTS_CACHE_MAX_AGE_MS,
+          topics: BOOKING_PAYMENTS_TOPICS,
+        },
+      );
+      return res.status(200).json(
+        queryBookingPaymentsFromSnapshot(rawSnapshot, {
+          companyStr,
+          month: month || "",
+          fromDate: fromDate || "",
+          toDate: toDate || "",
+          paymentMethod: normalizedMethod,
+          isCollected: normalizedCollected,
+          search: normalizedSearch,
+          sortField,
+          sortOrder: normalizedSortOrder,
+          pageNum,
+          limitNum,
+          exportAll,
+        }),
+      );
     }
 
     const and = [];
@@ -3521,12 +4697,7 @@ export const getBookingPayments = async (req, res) => {
     if (and.length) filter.$and = and;
 
     // ---------- Sorting & pagination ----------
-    const sortField = SORTABLE_FIELDS.includes(sortBy) ? sortBy : "createdAt";
     const sort = { [sortField]: sortOrder === "asc" ? 1 : -1, _id: -1 };
-
-    const exportAll = all === "true";
-    const pageNum = Math.max(parseInt(page, 10) || 1, 1);
-    const limitNum = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 500);
 
     // Full export ("All"): every row, read as parallel parts and put back in
     // the same order (the sort ends with _id, so the order is exact).
@@ -3556,7 +4727,10 @@ export const getBookingPayments = async (req, res) => {
           createHash("sha1").update(filteredBookingIds.filter(Boolean).map(String).sort().join(",")).digest("hex");
         const ledgers = await cachedValue(ledgerKey,
           () => buildBookingLedgers(filteredBookingIds, filter.company),
-          { maxAgeMs: 5 * 60_000 });
+          {
+            maxAgeMs: 5 * 60_000,
+            topics: ["bookings", "handovers", "returns", "vehicles", "payments", "refunds"],
+          });
         return { ledgers, ledgerError: false, ledgerErrorMessage: "" };
       } catch (err) {
         console.error("getBookingPayments ledger error:", err);

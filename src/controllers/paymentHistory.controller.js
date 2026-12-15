@@ -4,6 +4,8 @@ import User from "../models/user.model.js";
 import ApiError from "../utils/ApiError.js";
 import { packedBatches } from "../utils/packedRead.js";
 import { readAbort } from "../utils/readAbort.js";
+import { cachedValue } from "../realtime/responseCache.js";
+import { isChangeStreamActive } from "../realtime/changeFeed.js";
 import { toDayKey, addDayKeys, isValidDayKey, dayStartIST, dayEndIST } from "../utils/revenue.utils.js";
 
 const AMOUNT_EPSILON = 0.01;
@@ -77,6 +79,69 @@ const parseCashQuery = (query = {}) => {
 const cashScope = (req) => process.env.PAYMENTS_SCOPE_BY_COMPANY === "true"
   ? { company: req.user.company || req.user.createdBy || req.user._id }
   : {};
+const cashScopeKey = (req) => process.env.PAYMENTS_SCOPE_BY_COMPANY === "true"
+  ? String(req?.user?.company || req?.user?.createdBy || req?.user?._id || "")
+  : "global";
+const cashLedgerTopics = () =>
+  process.env.PAYMENTS_SCOPE_BY_COMPANY === "true"
+    ? ["payments", "users", "bookings"]
+    : ["payments", "users"];
+
+async function buildCashLedger(scopeMatch = {}) {
+  const baseQuery = {
+    ...scopeMatch,
+    type: { $ne: "refund" },
+    $or: [
+      { paymentMethod: "cash" },
+      { paymentMethod: "mixed", "paymentBreakdown.cash": { $gt: 0 } },
+    ],
+  };
+  const payments = await PaymentHistory.find(baseQuery)
+    .select(CASH_COLLECTION_FIELDS)
+    .lean();
+  const entries = payments.map(computePaymentFields);
+  const creatorIds = [
+    ...new Set(
+      entries
+        .map((payment) => payment.createdBy)
+        .filter((id) => mongoose.isObjectIdOrHexString(id))
+        .map(String),
+    ),
+  ];
+  const creators = creatorIds.length
+    ? await User.find({ _id: { $in: creatorIds } })
+        .select("name fullName username")
+        .lean()
+    : [];
+  const creatorsById = new Map(creators.map((c) => [String(c._id), c]));
+  const byDateType = Object.fromEntries(
+    ["payment", "created", "collected"].map((dt) => [
+      dt,
+      [...entries].sort(
+        (a, b) =>
+          (cashDateValue(b, dt) ? new Date(cashDateValue(b, dt)).getTime() : -Infinity) -
+          (cashDateValue(a, dt) ? new Date(cashDateValue(a, dt)).getTime() : -Infinity) ||
+          String(b._id).localeCompare(String(a._id)),
+      ),
+    ]),
+  );
+  return { entries, byDateType, creatorsById };
+}
+
+export async function warmCashLedger() {
+  if (
+    process.env.DASHBOARD_CACHE === "off" ||
+    process.env.PAYMENTS_SCOPE_BY_COMPANY === "true" ||
+    !isChangeStreamActive()
+  ) {
+    return null;
+  }
+  return cachedValue(
+    `cash-ledger-v1:global`,
+    () => buildCashLedger({}),
+    { maxAgeMs: 10 * 60_000, topics: cashLedgerTopics() },
+  );
+}
 
 const computePaymentFields = (payment) => {
   const method = String(payment.paymentMethod || "").toLowerCase();
@@ -216,7 +281,7 @@ const startOfToday = () => dayStartIST(toDayKey(new Date()));
 
 const endOfToday = () => dayEndIST(toDayKey(new Date()));
 
-async function readCashCollectionSummary(req, parsed, query) {
+async function readCashCollectionSummary(req, parsed, query, cachedLedger = null) {
   const { tab, search, month, date, dateType, limit, status } = parsed;
   const todayStart = startOfToday();
   const todayEnd = endOfToday();
@@ -234,15 +299,17 @@ async function readCashCollectionSummary(req, parsed, query) {
   const selectedSummary = createCashSummaryAccumulator();
   const groups = new Map();
   let partialCount = 0;
-  const cursor = packedBatches(PaymentHistory, query, {
-    select: CASH_SUMMARY_FIELDS + (normalizedSearch ? " customer.fullName customer.mobileNumber vehicle.vehicleName vehicle.vehicleNumber" : ""),
-    batchSize: COLLECTION_READ_BATCH_SIZE,
-    signal: req.signal,
-  });
+  const batches = cachedLedger
+    ? [cachedLedger.entries]
+    : packedBatches(PaymentHistory, query, {
+        select: CASH_SUMMARY_FIELDS + (normalizedSearch ? " customer.fullName customer.mobileNumber vehicle.vehicleName vehicle.vehicleNumber" : ""),
+        batchSize: COLLECTION_READ_BATCH_SIZE,
+        signal: req.signal,
+      });
 
-  for await (const batch of cursor) {
+  for await (const batch of batches) {
    for (const rawPayment of batch) {
-    const payment = computePaymentFields(rawPayment);
+    const payment = cachedLedger ? rawPayment : computePaymentFields(rawPayment);
     if (
       (month && !cashDateDay(payment, dateType)?.startsWith(`${month}-`)) ||
       (date && cashDateDay(payment, dateType) !== date) ||
@@ -650,7 +717,16 @@ export const getPaymentHistory = async (req, res, next) => {
 async function readCashCollectionView(req) {
     const parsed = parseCashQuery(req.query);
     const { tab, search, month, date, dateType, requestedPage, limit, status } = parsed;
-    if (parsed.section === "page") return readCashCollectionPage(req, parsed);
+    let cachedLedger = null;
+    if (process.env.DASHBOARD_CACHE !== "off" && isChangeStreamActive()) {
+      cachedLedger = await cachedValue(
+        `cash-ledger-v1:${cashScopeKey(req)}`,
+        () => buildCashLedger(cashScope(req)),
+        { maxAgeMs: 10 * 60_000, topics: cashLedgerTopics() },
+      );
+      if (req.signal?.aborted) throw req.signal.reason || new DOMException("Aborted", "AbortError");
+    }
+    if (parsed.section === "page") return readCashCollectionPage(req, parsed, cachedLedger);
 
     const dateRange = date
       ? { $gte: dayStartIST(date), $lte: dayEndIST(date) }
@@ -671,12 +747,13 @@ async function readCashCollectionView(req) {
       ...(dateMatch ? { $and: [dateMatch] } : {}),
     };
     if (parsed.section === "summary")
-        return readCashCollectionSummary(req, parsed, paymentQuery);
-    const payments = await PaymentHistory.find(paymentQuery)
-        .select(CASH_COLLECTION_FIELDS)
-        .setOptions({ signal: req.signal }).lean();
-
-    const computed = payments.map(computePaymentFields);
+        return readCashCollectionSummary(req, parsed, paymentQuery, cachedLedger);
+    const computed = cachedLedger
+      ? cachedLedger.entries
+      : (await PaymentHistory.find(paymentQuery)
+          .select(CASH_COLLECTION_FIELDS)
+          .setOptions({ signal: req.signal }).lean()).map(computePaymentFields);
+    req._cashLedgerCreators = cachedLedger?.creatorsById || null;
 
     const todayStart = startOfToday();
     const todayEnd = endOfToday();
@@ -805,13 +882,13 @@ async function readCashCollectionView(req) {
           .map(String),
       ),
     ];
-    const creators = creatorIds.length
-      ? await User.find({ _id: { $in: creatorIds } })
-          .select("name fullName username")
-          .setOptions({ signal: req.signal }).lean()
-      : [];
-    const creatorsById = new Map(
-      creators.map((creator) => [String(creator._id), creator]),
+    const creatorsById = req._cashLedgerCreators || new Map(
+      (creatorIds.length
+        ? await User.find({ _id: { $in: creatorIds } })
+            .select("name fullName username")
+            .setOptions({ signal: req.signal }).lean()
+        : []
+      ).map((creator) => [String(creator._id), creator]),
     );
     const visiblePayments = paginatedPayments.map((payment) => ({
       ...payment,
@@ -856,28 +933,10 @@ async function readCashCollectionView(req) {
     return result;
 }
 
-async function readCashCollectionPage(req, filter) {
+async function readCashCollectionPage(req, filter, cachedLedger = null) {
   const { tab, search, month, date, dateType, requestedPage, limit, status } = filter;
   const today = toDayKey(startOfToday());
   const yesterday = addDayKeys(today, -1);
-  const effectiveDay = tab === "today" ? today : tab === "yesterday" ? yesterday : "";
-  const dateRange = date
-    ? { $gte: dayStartIST(date), $lte: dayEndIST(date) }
-    : month
-      ? { $gte: dayStartIST(`${month}-01`), $lt: dayStartIST(monthStart(month)) }
-      : effectiveDay
-        ? { $gte: dayStartIST(effectiveDay), $lte: dayEndIST(effectiveDay) }
-        : null;
-  const dateMatch = cashDateMatch(dateType, dateRange);
-  const match = {
-    ...cashScope(req),
-    type: { $ne: "refund" },
-    $or: [
-      { paymentMethod: "cash" },
-      { paymentMethod: "mixed", "paymentBreakdown.cash": { $gt: 0 } },
-    ],
-    ...(dateMatch ? { $and: [dateMatch] } : {}),
-  };
   const query = search.trim().toLowerCase();
   const normalizedQuery = query.replace(/[,\s₹]/g, "");
   const currencyQuery = /[₹,]/.test(query) && /^[₹,\d\s.]+$/.test(query);
@@ -886,96 +945,120 @@ async function readCashCollectionPage(req, filter) {
   const rows = [];
   const tailRows = [];
   let total = 0;
-  const sortField = dateType === "created"
-    ? "createdAt"
-    : dateType === "collected"
-      ? "cashCollectedDate"
-      : "effectivePaymentDate";
-  const cursor = PaymentHistory.aggregate([
-    { $match: match },
-    {
-      $set: {
-        effectivePaymentDate: {
-          $ifNull: ["$customPaymentDate", { $ifNull: ["$paymentDate", "$createdAt"] }],
+
+  let sourceIterable;
+  if (cachedLedger) {
+    sourceIterable = cachedLedger.byDateType[dateType] || cachedLedger.byDateType.payment;
+  } else {
+    const effectiveDay = tab === "today" ? today : tab === "yesterday" ? yesterday : "";
+    const dateRange = date
+      ? { $gte: dayStartIST(date), $lte: dayEndIST(date) }
+      : month
+        ? { $gte: dayStartIST(`${month}-01`), $lt: dayStartIST(monthStart(month)) }
+        : effectiveDay
+          ? { $gte: dayStartIST(effectiveDay), $lte: dayEndIST(effectiveDay) }
+          : null;
+    const dateMatch = cashDateMatch(dateType, dateRange);
+    const match = {
+      ...cashScope(req),
+      type: { $ne: "refund" },
+      $or: [
+        { paymentMethod: "cash" },
+        { paymentMethod: "mixed", "paymentBreakdown.cash": { $gt: 0 } },
+      ],
+      ...(dateMatch ? { $and: [dateMatch] } : {}),
+    };
+    const sortField = dateType === "created"
+      ? "createdAt"
+      : dateType === "collected"
+        ? "cashCollectedDate"
+        : "effectivePaymentDate";
+    sourceIterable = PaymentHistory.aggregate([
+      { $match: match },
+      {
+        $set: {
+          effectivePaymentDate: {
+            $ifNull: ["$customPaymentDate", { $ifNull: ["$paymentDate", "$createdAt"] }],
+          },
         },
       },
-    },
-    {
-      $set: {
-        cashCollectedDate: {
-          $let: {
-            vars: {
-              cashEntries: {
-                $filter: {
-                  input: { $ifNull: ["$collectionHistory", []] },
-                  as: "entry",
-                  cond: { $eq: [{ $ifNull: ["$$entry.channel", "cash"] }, "cash"] },
+      {
+        $set: {
+          cashCollectedDate: {
+            $let: {
+              vars: {
+                cashEntries: {
+                  $filter: {
+                    input: { $ifNull: ["$collectionHistory", []] },
+                    as: "entry",
+                    cond: { $eq: [{ $ifNull: ["$$entry.channel", "cash"] }, "cash"] },
+                  },
                 },
               },
-            },
-            in: {
-              $ifNull: [
-                { $arrayElemAt: ["$$cashEntries.collectedAt", -1] },
-                { $cond: [{ $eq: ["$paymentMethod", "cash"] }, "$lastCollectedAt", null] },
-              ],
+              in: {
+                $ifNull: [
+                  { $arrayElemAt: ["$$cashEntries.collectedAt", -1] },
+                  { $cond: [{ $eq: ["$paymentMethod", "cash"] }, "$lastCollectedAt", null] },
+                ],
+              },
             },
           },
         },
       },
-    },
-    { $sort: { [sortField]: -1, _id: -1 } },
-    {
-      $project: {
-        bookingId: 1,
-        customer: {
-          fullName: "$customer.fullName",
-          mobileNumber: "$customer.mobileNumber",
-        },
-        vehicle: {
-          vehicleName: "$vehicle.vehicleName",
-          vehicleNumber: "$vehicle.vehicleNumber",
-        },
-        booking: {
-          fromDate: "$booking.fromDate",
-          toDate: "$booking.toDate",
-          bookingAmount: "$booking.bookingAmount",
-        },
-        amount: 1,
-        paymentMethod: 1,
-        paymentBreakdown: 1,
-        type: 1,
-        note: 1,
-        createdBy: 1,
-        createdAt: 1,
-        paymentDate: 1,
-        customPaymentDate: 1,
-        paymentTime: 1,
-        collectedAmount: 1,
-        isCollected: 1,
-        collectionHistory: {
-          $map: {
-            input: { $ifNull: ["$collectionHistory", []] },
-            as: "entry",
-            in: {
-              _id: "$$entry._id",
-              channel: "$$entry.channel",
-              collectedAt: "$$entry.collectedAt",
-              amount: "$$entry.amount",
-              collectedByName: "$$entry.collectedByName",
-              note: "$$entry.note",
+      { $sort: { [sortField]: -1, _id: -1 } },
+      {
+        $project: {
+          bookingId: 1,
+          customer: {
+            fullName: "$customer.fullName",
+            mobileNumber: "$customer.mobileNumber",
+          },
+          vehicle: {
+            vehicleName: "$vehicle.vehicleName",
+            vehicleNumber: "$vehicle.vehicleNumber",
+          },
+          booking: {
+            fromDate: "$booking.fromDate",
+            toDate: "$booking.toDate",
+            bookingAmount: "$booking.bookingAmount",
+          },
+          amount: 1,
+          paymentMethod: 1,
+          paymentBreakdown: 1,
+          type: 1,
+          note: 1,
+          createdBy: 1,
+          createdAt: 1,
+          paymentDate: 1,
+          customPaymentDate: 1,
+          paymentTime: 1,
+          collectedAmount: 1,
+          isCollected: 1,
+          collectionHistory: {
+            $map: {
+              input: { $ifNull: ["$collectionHistory", []] },
+              as: "entry",
+              in: {
+                _id: "$$entry._id",
+                channel: "$$entry.channel",
+                collectedAt: "$$entry.collectedAt",
+                amount: "$$entry.amount",
+                collectedByName: "$$entry.collectedByName",
+                note: "$$entry.note",
+              },
             },
           },
+          lastCollectedAt: 1,
+          lastCollectedByName: 1,
         },
-        lastCollectedAt: 1,
-        lastCollectedByName: 1,
       },
-    },
-  ])
-    .option({ signal: req.signal }).allowDiskUse(true)
-    .cursor({ batchSize: COLLECTION_READ_BATCH_SIZE });
+    ])
+      .option({ signal: req.signal }).allowDiskUse(true)
+      .cursor({ batchSize: COLLECTION_READ_BATCH_SIZE });
+  }
 
-  for await (const raw of cursor) {
-    const payment = computePaymentFields(raw);
+  for await (const raw of sourceIterable) {
+    const payment = cachedLedger ? raw : computePaymentFields(raw);
     if (
       (month && !cashDateDay(payment, dateType)?.startsWith(`${month}-`)) ||
       (date && cashDateDay(payment, dateType) !== date) ||
@@ -1033,10 +1116,12 @@ async function readCashCollectionPage(req, filter) {
         .map(String),
     ),
   ];
-  const creators = creatorIds.length
-    ? await User.find({ _id: { $in: creatorIds } }).select("name fullName username").setOptions({ signal: req.signal }).lean()
-    : [];
-  const creatorsById = new Map(creators.map((creator) => [String(creator._id), creator]));
+  const creatorsById = cachedLedger?.creatorsById || new Map(
+    (creatorIds.length
+      ? await User.find({ _id: { $in: creatorIds } }).select("name fullName username").setOptions({ signal: req.signal }).lean()
+      : []
+    ).map((creator) => [String(creator._id), creator]),
+  );
   const data = paginated.map((payment) => ({
     ...payment,
     createdBy: creatorsById.get(String(payment.createdBy)) || null,

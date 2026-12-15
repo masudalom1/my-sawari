@@ -4,41 +4,38 @@ export const getAllCustomers = async (req, res) => {
   try {
     const handovers = await Handover.find({
       isDeleted: false,
-    }).sort({ createdAt: -1 });
+      "customer.mobileNumber": { $type: "string", $ne: "" },
+    })
+      .select(
+        "_id customer.mobileNumber customer.fullName customer.email customer.occupation " +
+          "identity.aadhaarNumber identity.drivingLicenseNumber " +
+          "handoverStatus images.customerPhoto createdAt",
+      )
+      .sort({ createdAt: -1 })
+      .lean();
 
     const customerMap = new Map();
 
     handovers.forEach((handover) => {
       const phone = handover.customer?.mobileNumber;
 
-      if (!phone) return;
+      if (!phone || customerMap.has(phone)) return;
 
-      const existing = customerMap.get(phone);
-
-      if (
-        !existing ||
-        new Date(handover.createdAt) > new Date(existing.createdAt)
-      ) {
-        customerMap.set(phone, {
-          id: handover._id,
-          name: handover.customer?.fullName || "-",
-          phone: handover.customer?.mobileNumber || "-",
-          email: handover.customer?.email || "-",
-          idNo:
-            handover.identity?.aadhaarNumber ||
-            handover.identity?.drivingLicenseNumber ||
-            "-",
-          profession: handover.customer?.occupation || "-",
-          status:
-            handover.handoverStatus === "active"
-              ? "Active"
-              : "Inactive",
-          avatar:
-            handover.images?.customerPhoto ||
-            "https://via.placeholder.com/100",
-          createdAt: handover.createdAt,
-        });
-      }
+      customerMap.set(phone, {
+        id: handover._id,
+        name: handover.customer?.fullName || "-",
+        phone: handover.customer?.mobileNumber || "-",
+        email: handover.customer?.email || "-",
+        idNo:
+          handover.identity?.aadhaarNumber ||
+          handover.identity?.drivingLicenseNumber ||
+          "-",
+        profession: handover.customer?.occupation || "-",
+        status: handover.handoverStatus === "active" ? "Active" : "Inactive",
+        avatar:
+          handover.images?.customerPhoto || "https://via.placeholder.com/100",
+        createdAt: handover.createdAt,
+      });
     });
 
     const customers = Array.from(customerMap.values());

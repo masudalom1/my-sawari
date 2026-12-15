@@ -2,6 +2,7 @@ import express from "express";
 import protect from "../middlewares/auth.middleware.js";
 import requirePermission from "../middlewares/requirePermission.middleware.js";
 import { PERMISSIONS } from "../config/rbacPermissions.js";
+import { cacheResponse } from "../realtime/responseCache.js";
 import { refundAttachmentUpload } from "../middlewares/upload.middleware.js";
 import {
   approveRefundRequest,
@@ -20,6 +21,10 @@ const router = express.Router();
 // This internal finance permission grants refund reads across companies,
 // including unattributed historical records. Write guards remain below.
 router.use(protect, requirePermission(PERMISSIONS.refundRequests.view));
+const refundReadCache = cacheResponse({
+  maxAgeMs: 15_000,
+  topics: ["refunds", "bookings", "handovers", "returns", "payments", "users", "permissions"],
+});
 router.use((_req, res, next) => { res.set("Cache-Control", "private, no-store"); next(); });
 
 router.post("/attachments", requirePermission(PERMISSIONS.dashboard.edit),
@@ -31,6 +36,7 @@ router.get(
   "/",
   protect,
   requirePermission(PERMISSIONS.refundRequests.view),
+  refundReadCache,
   getRefundRequests,
 );
 router.get(
