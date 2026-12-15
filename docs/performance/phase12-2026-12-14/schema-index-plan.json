@@ -1,0 +1,2149 @@
+{
+  "capturedAt": "2026-12-13T20:33:01.398Z",
+  "mode": "offline_source_plan",
+  "autoIndex": false,
+  "appliesIndexes": false,
+  "models": [
+    {
+      "model": "ApiActivityLog",
+      "collection": "apiactivitylogs",
+      "declaredIndexes": 0
+    },
+    {
+      "model": "Booking",
+      "collection": "bookings",
+      "declaredIndexes": 16
+    },
+    {
+      "model": "CashHandover",
+      "collection": "cashhandovers",
+      "declaredIndexes": 5
+    },
+    {
+      "model": "Customer",
+      "collection": "customers",
+      "declaredIndexes": 0
+    },
+    {
+      "model": "CustomerActivity",
+      "collection": "customer_activity",
+      "declaredIndexes": 0
+    },
+    {
+      "model": "Expense",
+      "collection": "expenses",
+      "declaredIndexes": 14
+    },
+    {
+      "model": "ExpenseCategory",
+      "collection": "expensecategories",
+      "declaredIndexes": 4
+    },
+    {
+      "model": "ExpenseCounter",
+      "collection": "expensecounters",
+      "declaredIndexes": 0
+    },
+    {
+      "model": "ExtendBooking",
+      "collection": "extend_booking",
+      "declaredIndexes": 1
+    },
+    {
+      "model": "Handover",
+      "collection": "handovers",
+      "declaredIndexes": 3
+    },
+    {
+      "model": "Lead",
+      "collection": "leads",
+      "declaredIndexes": 33
+    },
+    {
+      "model": "LeadActivity",
+      "collection": "leadactivities",
+      "declaredIndexes": 3
+    },
+    {
+      "model": "LeadHistory",
+      "collection": "leadhistories",
+      "declaredIndexes": 3
+    },
+    {
+      "model": "Maintenance",
+      "collection": "maintenances",
+      "declaredIndexes": 6
+    },
+    {
+      "model": "Membership",
+      "collection": "memberships",
+      "declaredIndexes": 4
+    },
+    {
+      "model": "PaymentHistory",
+      "collection": "paymenthistories",
+      "declaredIndexes": 16
+    },
+    {
+      "model": "QrTemplate",
+      "collection": "qrtemplates",
+      "declaredIndexes": 1
+    },
+    {
+      "model": "QRTemplate",
+      "collection": "qrtemplates",
+      "declaredIndexes": 2
+    },
+    {
+      "model": "RbacAuditLog",
+      "collection": "rbacauditlogs",
+      "declaredIndexes": 2
+    },
+    {
+      "model": "ReferralQR",
+      "collection": "referralqrs",
+      "declaredIndexes": 5
+    },
+    {
+      "model": "Refund",
+      "collection": "refunds",
+      "declaredIndexes": 5
+    },
+    {
+      "model": "RolePermission",
+      "collection": "rolepermissions",
+      "declaredIndexes": 1
+    },
+    {
+      "model": "ServiceTask",
+      "collection": "servicetasks",
+      "declaredIndexes": 3
+    },
+    {
+      "model": "User",
+      "collection": "users",
+      "declaredIndexes": 5
+    },
+    {
+      "model": "UserManagementLock",
+      "collection": "usermanagementlocks",
+      "declaredIndexes": 0
+    },
+    {
+      "model": "Vehicle",
+      "collection": "vehicles",
+      "declaredIndexes": 6
+    },
+    {
+      "model": "VehicleReturn",
+      "collection": "vehiclereturns",
+      "declaredIndexes": 9
+    },
+    {
+      "model": "Wallet",
+      "collection": "wallets",
+      "declaredIndexes": 1
+    },
+    {
+      "model": "WalletTransaction",
+      "collection": "wallettransactions",
+      "declaredIndexes": 7
+    }
+  ],
+  "sharedCollections": [
+    {
+      "collection": "qrtemplates",
+      "models": [
+        "QrTemplate",
+        "QRTemplate"
+      ]
+    }
+  ],
+  "schemaPlan": [
+    {
+      "collection": "bookings",
+      "key": {
+        "lead": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Booking"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "bookings",
+      "key": {
+        "company": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Booking"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "bookings",
+      "key": {
+        "bookingSource": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Booking"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "bookings",
+      "key": {
+        "bookingCode": 1
+      },
+      "options": {
+        "unique": true
+      },
+      "declaredBy": [
+        "Booking"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "bookings",
+      "key": {
+        "bookingId": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Booking"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "bookings",
+      "key": {
+        "status": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Booking"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "bookings",
+      "key": {
+        "isDeleted": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Booking"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "bookings",
+      "key": {
+        "company": 1,
+        "status": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Booking"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "bookings",
+      "key": {
+        "company": 1,
+        "lead": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Booking"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "bookings",
+      "key": {
+        "company": 1,
+        "vehicleId": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Booking"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "bookings",
+      "key": {
+        "company": 1,
+        "mobileNumber": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Booking"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "bookings",
+      "key": {
+        "company": 1,
+        "fromDate": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Booking"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "bookings",
+      "key": {
+        "company": 1,
+        "toDate": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Booking"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "bookings",
+      "key": {
+        "company": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "Booking"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "bookings",
+      "key": {
+        "company": 1,
+        "bookingSource": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "Booking"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "bookings",
+      "key": {
+        "company": 1,
+        "vehicleId": 1,
+        "status": 1,
+        "fromDate": 1,
+        "toDate": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Booking"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "cashhandovers",
+      "key": {
+        "company": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "CashHandover"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "cashhandovers",
+      "key": {
+        "collectorId": 1,
+        "seq": 1
+      },
+      "options": {
+        "unique": true
+      },
+      "declaredBy": [
+        "CashHandover"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "cashhandovers",
+      "key": {
+        "collectorId": 1,
+        "status": 1,
+        "handedOverAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "CashHandover"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "cashhandovers",
+      "key": {
+        "status": 1,
+        "handedOverAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "CashHandover"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "cashhandovers",
+      "key": {
+        "handedOverAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "CashHandover"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "expenses",
+      "key": {
+        "refNo": 1
+      },
+      "options": {
+        "unique": true
+      },
+      "declaredBy": [
+        "Expense"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "expenses",
+      "key": {
+        "requestedBy": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Expense"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "expenses",
+      "key": {
+        "category": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Expense"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "expenses",
+      "key": {
+        "mainCategory": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Expense"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "expenses",
+      "key": {
+        "expenseAt": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Expense"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "expenses",
+      "key": {
+        "payTo": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Expense"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "expenses",
+      "key": {
+        "source": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Expense"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "expenses",
+      "key": {
+        "status": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Expense"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "expenses",
+      "key": {
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "Expense"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "expenses",
+      "key": {
+        "requestedBy": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "Expense"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "expenses",
+      "key": {
+        "status": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "Expense"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "expenses",
+      "key": {
+        "mainCategory": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "Expense"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "expenses",
+      "key": {
+        "vehicle.id": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "Expense"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "expenses",
+      "key": {
+        "requestedBy": 1,
+        "clientRequestId": 1
+      },
+      "options": {
+        "unique": true,
+        "partialFilterExpression": {
+          "clientRequestId": {
+            "$type": "string"
+          }
+        }
+      },
+      "declaredBy": [
+        "Expense"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "expensecategories",
+      "key": {
+        "key": 1
+      },
+      "options": {
+        "unique": true
+      },
+      "declaredBy": [
+        "ExpenseCategory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "expensecategories",
+      "key": {
+        "kind": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "ExpenseCategory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "expensecategories",
+      "key": {
+        "mainCategory": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "ExpenseCategory"
+      ],
+      "action": "redundant_read_declaration",
+      "coveredByDeclaration": [
+        "ExpenseCategory"
+      ],
+      "coveredByKey": {
+        "mainCategory": 1,
+        "labelNormalized": 1
+      }
+    },
+    {
+      "collection": "expensecategories",
+      "key": {
+        "mainCategory": 1,
+        "labelNormalized": 1
+      },
+      "options": {
+        "unique": true
+      },
+      "declaredBy": [
+        "ExpenseCategory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "extend_booking",
+      "key": {
+        "bookingId": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "ExtendBooking"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "handovers",
+      "key": {
+        "company": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Handover"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "handovers",
+      "key": {
+        "bookingId": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Handover"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "handovers",
+      "key": {
+        "bookingStatus": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Handover"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "leadId": 1
+      },
+      "options": {
+        "unique": true
+      },
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "customerName": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "mobileNumber": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "isCustomerInterestLead": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "priority": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "leadOwner": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "status": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "nextFollowupDate": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "isBookingCreated": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "isDeleted": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "customerName": "text",
+        "mobileNumber": "text",
+        "conversationSummary": "text",
+        "detailedConversation": "text",
+        "remarksFeedback": "text"
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "status": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "priority": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "leadOwner": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "source": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "createdBy": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "leadDate": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "nextFollowupDate": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "lastFollowupDate": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "isDeleted": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "mobileNumber": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "customerName": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "vehicleType": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "whatsappSent": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "quotationSent": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "mondayLead": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "longBookingLead": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "bookingConfirmedAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "fromDate": 1,
+        "toDate": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "updatedAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leads",
+      "key": {
+        "company": 1,
+        "customerId": 1
+      },
+      "options": {
+        "unique": true,
+        "partialFilterExpression": {
+          "isCustomerInterestLead": true,
+          "customerId": {
+            "$type": "objectId"
+          },
+          "isDeleted": false
+        },
+        "name": "unique_customer_interest_lead"
+      },
+      "declaredBy": [
+        "Lead"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leadactivities",
+      "key": {
+        "lead": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "LeadActivity"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leadactivities",
+      "key": {
+        "company": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "LeadActivity"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leadactivities",
+      "key": {
+        "lead": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "LeadActivity"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leadhistories",
+      "key": {
+        "lead": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "LeadHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leadhistories",
+      "key": {
+        "company": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "LeadHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "leadhistories",
+      "key": {
+        "lead": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "LeadHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "maintenances",
+      "key": {
+        "vehicle": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Maintenance"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "maintenances",
+      "key": {
+        "startDate": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Maintenance"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "maintenances",
+      "key": {
+        "endDate": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Maintenance"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "maintenances",
+      "key": {
+        "isDeleted": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Maintenance"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "maintenances",
+      "key": {
+        "vehicle": 1,
+        "startDate": 1,
+        "endDate": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Maintenance"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "maintenances",
+      "key": {
+        "vehicle": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "Maintenance"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "memberships",
+      "key": {
+        "membershipId": 1
+      },
+      "options": {
+        "unique": true
+      },
+      "declaredBy": [
+        "Membership"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "memberships",
+      "key": {
+        "customerId": 1
+      },
+      "options": {
+        "unique": true
+      },
+      "declaredBy": [
+        "Membership"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "memberships",
+      "key": {
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "Membership"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "memberships",
+      "key": {
+        "expiresAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "Membership"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "key": {
+        "company": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "PaymentHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "key": {
+        "handoverId": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "PaymentHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "key": {
+        "isCollected": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "PaymentHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "key": {
+        "isPhonePeCollected": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "PaymentHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "key": {
+        "paymentMethod": 1,
+        "isCollected": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "PaymentHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "key": {
+        "paymentMethod": 1,
+        "isCollected": 1,
+        "lastCollectedAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "PaymentHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "key": {
+        "paymentMethod": 1,
+        "isPhonePeCollected": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "PaymentHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "key": {
+        "paymentMethod": 1,
+        "isPhonePeCollected": 1,
+        "lastCollectedAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "PaymentHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "key": {
+        "paymentMethod": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "PaymentHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "key": {
+        "paymentMethod": 1,
+        "lastCollectedAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "PaymentHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "key": {
+        "type": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "PaymentHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "key": {
+        "createdAt": -1,
+        "_id": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "PaymentHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "key": {
+        "bookingId": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "PaymentHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "key": {
+        "refundRequestId": 1
+      },
+      "options": {
+        "unique": true,
+        "partialFilterExpression": {
+          "refundRequestId": {
+            "$type": "objectId"
+          }
+        }
+      },
+      "declaredBy": [
+        "PaymentHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "key": {
+        "paymentDate": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "PaymentHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "key": {
+        "customPaymentDate": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "PaymentHistory"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "qrtemplates",
+      "key": {
+        "isDefault": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "QrTemplate",
+        "QRTemplate"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "qrtemplates",
+      "key": {
+        "isActive": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "QRTemplate"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "rbacauditlogs",
+      "key": {
+        "businessName": 1,
+        "createdAt": -1,
+        "_id": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "RbacAuditLog"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "rbacauditlogs",
+      "key": {
+        "businessName": 1,
+        "targetType": 1,
+        "targetUser": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "RbacAuditLog"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "referralqrs",
+      "key": {
+        "token": 1
+      },
+      "options": {
+        "unique": true
+      },
+      "declaredBy": [
+        "ReferralQR"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "referralqrs",
+      "key": {
+        "batchName": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "ReferralQR"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "referralqrs",
+      "key": {
+        "status": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "ReferralQR"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "referralqrs",
+      "key": {
+        "partnerId": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "ReferralQR"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "referralqrs",
+      "key": {
+        "executiveId": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "ReferralQR"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "refunds",
+      "key": {
+        "company": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Refund"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "refunds",
+      "key": {
+        "status": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Refund"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "refunds",
+      "key": {
+        "requestKey": 1
+      },
+      "options": {
+        "unique": true,
+        "partialFilterExpression": {
+          "requestKey": {
+            "$type": "string"
+          }
+        }
+      },
+      "declaredBy": [
+        "Refund"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "refunds",
+      "key": {
+        "bookingId": 1,
+        "status": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Refund"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "refunds",
+      "key": {
+        "company": 1,
+        "status": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "Refund"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "rolepermissions",
+      "key": {
+        "businessName": 1,
+        "role": 1
+      },
+      "options": {
+        "unique": true
+      },
+      "declaredBy": [
+        "RolePermission"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "servicetasks",
+      "key": {
+        "booking": 1,
+        "type": 1
+      },
+      "options": {
+        "unique": true
+      },
+      "declaredBy": [
+        "ServiceTask"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "servicetasks",
+      "key": {
+        "company": 1,
+        "status": 1,
+        "scheduledAt": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "ServiceTask"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "servicetasks",
+      "key": {
+        "assignedTo": 1,
+        "status": 1,
+        "scheduledAt": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "ServiceTask"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "users",
+      "key": {
+        "mobileNumber": 1
+      },
+      "options": {
+        "unique": true
+      },
+      "declaredBy": [
+        "User"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "users",
+      "key": {
+        "email": 1
+      },
+      "options": {
+        "unique": true
+      },
+      "declaredBy": [
+        "User"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "users",
+      "key": {
+        "email": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "User"
+      ],
+      "action": "redundant_read_declaration",
+      "coveredByDeclaration": [
+        "User"
+      ],
+      "coveredByKey": {
+        "email": 1
+      }
+    },
+    {
+      "collection": "users",
+      "key": {
+        "mobileNumber": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "User"
+      ],
+      "action": "redundant_read_declaration",
+      "coveredByDeclaration": [
+        "User"
+      ],
+      "coveredByKey": {
+        "mobileNumber": 1
+      }
+    },
+    {
+      "collection": "users",
+      "key": {
+        "role": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "User"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "vehicles",
+      "key": {
+        "company": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Vehicle"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "vehicles",
+      "key": {
+        "vehicleNumber": 1
+      },
+      "options": {
+        "unique": true
+      },
+      "declaredBy": [
+        "Vehicle"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "vehicles",
+      "key": {
+        "category": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Vehicle"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "vehicles",
+      "key": {
+        "status": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Vehicle"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "vehicles",
+      "key": {
+        "isDeleted": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Vehicle"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "vehicles",
+      "key": {
+        "company": 1,
+        "vehicleNumber": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "Vehicle"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "vehiclereturns",
+      "key": {
+        "company": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "VehicleReturn"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "vehiclereturns",
+      "key": {
+        "handover": 1
+      },
+      "options": {
+        "unique": true
+      },
+      "declaredBy": [
+        "VehicleReturn"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "vehiclereturns",
+      "key": {
+        "vehicle": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "VehicleReturn"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "vehiclereturns",
+      "key": {
+        "settlementDetails.status": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "VehicleReturn"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "vehiclereturns",
+      "key": {
+        "settlementDetails.finalBalance": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "VehicleReturn"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "vehiclereturns",
+      "key": {
+        "damageCostDetails.status": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "VehicleReturn"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "vehiclereturns",
+      "key": {
+        "company": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "VehicleReturn"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "vehiclereturns",
+      "key": {
+        "vehicle": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "VehicleReturn"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "vehiclereturns",
+      "key": {
+        "customerName": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "VehicleReturn"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "wallets",
+      "key": {
+        "user": 1
+      },
+      "options": {
+        "unique": true
+      },
+      "declaredBy": [
+        "Wallet"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "wallettransactions",
+      "key": {
+        "refNo": 1
+      },
+      "options": {
+        "unique": true,
+        "sparse": true
+      },
+      "declaredBy": [
+        "WalletTransaction"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "wallettransactions",
+      "key": {
+        "user": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "WalletTransaction"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "wallettransactions",
+      "key": {
+        "type": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "WalletTransaction"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "wallettransactions",
+      "key": {
+        "user": 1,
+        "createdAt": -1
+      },
+      "options": {},
+      "declaredBy": [
+        "WalletTransaction"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "wallettransactions",
+      "key": {
+        "createdAt": -1,
+        "type": 1
+      },
+      "options": {},
+      "declaredBy": [
+        "WalletTransaction"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "wallettransactions",
+      "key": {
+        "user": 1,
+        "clientRequestId": 1
+      },
+      "options": {
+        "unique": true,
+        "partialFilterExpression": {
+          "clientRequestId": {
+            "$type": "string"
+          }
+        }
+      },
+      "declaredBy": [
+        "WalletTransaction"
+      ],
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "wallettransactions",
+      "key": {
+        "expense.id": 1,
+        "type": 1
+      },
+      "options": {
+        "unique": true,
+        "partialFilterExpression": {
+          "expense.id": {
+            "$exists": true
+          }
+        }
+      },
+      "declaredBy": [
+        "WalletTransaction"
+      ],
+      "action": "inspect_live_metadata"
+    }
+  ],
+  "measuredReadPlan": [
+    {
+      "collection": "apiactivitylogs",
+      "name": "read_activity_created_id",
+      "key": {
+        "createdAt": -1,
+        "_id": -1
+      },
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "customers",
+      "name": "read_customer_mobile",
+      "key": {
+        "mobileNumber": 1
+      },
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "customers",
+      "name": "read_customer_created_id",
+      "key": {
+        "createdAt": -1,
+        "_id": -1
+      },
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "users",
+      "name": "read_user_business",
+      "key": {
+        "businessName": 1
+      },
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "rbacauditlogs",
+      "name": "read_audit_user_history",
+      "key": {
+        "targetType": 1,
+        "targetUser": 1
+      },
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "name": "read_revenue_company_date",
+      "key": {
+        "company": 1,
+        "createdAt": 1
+      },
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "paymenthistories",
+      "name": "read_revenue_payment_booking_date",
+      "key": {
+        "company": 1,
+        "bookingId": 1,
+        "createdAt": 1
+      },
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "handovers",
+      "name": "read_revenue_handover_booking_date",
+      "key": {
+        "company": 1,
+        "bookingId": 1,
+        "createdAt": -1
+      },
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "customer_activity",
+      "name": "read_activity_customer_date_id",
+      "key": {
+        "customerId": 1,
+        "createdAt": -1,
+        "_id": -1
+      },
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "customer_activity",
+      "name": "read_activity_mobile_date_id",
+      "key": {
+        "mobileNumber": 1,
+        "createdAt": -1,
+        "_id": -1
+      },
+      "action": "inspect_live_metadata"
+    },
+    {
+      "collection": "customer_activity",
+      "name": "read_activity_action_date",
+      "key": {
+        "action": 1,
+        "createdAt": -1
+      },
+      "action": "inspect_live_metadata"
+    }
+  ]
+}
