@@ -28,13 +28,23 @@ setTimeout(() => {
 }, 2500).unref();
 
 if (process.env.NODE_ENV !== "test") {
+  // Enable auto-rewarm synchronously so UPI warming begins as soon as the
+  // change stream comes online, then stagger heavy startup warmers so Atlas
+  // and server CPU are not saturated simultaneously at boot.
+  warmUpiLedger({ autoRewarm: true }).catch(() => {});
+  setTimeout(() => {
+    warmUpiLedger().catch(() => {});
+  }, 400).unref();
   setTimeout(() => {
     warmFleetDashboardCaches({ autoRewarm: true }).catch(() => {});
+  }, 800).unref();
+  setTimeout(() => {
     warmRevenueReportCache({ autoRewarm: true }).catch(() => {});
-    warmUpiLedger({ autoRewarm: true }).catch(() => {});
+  }, 1200).unref();
+  setTimeout(() => {
     warmCashLedger().catch(() => {});
     warmBookingPaymentsLedger({ autoRewarm: true }).catch(() => {});
-  }, 1500).unref();
+  }, 1600).unref();
 }
 
 const server = app.listen(PORT, () => {

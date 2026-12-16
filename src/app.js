@@ -137,13 +137,30 @@ const uploadLimiter = rateLimit({
   },
 });
 
+// Dedicated, more generous limiter for permission checks so shared office IPs never lock out UI tabs
+const permissionsLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 3000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.user?._id?.toString() || ipKeyGenerator(req.ip),
+  message: {
+    success: false,
+    message: "Too many permission checks, please try again shortly.",
+  },
+});
+
 // Apply upload limiter ONLY to the image upload route
 app.use("/api/v1/handover/image", uploadLimiter);
+app.use("/api/v1/auth/permissions/me", permissionsLimiter);
 
 // Apply general limiter to everything else
 app.use((req, res, next) => {
-  if (req.path.startsWith("/api/v1/handover/image")) {
-    return next(); // already handled above, skip general limiter
+  if (
+    req.path.startsWith("/api/v1/handover/image") ||
+    req.path === "/api/v1/auth/permissions/me"
+  ) {
+    return next(); // handled by dedicated limiter above
   }
   generalLimiter(req, res, next);
 });
