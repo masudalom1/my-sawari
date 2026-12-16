@@ -5,6 +5,7 @@ import { isChangeStreamActive, onInvalidate } from "../realtime/changeFeed.js";
 import { parallelFind, parallelFindIn, sortLikeMongo } from "../utils/parallelFind.js";
 import { packedFind } from "../utils/packedRead.js";
 import { readAbort } from "../utils/readAbort.js";
+import { enqueueWarmTask } from "../utils/backgroundWarmQueue.js";
 import Maintenance from "../models/maintenance.model.js";
 import Vehicle from "../models/vehicle.model.js";
 import Booking from "../models/booking.model.js";
@@ -21,6 +22,11 @@ import {
 } from "../services/paymentAllocation.service.js";
 import { normalizePaymentMethod } from "../../shared/paymentReporting.mjs";
 import { vehicleDeactivationDate } from "../../shared/vehicleDeactivation.mjs";
+import {
+  BOOKING_VEHICLES_CACHE_KEY,
+  BOOKING_VEHICLES_TOPICS,
+  computeBookingVehiclesPayload,
+} from "./bookingController.js";
 import {
   parseRevenueRange,
   daysBetweenKeys,
@@ -94,6 +100,8 @@ const FLEET_MAINT_TOPICS = ["maintenances", "vehicles"];
 const FLEET_STATS_TOPICS = ["vehicles", "bookings", "handovers", "returns", "maintenances"];
 const FLEET_LIVE_HOME_CACHE_KEY = "fleet-timeline-live-home-v1";
 const FLEET_LIVE_HOME_TOPICS = ["bookings", "handovers", "returns", "vehicles"];
+const FLEET_CUSTOMERS_CACHE_KEY = "fleet-booking-customers-v1";
+const FLEET_CUSTOMERS_TOPICS = ["bookings", "handovers", "returns"];
 
 async function computeVehiclesForImportPayload() {
   const vehicles = await Vehicle.find({})
@@ -451,22 +459,29 @@ function parseDateParam(value) {
 
 // ---------- scope=availability ----------
 async function loadAvailabilityBookings() {
-  const [[bookings, latest], walkIns] = await Promise.all([
-    loadBookingsWithHandovers({
+  // Read open bookings and open walk-ins directly using indexed filters
+  // instead of parallelFind's extra $bucketAuto round-trip, keeping fresh
+  // availability checks fast without serving cached conflict decisions.
+  const [bookings, walkIns] = await Promise.all([
+    Booking.find({
       isDeleted: false,
       status: { $nin: ["cancelled", "completed"] },
-    }),
-    parallelFind(
-      Handover,
-      {
-        isDeleted: false,
-        bookingId: null,
-        handoverStatus: { $nin: ["returned", "cancelled"] },
-        "returnDetails.returnedAt": null,
-      },
-      { select: HANDOVER_FIELDS, sort: { createdAt: -1 } },
-    ),
+    })
+      .select(BOOKING_FIELDS)
+      .sort({ fromDate: 1 })
+      .lean(),
+    Handover.find({
+      isDeleted: false,
+      bookingId: null,
+      handoverStatus: { $nin: ["returned", "cancelled"] },
+      "returnDetails.returnedAt": null,
+    })
+      .select(HANDOVER_FIELDS)
+      .sort({ createdAt: -1 })
+      .lean(),
   ]);
+
+  const latest = await latestHandoverByBooking(bookings.map((b) => b._id));
 
   const openBookings = bookings.filter((booking) => {
     const handover = latest.get(String(booking._id));
@@ -731,7 +746,11 @@ export const getTimelineBookings = async (req, res) => {
       }
       result = await searchTimelineVehicles(search);
     } else if (scope === "customers") {
-      result = await loadCustomerSuggestions();
+      result = await cachedValue(
+        FLEET_CUSTOMERS_CACHE_KEY,
+        loadCustomerSuggestions,
+        { maxAgeMs: 5 * 60_000, topics: FLEET_CUSTOMERS_TOPICS },
+      );
     } else {
       result = await loadLiveBookings(now, { home: view === "home" });
     }
@@ -4412,7 +4431,8 @@ onInvalidate((topics) => {
   if (topics && !topics.some((t) => BOOKING_PAYMENTS_TOPICS.includes(t))) return;
   clearTimeout(bookingPaymentsRewarmTimer);
   bookingPaymentsRewarmTimer = setTimeout(() => {
-    warmBookingPaymentsLedger().catch(() => {});
+    bookingPaymentsRewarmTimer = null;
+    enqueueWarmTask("booking-payments-ledger", () => warmBookingPaymentsLedger(), { delayMs: 25 });
   }, 250);
   bookingPaymentsRewarmTimer.unref?.();
 });
@@ -4424,13 +4444,16 @@ function scheduleFleetWarm(key, topics, fn) {
   if (topics && !topics.some((t) => key.topics.includes(t))) return;
   clearTimeout(fleetRewarmTimers.get(key.id));
   const timer = setTimeout(() => {
-    fn().catch(() => {});
+    fleetRewarmTimers.delete(key.id);
+    enqueueWarmTask(`fleet:${key.id}`, () => fn(), { delayMs: 25 });
   }, 250);
   timer.unref?.();
   fleetRewarmTimers.set(key.id, timer);
 }
 const FLEET_WARM_TARGETS = [
   { id: "import", topics: FLEET_IMPORT_TOPICS, run: () => cachedValue(FLEET_IMPORT_CACHE_KEY, computeVehiclesForImportPayload, { maxAgeMs: 5 * 60_000, topics: FLEET_IMPORT_TOPICS }) },
+  { id: "bookingVehicles", topics: BOOKING_VEHICLES_TOPICS, run: () => cachedValue(BOOKING_VEHICLES_CACHE_KEY, computeBookingVehiclesPayload, { maxAgeMs: 5 * 60_000, topics: BOOKING_VEHICLES_TOPICS }) },
+  { id: "bookingCustomers", topics: FLEET_CUSTOMERS_TOPICS, run: () => cachedValue(FLEET_CUSTOMERS_CACHE_KEY, loadCustomerSuggestions, { maxAgeMs: 5 * 60_000, topics: FLEET_CUSTOMERS_TOPICS }) },
   { id: "maint", topics: FLEET_MAINT_TOPICS, run: () => cachedValue(FLEET_MAINT_CACHE_KEY, computeTimelineMaintenancesPayload, { maxAgeMs: 60_000, topics: FLEET_MAINT_TOPICS }) },
   { id: "liveHome", topics: FLEET_LIVE_HOME_TOPICS, run: () => cachedValue(FLEET_LIVE_HOME_CACHE_KEY, computeLiveHomeTimelinePayload, { maxAgeMs: 30_000, topics: FLEET_LIVE_HOME_TOPICS }) },
   {
@@ -4472,7 +4495,16 @@ onInvalidate((topics) => {
 export async function warmFleetDashboardCaches({ autoRewarm = false } = {}) {
   if (autoRewarm) fleetAutoRewarm = true;
   if (process.env.DASHBOARD_CACHE === "off" || !isChangeStreamActive()) return null;
-  return Promise.allSettled(FLEET_WARM_TARGETS.map((target) => target.run()));
+  const results = [];
+  for (const target of FLEET_WARM_TARGETS) {
+    try {
+      results.push({ status: "fulfilled", value: await target.run() });
+    } catch (reason) {
+      results.push({ status: "rejected", reason });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20).unref?.());
+  }
+  return results;
 }
 
 export async function warmBookingPaymentsLedger({ autoRewarm = false } = {}) {

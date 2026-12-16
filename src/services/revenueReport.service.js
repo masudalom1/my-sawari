@@ -12,6 +12,7 @@ import { createRevenueReportEngine } from "./revenueReportEngine.js";
 import { revenueImportPayment } from "./revenueImportAdapters.js";
 import { cachedValue } from "../realtime/responseCache.js";
 import { isChangeStreamActive, onInvalidate } from "../realtime/changeFeed.js";
+import { enqueueWarmTask } from "../utils/backgroundWarmQueue.js";
 
 const REVENUE_REPORT_TOPICS = ["vehicles", "bookings", "handovers", "returns", "payments", "maintenances"];
 const canonicalReportTz = (tz) => (tz === "Asia/Calcutta" || tz === "Asia/Kolkata" ? "Asia/Kolkata" : tz);
@@ -205,6 +206,24 @@ async function computeRevenueReport(context, signal) {
     timeZone: params.timeZone, generatedAt: now.toISOString() };
 }
 
+const MAX_HOT_REVENUE_CONTEXTS = 4;
+const hotRevenueContexts = new Map();
+
+function rememberHotRevenueContext(cacheKey, context) {
+  if (!context?.scope || context?.params?.details !== "none") return;
+  hotRevenueContexts.delete(cacheKey);
+  hotRevenueContexts.set(cacheKey, {
+    scope: context.scope,
+    scopeHash: context.scopeHash,
+    calendar: context.calendar,
+    params: { ...context.params },
+    maxAgeMs: context.maxAgeMs,
+  });
+  while (hotRevenueContexts.size > MAX_HOT_REVENUE_CONTEXTS) {
+    hotRevenueContexts.delete(hotRevenueContexts.keys().next().value);
+  }
+}
+
 export async function loadRevenueReport(context, signal) {
   if (process.env.DASHBOARD_CACHE !== "off" && isChangeStreamActive()) {
     const tzKey = canonicalReportTz(context.params.timeZone);
@@ -212,6 +231,7 @@ export async function loadRevenueReport(context, signal) {
       context.scopeHash,
       { ...context.params, timeZone: tzKey },
     ])}`;
+    rememberHotRevenueContext(cacheKey, context);
     const result = await cachedValue(
       cacheKey,
       () => computeRevenueReport({ ...context, now: new Date() }, undefined),
@@ -226,12 +246,14 @@ export async function loadRevenueReport(context, signal) {
 
 let revenueReportAutoRewarm = false;
 let revenueReportRewarmTimer = null;
+let warmRevenueFlight = null;
 onInvalidate((topics) => {
   if (!revenueReportAutoRewarm) return;
   if (topics && !topics.some((t) => REVENUE_REPORT_TOPICS.includes(t))) return;
   clearTimeout(revenueReportRewarmTimer);
   revenueReportRewarmTimer = setTimeout(() => {
-    warmRevenueReportCache().catch(() => {});
+    revenueReportRewarmTimer = null;
+    enqueueWarmTask("revenue-report", () => warmRevenueReportCache(), { delayMs: 40 });
   }, 250);
   revenueReportRewarmTimer.unref?.();
 });
@@ -239,57 +261,49 @@ onInvalidate((topics) => {
 export async function warmRevenueReportCache({ autoRewarm = false } = {}) {
   if (autoRewarm) revenueReportAutoRewarm = true;
   if (process.env.DASHBOARD_CACHE === "off" || !isChangeStreamActive()) return null;
-  const now = new Date();
-  const cal = revenueCalendar("Asia/Kolkata");
-  const { from, to, today } = currentIstMonthRange(now);
-  const prevCalDay = cal.addDays(`${today.slice(0, 7)}-01`, -1);
-  const prevMonthFrom = `${prevCalDay.slice(0, 7)}-01`;
-  const [yPrev, mPrev] = prevMonthFrom.split("-").map(Number);
-  const prevLastDay = new Date(Date.UTC(yPrev, mPrev, 0)).getUTCDate();
-  const prevMonthTo = `${prevCalDay.slice(0, 7)}-${String(prevLastDay).padStart(2, "0")}`;
-  const sevenDaysFrom = cal.addDays(today, -6);
+  if (warmRevenueFlight) return warmRevenueFlight;
+  warmRevenueFlight = (async () => {
+    try {
+      const now = new Date();
+      const { from, to } = currentIstMonthRange(now);
+      const contexts = [];
+      const seenKeys = new Set();
 
-  const ranges = [
-    { from, to, excludeService: "false" },
-    { from, to, excludeService: "true" },
-    { from: prevMonthFrom, to: prevMonthTo, excludeService: "false" },
-    { from: today, to: today, excludeService: "false" },
-    { from: sevenDaysFrom, to: today, excludeService: "false" },
-  ];
-
-  // Discover distinct active tenant scopes (SUPER_ADMIN + active businesses)
-  const UserModel = mongoose.models.User;
-  const businesses = UserModel
-    ? await UserModel.distinct("businessName", {
-        accountStatus: "ACTIVE",
-        deletedAt: null,
-        businessName: { $type: "string", $ne: "" },
-      }).catch(() => [])
-    : [];
-  const sampleUsers = [
-    { _id: new mongoose.Types.ObjectId(), role: "SUPER_ADMIN" },
-    ...businesses.map((businessName) => ({
-      _id: new mongoose.Types.ObjectId(),
-      role: "ADMIN",
-      businessName,
-    })),
-  ];
-
-  const seenScopes = new Set();
-  const jobs = [];
-  for (const user of sampleUsers) {
-    for (const r of ranges) {
-      const ctx = await prepareRevenueReport(
-        { ...r, groupBy: "day", timeZone: "Asia/Kolkata", details: "none" },
-        user,
+      const defaultCtx = await prepareRevenueReport(
+        { from, to, excludeService: "false", groupBy: "day", timeZone: "Asia/Kolkata", details: "none" },
+        { _id: new mongoose.Types.ObjectId(), role: "SUPER_ADMIN" },
         now,
       ).catch(() => null);
-      if (!ctx) continue;
-      const scopeRangeKey = `${ctx.scopeHash}:${r.from}:${r.to}:${r.excludeService}`;
-      if (seenScopes.has(scopeRangeKey)) continue;
-      seenScopes.add(scopeRangeKey);
-      jobs.push(loadRevenueReport(ctx));
+      if (defaultCtx) {
+        const key = `revenue-report-v1:${JSON.stringify([
+          defaultCtx.scopeHash,
+          { ...defaultCtx.params, timeZone: "Asia/Kolkata" },
+        ])}`;
+        seenKeys.add(key);
+        contexts.push(defaultCtx);
+      }
+
+      for (const [key, ctx] of hotRevenueContexts) {
+        if (seenKeys.has(key) || contexts.length >= MAX_HOT_REVENUE_CONTEXTS) continue;
+        seenKeys.add(key);
+        contexts.push({ ...ctx, now });
+      }
+
+      const settled = [];
+      for (const ctx of contexts) {
+        try {
+          settled.push({ status: "fulfilled", value: await loadRevenueReport(ctx) });
+        } catch (reason) {
+          settled.push({ status: "rejected", reason });
+        }
+        if (contexts.length > 1) {
+          await new Promise((resolve) => setTimeout(resolve, 20).unref?.());
+        }
+      }
+      return settled;
+    } finally {
+      warmRevenueFlight = null;
     }
-  }
-  return Promise.allSettled(jobs);
+  })();
+  return warmRevenueFlight;
 }

@@ -633,4 +633,16 @@ bookingSchema.index({
   toDate: 1,
 });
 
+bookingSchema.index({
+  isDeleted: 1,
+  status: 1,
+  fromDate: 1,
+});
+
+bookingSchema.index({
+  vehicleId: 1,
+  isDeleted: 1,
+  status: 1,
+});
+
 export default mongoose.model("Booking", bookingSchema);

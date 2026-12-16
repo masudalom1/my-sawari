@@ -3,6 +3,34 @@ import Booking from "../models/booking.model.js";
 import Handover from "../models/handover.model.js";
 import User from "../models/user.model.js";
 import Vehicle from "../models/vehicle.model.js";
+import { normalizeVehicleCategory } from "../../shared/vehicleCategory.mjs";
+import { cachedValue } from "../realtime/responseCache.js";
+
+export const BOOKING_VEHICLES_CACHE_KEY = "booking-vehicles-v1";
+export const BOOKING_VEHICLES_TOPICS = ["vehicles"];
+
+export async function computeBookingVehiclesPayload() {
+  const rows = await Vehicle.find({ isDeleted: false })
+    .select({
+      vehicleName: 1,
+      vehicleNumber: 1,
+      category: 1,
+      vehicleType: 1,
+      status: 1,
+      pricePerDay: 1,
+      deactivation: 1,
+      images: { $slice: 1 },
+    })
+    .sort({ pricePerDay: 1, vehicleName: 1 })
+    .lean();
+
+  const vehicles = rows.map((vehicle) => ({
+    ...vehicle,
+    category: normalizeVehicleCategory(vehicle),
+  }));
+
+  return { success: true, vehicles };
+}
 
 export const getBookingVehicles = async (req, res, next) => {
   try {
@@ -10,9 +38,12 @@ export const getBookingVehicles = async (req, res, next) => {
     // (/dashboard/import), whichever company registered them.
     // `deactivation` lets the booking form apply the same last-bookable-day
     // rule as the server.
-    const vehicles = await Vehicle.find({ isDeleted: false })
-      .select("vehicleName vehicleNumber category status pricePerDay images deactivation").lean();
-    return res.json({ success: true, vehicles });
+    const payload = await cachedValue(
+      BOOKING_VEHICLES_CACHE_KEY,
+      computeBookingVehiclesPayload,
+      { maxAgeMs: 5 * 60_000, topics: BOOKING_VEHICLES_TOPICS },
+    );
+    return res.json(payload);
   } catch (error) { next(error); }
 };
 

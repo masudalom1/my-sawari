@@ -14,6 +14,7 @@ import { isMembershipRequest, safeRequestLogPath, trustedBrowserOrigin } from ".
 import authRoutes from "./routes/auth.routes.js";
 import notFound from "./middlewares/notFound.middleware.js";
 import serverTiming from "./middlewares/serverTiming.middleware.js";
+import availabilityMiddleware from "./middlewares/availability.middleware.js";
 import errorHandler from "./middlewares/error.middleware.js";
 import handoverRoutes from "./routes/handover.routes.js";
 import vehicleRoutes from "./routes/vehicle.routes.js";
@@ -58,6 +59,10 @@ app.use(serverTiming);
 
 // security headers
 app.use(helmet());
+
+// Health probes (/health/live, /health/ready) and graceful shutdown drain guard
+// must bypass logging, body parsing, rate limits, and auth while keeping CORS/Helmet.
+app.use(availabilityMiddleware);
 
 // logging
 morgan.token("privacy-url", safeRequestLogPath);

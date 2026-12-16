@@ -1,7 +1,6 @@
 // Private server memory only. Reuse requires a healthy cross-instance change
 // stream, explicit expiry and matching dependency versions. HTTP caches run
 // after authentication/authorization; personalized responses never reach a CDN.
-import { serialize } from "node:v8";
 import { getGeneration, isChangeStreamActive, onInvalidate } from "./changeFeed.js";
 
 const MAX_ENTRIES = 200, MAX_ENTRY_BYTES = 25 * 1024 * 1024, MAX_TOTAL_BYTES = 64 * 1024 * 1024;
@@ -24,10 +23,99 @@ function getFresh(key, maxAgeMs) {
   if (!valid(hit) || Date.now() - hit.at >= maxAgeMs) { remove(key); return null; }
   store.delete(key); store.set(key, hit); return hit;
 }
+function estimateValueBytes(root, limit = MAX_ENTRY_BYTES) {
+  const seen = new WeakSet();
+  let total = 0;
+  let budget = 2000;
+
+  function visit(val) {
+    if (total > limit || budget <= 0) return;
+    budget -= 1;
+    if (val == null) { total += 8; return; }
+    const t = typeof val;
+    if (t === "string") { total += Buffer.byteLength(val); return; }
+    if (t === "number" || t === "boolean") { total += 16; return; }
+    if (t !== "object") { total += 16; return; }
+    if (Buffer.isBuffer(val) || ArrayBuffer.isView(val)) { total += val.byteLength; return; }
+    if (val instanceof Date) { total += 24; return; }
+    if (seen.has(val)) return;
+    seen.add(val);
+
+    if (Array.isArray(val)) {
+      const len = val.length;
+      total += 32 + len * 8;
+      if (!len || total > limit) return;
+      const sampleCount = Math.min(len, 64);
+      const step = len / sampleCount;
+      const before = total;
+      for (let i = 0; i < sampleCount && total <= limit && budget > 0; i++) {
+        visit(val[Math.floor(i * step)]);
+      }
+      if (sampleCount < len) {
+        total = before + Math.round(((total - before) / sampleCount) * len);
+      }
+      return;
+    }
+
+    if (val instanceof Map) {
+      const len = val.size;
+      total += 48 + len * 16;
+      if (!len || total > limit) return;
+      let sampled = 0;
+      const before = total;
+      for (const [k, v] of val) {
+        if (sampled >= 64 || total > limit || budget <= 0) break;
+        visit(k);
+        visit(v);
+        sampled += 1;
+      }
+      if (sampled > 0 && sampled < len) {
+        total = before + Math.round(((total - before) / sampled) * len);
+      }
+      return;
+    }
+
+    if (val instanceof Set) {
+      const len = val.size;
+      total += 48 + len * 8;
+      if (!len || total > limit) return;
+      let sampled = 0;
+      const before = total;
+      for (const v of val) {
+        if (sampled >= 64 || total > limit || budget <= 0) break;
+        visit(v);
+        sampled += 1;
+      }
+      if (sampled > 0 && sampled < len) {
+        total = before + Math.round(((total - before) / sampled) * len);
+      }
+      return;
+    }
+
+    const keys = Object.keys(val);
+    total += 48 + keys.length * 16;
+    if (!keys.length || total > limit) return;
+    const sampleCount = Math.min(keys.length, 64);
+    const step = keys.length / sampleCount;
+    const before = total;
+    for (let i = 0; i < sampleCount && total <= limit && budget > 0; i++) {
+      const k = keys[Math.floor(i * step)];
+      total += Buffer.byteLength(k);
+      visit(val[k]);
+    }
+    if (sampleCount < keys.length) {
+      total = before + Math.round(((total - before) / sampleCount) * keys.length);
+    }
+  }
+
+  visit(root);
+  return total;
+}
+
 function put(key, value, version, topics) {
   if (!enabled() || version !== versionFor(topics)) return null;
   let size;
-  try { size = typeof value === "string" ? Buffer.byteLength(value) : serialize(value).byteLength; } catch { return null; }
+  try { size = typeof value === "string" ? Buffer.byteLength(value) : estimateValueBytes(value, MAX_ENTRY_BYTES); } catch { return null; }
   if (size > MAX_ENTRY_BYTES) return null;
   remove(key);
   const entry = { value, version, topics, at: Date.now(), bytes: size };

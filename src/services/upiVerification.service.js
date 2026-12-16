@@ -4,6 +4,7 @@ import User from "../models/user.model.js";
 import Booking from "../models/booking.model.js";
 import ApiError from "../utils/ApiError.js";
 import { packedBatches } from "../utils/packedRead.js";
+import { enqueueWarmTask } from "../utils/backgroundWarmQueue.js";
 import {
   isChangeStreamActive,
   onInvalidate,
@@ -1730,7 +1731,7 @@ function scheduleWarmRewarm(delayMs = 100) {
   clearTimeout(upiRewarmTimer);
   upiRewarmTimer = setTimeout(() => {
     upiRewarmTimer = null;
-    warmUpiLedger().catch(() => {});
+    enqueueWarmTask("upi-ledger", () => warmUpiLedger(), { delayMs: 25 });
   }, delayMs);
   upiRewarmTimer.unref?.();
 }
@@ -1807,26 +1808,41 @@ onInvalidate((topics, meta) => {
   }
 });
 
+let warmUpiFlight = null;
+
 export async function warmUpiLedger({ autoRewarm = false } = {}) {
   if (autoRewarm) upiAutoRewarm = true;
   if (process.env.DASHBOARD_CACHE === "off" || !isChangeStreamActive()) {
     return null;
   }
-  if (process.env.PAYMENTS_SCOPE_BY_COMPANY !== "true") {
-    return getOrBuildWarmUpiLedger({});
-  }
-  const companies = await PaymentHistory.distinct("company", {
-    company: { $ne: null },
-    type: { $in: UPI_RECEIPT_TYPES },
-  }).catch(() => []);
-  const targets = companies
-    .filter((id) => mongoose.isObjectIdOrHexString(id))
-    .slice(0, Math.min(UPI_LEDGER_MAX_SCOPES, 8));
-  if (!targets.length) return null;
-  const settled = await Promise.allSettled(
-    targets.map((company) => getOrBuildWarmUpiLedger({ company })),
-  );
-  return settled[0]?.status === "fulfilled" ? settled[0].value : null;
+  if (warmUpiFlight) return warmUpiFlight;
+  warmUpiFlight = (async () => {
+    try {
+      if (process.env.PAYMENTS_SCOPE_BY_COMPANY !== "true") {
+        return await getOrBuildWarmUpiLedger({});
+      }
+      const companies = await PaymentHistory.distinct("company", {
+        company: { $ne: null },
+        type: { $in: UPI_RECEIPT_TYPES },
+      }).catch(() => []);
+      const targets = companies
+        .filter((id) => mongoose.isObjectIdOrHexString(id))
+        .slice(0, Math.min(UPI_LEDGER_MAX_SCOPES, 6));
+      if (!targets.length) return null;
+      let first = null;
+      for (const company of targets) {
+        const built = await getOrBuildWarmUpiLedger({ company }).catch(() => null);
+        if (!first && built) first = built;
+        if (targets.length > 1) {
+          await new Promise((resolve) => setTimeout(resolve, 20).unref?.());
+        }
+      }
+      return first;
+    } finally {
+      warmUpiFlight = null;
+    }
+  })();
+  return warmUpiFlight;
 }
 
 export async function readUpiView(user, query, options = {}) {

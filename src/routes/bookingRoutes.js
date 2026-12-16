@@ -17,7 +17,7 @@ import {
 
 const router = express.Router();
 router.get("/cancelled", protect, requirePermission(PERMISSIONS.bookings.view), cacheResponse(READ_POLICIES.cancelledBookings), getCancelledBookings);
-router.get("/vehicles", protect, requirePermission(PERMISSIONS.bookings.create), getBookingVehicles);
+router.get("/vehicles", protect, requirePermission(PERMISSIONS.bookings.create), cacheResponse(READ_POLICIES.vehicleCatalog), getBookingVehicles);
 
 router.get("/drivers", protect, requirePermission(PERMISSIONS.bookings.view), getDrivers);
 

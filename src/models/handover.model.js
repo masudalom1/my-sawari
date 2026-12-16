@@ -668,6 +668,21 @@ handoverSchema.pre("save", function () {
   }
 });
 
+handoverSchema.index({
+  bookingId: 1,
+  isDeleted: 1,
+  handoverStatus: 1,
+  createdAt: -1,
+});
+
+handoverSchema.index({
+  isDeleted: 1,
+  handoverStatus: 1,
+  bookingId: 1,
+  "returnDetails.returnedAt": 1,
+  createdAt: -1,
+});
+
 const Handover = mongoose.model("Handover", handoverSchema);
 
 export default Handover;

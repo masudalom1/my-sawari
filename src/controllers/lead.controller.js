@@ -8,6 +8,7 @@ import { membershipStatusExpression } from "../services/membershipLifecycle.js";
 import { bookingDuration, bookingRentalEditDelta, bookingTimeMinutes, bookingTimestamp, extraRentalDayChange } from "../../shared/bookingDuration.mjs";
 import { formatBookingPaymentTime, validateBookingPaymentTime } from "../../shared/bookingPaymentTime.mjs";
 import { validateNewBookingFields } from "../../shared/newBookingValidation.mjs";
+import { normalizeVehicleCategory } from "../../shared/vehicleCategory.mjs";
 import { isBlockedByVehicleDeactivation, vehicleDeactivatedResponse } from "../../shared/vehicleDeactivation.mjs";
 import { assertBookableUntil, withVehicleAvailabilityLock } from "../services/vehicleAvailability.js";
 import { prepareBookingFareEdit, applyBookingFareEdit } from "../services/bookingFareEdit.js";
@@ -3536,7 +3537,9 @@ export const createBookings = async (req, res, next) => {
     const vehicle = await Vehicle.findOne({
       _id: vehicleId,
       isDeleted: false,
-    });
+    })
+      .select("vehicleName vehicleNumber color pricePerDay category vehicleType deactivation")
+      .lean();
 
     if (!vehicle) {
       return res.status(404).json({
@@ -3742,7 +3745,10 @@ export const createBookings = async (req, res, next) => {
 
             mobileNumber: mobileNumber.trim(),
 
-            vehicleType: vehicleType === "bike" ? "bike" : "car",
+            vehicleType: normalizeVehicleCategory(
+              vehicle,
+              vehicleType === "bike" ? "bike" : "car",
+            ),
 
             vehicleName: vehicle.vehicleName,
 

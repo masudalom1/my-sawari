@@ -563,6 +563,10 @@ export function startRealtime(httpServer) {
   return io;
 }
 
+export function disconnectRealtimeSockets() {
+  io?.disconnectSockets(true);
+}
+
 export async function stopRealtime() {
   stopped = true;
   mode = "off";
