@@ -12,11 +12,68 @@ import { isBlockedByVehicleDeactivation, vehicleDeactivatedResponse } from "../.
 import {
   assertBookableUntil,
   sendVehicleAvailabilityError,
+  VehicleAvailabilityError,
   withVehicleAvailabilityLock,
 } from "../services/vehicleAvailability.js";
+import { fleetReadScope } from "../services/fleetReadScope.js";
+import Customer from "../models/customer.model.js";
+import { lookupMembershipByMobile } from "../services/membershipLookup.js";
+import { resolvePaymentDateTime } from "../utils/paymentDate.helper.js";
+import { normalizePaymentMethod } from "../../shared/paymentReporting.mjs";
+import {
+  getMobileVariants,
+  invalidateCustomerLookupCache,
+  lookupCustomerProfileByMobile,
+  normalizeCustomerOrigin,
+} from "../utils/customerLookup.js";
 
 const PAGE_SIZE_DEFAULT = 10;
 const MAX_PAGE_LIMIT = 30;
+const toPlain = (val) =>
+  val && typeof val.toObject === "function" ? val.toObject() : { ...(val || {}) };
+
+const formatTimeIST = (date) => {
+  const d = new Date(date);
+  if (Number.isNaN(d.getTime())) return "";
+  return d
+    .toLocaleTimeString("en-IN", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+      timeZone: "Asia/Kolkata",
+    })
+    .toUpperCase();
+};
+
+const getRequiredHandoverImages = async (handover) => {
+  const required = [
+    "customerPhoto",
+    "customerProfileImage",
+    "customerWithVehicle",
+    "idCardFront",
+    "idCardBack",
+    "vehicleFront",
+    "vehicleRear",
+    "vehicleLeft",
+    "vehicleRight",
+  ];
+
+  const vehicleId = handover?.vehicle?.vehicleId;
+  if (vehicleId) {
+    const vehicle = await Vehicle.findById(vehicleId)
+      .select("category vehicleType seatingCapacity")
+      .lean();
+    const isBike =
+      String(vehicle?.category || "").toLowerCase() === "bike" ||
+      String(vehicle?.vehicleType || "").toLowerCase() === "bike" ||
+      (vehicle?.seatingCapacity != null && Number(vehicle.seatingCapacity) <= 2);
+    if (isBike) {
+      required.push("bikeHandle", "indicator");
+    }
+  }
+
+  return required;
+};
 //extra function helper
 const IST_TZ = "Asia/Kolkata";
 // recieved list
@@ -108,6 +165,7 @@ export const createDraftHandover = async (req, res) => {
         mobileNumber: "",
         alternateMobileNumber: "",
         occupation: "",
+        origin: "",
         destination: "",
       },
 
@@ -147,6 +205,7 @@ export const createDraftHandover = async (req, res) => {
         paymentBreakdown: {
           cash: 0,
           phonePe: 0,
+          gpay: 0,
           razorpay: 0,
         },
         paymentStatus: "pending",
@@ -164,6 +223,12 @@ export const createDraftHandover = async (req, res) => {
         vehicleRear: "",
         vehicleLeft: "",
         vehicleRight: "",
+        tyreFront: "",
+        tyreRear: "",
+        tyreLeft: "",
+        tyreRight: "",
+        bikeHandle: "",
+        indicator: "",
       },
     });
 
@@ -206,46 +271,61 @@ export const updateDraftHandover = async (req, res) => {
       });
     }
 
+    if (handover.bookingStatus && handover.bookingStatus !== "draft") {
+      return res.status(409).json({
+        success: false,
+        message: "This handover has already been finalized and cannot be overwritten as a draft.",
+      });
+    }
+
     const { customer, identity, vehicle, trip, payment, notes, currentScreen } =
       req.body;
 
     if (customer) {
-      handover.customer = {
-        ...handover.customer.toObject(),
+      const nextCustomer = {
+        ...toPlain(handover.customer),
         ...customer,
       };
+      if (customer.origin !== undefined) {
+        nextCustomer.origin = normalizeCustomerOrigin(customer.origin);
+      }
+      handover.customer = nextCustomer;
     }
 
     if (identity) {
       handover.identity = {
-        ...handover.identity.toObject(),
+        ...toPlain(handover.identity),
         ...identity,
       };
     }
 
     if (vehicle) {
       handover.vehicle = {
-        ...handover.vehicle.toObject(),
+        ...toPlain(handover.vehicle),
         ...vehicle,
       };
     }
 
     if (trip) {
       handover.trip = {
-        ...handover.trip.toObject(),
+        ...toPlain(handover.trip),
         ...trip,
       };
     }
 
     if (payment) {
       handover.payment = {
-        ...handover.payment.toObject(),
+        ...toPlain(handover.payment),
         ...payment,
       };
     }
 
     if (notes !== undefined) {
       handover.notes = notes;
+    }
+
+    if (!handover.draftProgress || typeof handover.draftProgress !== "object") {
+      handover.draftProgress = {};
     }
 
     if (currentScreen) {
@@ -298,44 +378,47 @@ export const updateDraftImages = async (req, res) => {
 
     const files = req.files || {};
 
-    if (files.customerPhoto?.[0]) {
-      handover.images.customerPhoto = files.customerPhoto[0].path;
+    const imageFields = [
+      "customerPhoto",
+      "customerProfileImage",
+      "customerWithVehicle",
+      "idCardFront",
+      "idCardBack",
+      "vehicleFront",
+      "vehicleRear",
+      "vehicleLeft",
+      "vehicleRight",
+      "drivingLicenseFront",
+      "drivingLicenseBack",
+      "toolkit",
+      "spareTyre",
+      "tyreFront",
+      "tyreRear",
+      "tyreLeft",
+      "tyreRight",
+      "bikeHandle",
+      "indicator",
+    ];
+
+    for (const field of imageFields) {
+      if (files[field]?.[0]?.path) {
+        handover.images[field] = files[field][0].path;
+      }
     }
 
-    if (files.customerProfileImage?.[0]) {
-      handover.images.customerProfileImage = files.customerProfileImage[0].path;
+    if (!handover.draftProgress || typeof handover.draftProgress !== "object") {
+      handover.draftProgress = {};
     }
-
-    if (files.customerWithVehicle?.[0]) {
-      handover.images.customerWithVehicle = files.customerWithVehicle[0].path;
-    }
-
-    if (files.idCardFront?.[0]) {
-      handover.images.idCardFront = files.idCardFront[0].path;
-    }
-
-    if (files.idCardBack?.[0]) {
-      handover.images.idCardBack = files.idCardBack[0].path;
-    }
-
-    if (files.vehicleFront?.[0]) {
-      handover.images.vehicleFront = files.vehicleFront[0].path;
-    }
-
-    if (files.vehicleRear?.[0]) {
-      handover.images.vehicleRear = files.vehicleRear[0].path;
-    }
-
-    if (files.vehicleLeft?.[0]) {
-      handover.images.vehicleLeft = files.vehicleLeft[0].path;
-    }
-
-    if (files.vehicleRight?.[0]) {
-      handover.images.vehicleRight = files.vehicleRight[0].path;
-    }
+    const requiredImages = await getRequiredHandoverImages(handover);
+    const uploadedCount = requiredImages.filter(
+      (k) => typeof handover.images[k] === "string" && handover.images[k].trim() !== "",
+    ).length;
 
     handover.draftProgress.enabled = true;
     handover.draftProgress.currentScreen = "images";
+    handover.draftProgress.uploadedImages = uploadedCount;
+    handover.draftProgress.totalImages = requiredImages.length;
+    handover.draftProgress.imagesCompleted = uploadedCount === requiredImages.length;
     handover.draftProgress.lastSavedAt = new Date();
 
     await handover.save();
@@ -540,38 +623,38 @@ export const completeDraftHandover = async (req, res) => {
       });
     }
 
-    if (!handover.draftProgress.customerCompleted) {
+    if (!handover.draftProgress?.customerCompleted) {
       return res.status(400).json({
         success: false,
         message: "Customer details are incomplete.",
       });
     }
 
-    if (!handover.draftProgress.vehicleCompleted) {
+    if (!handover.draftProgress?.vehicleCompleted) {
       return res.status(400).json({
         success: false,
         message: "Vehicle details are incomplete.",
       });
     }
 
-    if (!handover.draftProgress.tripCompleted) {
+    if (!handover.draftProgress?.tripCompleted) {
       return res.status(400).json({
         success: false,
         message: "Trip details are incomplete.",
       });
     }
 
-    if (!handover.draftProgress.paymentCompleted) {
+    if (!handover.draftProgress?.paymentCompleted) {
       return res.status(400).json({
         success: false,
         message: "Payment details are incomplete.",
       });
     }
 
-    if (!handover.draftProgress.imagesCompleted) {
+    if (!handover.draftProgress?.imagesCompleted) {
       return res.status(400).json({
         success: false,
-        message: `Please upload all images (${handover.draftProgress.uploadedImages}/${handover.draftProgress.totalImages}).`,
+        message: `Please upload all images (${handover.draftProgress?.uploadedImages || 0}/${handover.draftProgress?.totalImages || 0}).`,
       });
     }
 
@@ -596,24 +679,42 @@ export const completeDraftHandover = async (req, res) => {
       return res.status(409).json(vehicleDeactivatedResponse(vehicle));
     }
 
-    vehicle.status = "rent";
-
-    if (handover.vehicle.handoverKm) {
-      vehicle.currentKm = handover.vehicle.handoverKm;
-    }
-
     handover.bookingStatus = "confirmed";
-
+    if (!handover.draftProgress) handover.draftProgress = {};
     handover.draftProgress.enabled = false;
-
     handover.draftProgress.currentScreen = "completed";
 
     // Re-checked under the booking-availability lock, in the transaction
     // that starts the rental.
     await withVehicleAvailabilityLock(vehicle._id, async (session, lockedVehicle) => {
       assertBookableUntil(lockedVehicle, dropAt);
-      await vehicle.save({ session });
+      if (lockedVehicle.status !== "available") {
+        throw new VehicleAvailabilityError(409, {
+          success: false,
+          code: "VEHICLE_ALREADY_ACTIVE",
+          message: "Vehicle is no longer available.",
+        });
+      }
+      await Vehicle.updateOne(
+        { _id: vehicle._id },
+        {
+          $set: {
+            status: "rent",
+            ...(handover.vehicle?.handoverKm
+              ? { currentKm: handover.vehicle.handoverKm }
+              : {}),
+          },
+        },
+        { session },
+      );
       await handover.save({ session });
+      if (handover.bookingId) {
+        await Booking.findByIdAndUpdate(
+          handover.bookingId,
+          { $set: { status: "vehicle_handover", handover: handover._id } },
+          { session },
+        );
+      }
     });
 
     try {
@@ -693,13 +794,31 @@ export const createHandover = async (req, res, next) => {
       });
     }
 
+    const pickupDT = new Date(trip.pickupDateTime);
+    const dropDT = new Date(trip.dropDateTime);
+
+    if (Number.isNaN(pickupDT.getTime()) || Number.isNaN(dropDT.getTime())) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid pickup or drop date/time",
+      });
+    }
+
+    if (dropDT.getTime() <= pickupDT.getTime()) {
+      return res.status(400).json({
+        success: false,
+        message: "Drop date/time must be after pickup date/time",
+      });
+    }
+
     // ==========================
-    // NORMALIZE / VALIDATE UPI LAST 4 DIGITS
+    // NORMALIZE / VALIDATE PAYMENT METHOD, SPLITS, UPI LAST 4 & DATE/TIME
     // ==========================
-    // Accepts an array of 4-digit strings (new multi-entry format).
-    // Falls back gracefully if a single string is somehow still sent,
-    // so older clients don't break outright.
-    const rawUpiLast4 = payment?.upiLast4;
+    const rawUpiLast4 =
+      payment?.upiLast4 ||
+      payment?.transactionId ||
+      req.body.transactionId ||
+      req.body.upiLast4;
     const upiLast4List = Array.isArray(rawUpiLast4)
       ? rawUpiLast4
       : rawUpiLast4
@@ -710,14 +829,88 @@ export const createHandover = async (req, res, next) => {
       .map((v) => String(v || "").trim())
       .filter((v) => v.length > 0);
 
-    const hasInvalidUpiEntry = normalizedUpiLast4.some(
-      (v) => !/^\d{4}$/.test(v),
-    );
+    const handoverPaymentMethod =
+      normalizePaymentMethod(payment?.paymentMethod || "cash") || "cash";
+    const handoverReceivedNow = Number(payment?.amountReceivedNow) || 0;
+    const mixedCash = Number(payment?.paymentBreakdown?.cash) || 0;
+    const mixedPhonePe = Number(payment?.paymentBreakdown?.phonePe) || 0;
+    const mixedGpay = Number(payment?.paymentBreakdown?.gpay) || 0;
+    const mixedRazorpay = Number(payment?.paymentBreakdown?.razorpay) || 0;
+    const mixedOnline = mixedPhonePe + mixedGpay + mixedRazorpay;
+
+    if (handoverPaymentMethod === "mixed" && handoverReceivedNow > 0) {
+      if (mixedCash <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Mixed payment requires entering the cash amount.",
+        });
+      }
+      if (mixedOnline <= 0) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Mixed payment requires entering an online payment amount (PhonePe, GPay, or Razorpay).",
+        });
+      }
+      const mixedSum = mixedCash + mixedOnline;
+      if (Math.round(mixedSum * 100) !== Math.round(handoverReceivedNow * 100)) {
+        return res.status(400).json({
+          success: false,
+          message: `Payment breakdown (₹${mixedSum}) does not match the received amount (₹${handoverReceivedNow}).`,
+        });
+      }
+    }
+
+    const isDigitalHandoverPayment = [
+      "phonepe",
+      "gpay",
+      "razorpay",
+      "mixed",
+    ].includes(handoverPaymentMethod);
+
+    const isRazorpayOnlyHandover =
+      handoverPaymentMethod === "razorpay" ||
+      (handoverPaymentMethod === "mixed" &&
+        mixedPhonePe <= 0 &&
+        mixedGpay <= 0 &&
+        mixedRazorpay > 0);
+
+    if (handoverReceivedNow > 0 && isDigitalHandoverPayment && !isRazorpayOnlyHandover) {
+      if (normalizedUpiLast4.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Transaction ID / UPI last 4 digits are required and must be exactly 4 numbers.",
+        });
+      }
+    }
+
+    const hasInvalidUpiEntry = normalizedUpiLast4.some((v) => !/^\d{4}$/.test(v));
 
     if (hasInvalidUpiEntry) {
       return res.status(400).json({
         success: false,
         message: "Each UPI last 4 digits entry must contain exactly 4 numbers",
+      });
+    }
+
+    const handoverPaymentDate = payment?.paymentDate || req.body.paymentDate;
+    const handoverPaymentTime = payment?.paymentTime || req.body.paymentTime;
+    const handoverCustomPaymentDate =
+      payment?.customPaymentDate || req.body.customPaymentDate;
+
+    // Require explicit date/time for digital payments when staff submits them from the handover UI
+    // (preserve flexibility when neither paymentDate nor paymentMethod=mixed/upi is supplied without amount).
+    const fuelLevelRaw =
+      payment?.fuelLevel !== undefined
+        ? Number(payment.fuelLevel)
+        : req.body.fuelLevel !== undefined
+          ? Number(req.body.fuelLevel)
+          : 1;
+    if (!Number.isFinite(fuelLevelRaw) || fuelLevelRaw < 0 || fuelLevelRaw > 7) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid fuel level",
       });
     }
 
@@ -736,200 +929,489 @@ export const createHandover = async (req, res, next) => {
       });
     }
 
+    if (isBlockedByVehicleDeactivation(selectedVehicle, dropDT)) {
+      return res.status(409).json(vehicleDeactivatedResponse(selectedVehicle));
+    }
+
     if (selectedVehicle.status !== "available") {
+      const existingActive = await Handover.findOne({
+        "vehicle.vehicleId": selectedVehicle._id,
+        handoverStatus: "active",
+        bookingStatus:
+          selectedVehicle.status === "rent"
+            ? { $nin: ["cancelled", "completed"] }
+            : { $nin: ["draft", "cancelled", "completed"] },
+        isDeleted: { $ne: true },
+      })
+        .sort({ createdAt: -1 })
+        .select("_id bookingId customer.fullName vehicle.vehicleName vehicle.vehicleNumber")
+        .lean();
+
+      if (existingActive) {
+        return res.status(409).json({
+          success: false,
+          code: "VEHICLE_ALREADY_ACTIVE",
+          message: `${selectedVehicle.vehicleName || "This vehicle"} is currently active on another rental.`,
+          activeHandover: {
+            handoverId: existingActive._id,
+            bookingId: existingActive.bookingId || null,
+            customerName: existingActive.customer?.fullName || "",
+            vehicleId: selectedVehicle._id,
+            vehicleNumber: existingActive.vehicle?.vehicleNumber || selectedVehicle.vehicleNumber,
+          },
+        });
+      }
+
       return res.status(400).json({
         success: false,
         message: "Selected vehicle is not available",
       });
     }
-    if (isBlockedByVehicleDeactivation(selectedVehicle, new Date(trip.dropDateTime))) {
-      return res.status(409).json(vehicleDeactivatedResponse(selectedVehicle));
-    }
-    if (
-      payment?.fuelLevel === undefined ||
-      payment.fuelLevel < 0 ||
-      payment.fuelLevel > 7
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid fuel level",
-      });
-    }
 
-    const booking = await Booking.findById(bookingId);
+    const booking =
+      bookingId && mongoose.Types.ObjectId.isValid(bookingId)
+        ? await Booking.findById(bookingId)
+        : null;
 
-    // ==========================
-    // CREATE HANDOVER
-    // ==========================
-    // Starting a rental puts the vehicle on rent until the drop time, so it
-    // is checked against deactivation under the booking-availability lock.
-    const handover = await withVehicleAvailabilityLock(selectedVehicle._id, async (session, lockedVehicle) => {
-      assertBookableUntil(lockedVehicle, new Date(trip.dropDateTime));
-      const [created] = await Handover.create([{
-        company: req.user.company || req.user._id,
-        createdBy: req.user._id,
-        bookingId,
-        customer: {
-          fullName: customer.fullName,
-          mobileNumber: customer.mobileNumber,
-          alternateMobileNumber: customer.alternateMobileNumber || "",
-          occupation: customer.occupation || "",
-          destination: customer.destination || "",
-        },
+    const resolvedPayment = resolvePaymentDateTime(
+      handoverPaymentDate,
+      handoverPaymentTime,
+      handoverCustomPaymentDate,
+      Number(payment?.amountReceivedNow) > 0 ||
+        Number(payment?.bookingAmountPaid) > 0,
+    );
 
-        identity: {
-          aadhaarNumber: identity.aadhaarNumber,
-          drivingLicenseNumber: identity.drivingLicenseNumber,
-        },
+    const num = (v) => {
+      const parsed = Number(v);
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
 
-        vehicle: {
-          vehicleId: selectedVehicle._id,
-          vehicleName: selectedVehicle.vehicleName,
-          vehicleNumber: selectedVehicle.vehicleNumber,
-          vehicleColor: selectedVehicle.color || "",
-          handoverKm: Number(vehicle?.handoverKm) || 0,
-          spareAvailable: vehicle?.spareAvailable === true,
-          toolkitAvailable: vehicle?.toolkitAvailable === true,
-        },
+    const resolvedMembershipDiscount = num(
+      payment?.membershipDiscount ??
+        req.body.membershipDiscount ??
+        booking?.membershipDiscount ??
+        booking?.payment?.membershipDiscount,
+    );
+    const resolvedSawariCashUsed = num(
+      payment?.sawariCashUsed ??
+        req.body.sawariCashUsed ??
+        booking?.sawariCashUsed ??
+        booking?.payment?.sawariCashUsed,
+    );
+    const resolvedCouponDiscount = num(
+      payment?.couponDiscount ??
+        req.body.couponDiscount ??
+        booking?.couponDiscount ??
+        booking?.payment?.couponDiscount,
+    );
+    const resolvedManualDiscount = num(
+      payment?.manualDiscount ??
+        req.body.manualDiscount ??
+        booking?.payment?.manualDiscount,
+    );
+    const resolvedCouponCode = String(
+      payment?.couponCode ??
+        req.body.couponCode ??
+        booking?.couponCode ??
+        booking?.payment?.couponCode ??
+        "",
+    ).trim();
 
-        trip: {
-          tripType: trip?.tripType || "local",
-          numberOfDays: Number(trip?.numberOfDays) || 1,
-          pickupDateTime: trip.pickupDateTime,
-          dropDateTime: trip.dropDateTime,
-        },
+    const resolvedDriverCharge = Math.max(
+      0,
+      num(payment?.driverCharge ?? req.body.driverCharge),
+    );
+    const resolvedDriverMode =
+      resolvedDriverCharge > 0 ||
+      String(payment?.driverMode || req.body.driverMode || "")
+        .trim()
+        .toLowerCase() === "with driver"
+        ? "With Driver"
+        : "Self Drive";
 
-        payment: {
-          fuelLevel:
-            payment?.fuelLevel !== undefined ? Number(payment.fuelLevel) : 7,
+    const resolvedFare = num(payment?.totalFare);
+    const resolvedFastag =
+      num(payment?.fastTagPayableAmount) ||
+      num(payment?.fastTagBalance) ||
+      num(payment?.fastagAmount);
+    const resolvedPickupCharge = num(
+      payment?.pickupCharge ?? booking?.pickup?.charge ?? booking?.payment?.pickupCharge,
+    );
+    const resolvedDropCharge = num(
+      payment?.dropCharge ?? booking?.drop?.charge ?? booking?.payment?.dropCharge,
+    );
+    const resolvedSecurityDeposit = num(payment?.securityDeposit);
+    const resolvedExtraCharges = num(payment?.extraCharges);
+    const resolvedChallanAmount = num(
+      payment?.challanAmount ?? payment?.billSummary?.challanAmount,
+    );
+    const resolvedTotalDiscount = Math.max(
+      num(payment?.discountAmount),
+      resolvedManualDiscount +
+        resolvedMembershipDiscount +
+        resolvedCouponDiscount +
+        resolvedSawariCashUsed,
+    );
+    const grossHandoverCharges =
+      resolvedFare +
+      resolvedDriverCharge +
+      resolvedFastag +
+      resolvedPickupCharge +
+      resolvedDropCharge +
+      resolvedSecurityDeposit +
+      resolvedExtraCharges;
+    const netHandoverTotalAmount = Math.max(
+      0,
+      grossHandoverCharges - resolvedTotalDiscount,
+    );
+    const resolvedAdvancePaid = num(payment?.bookingAmountPaid);
+    const resolvedReceivedNow = num(payment?.amountReceivedNow);
+    const resolvedHandoverBalance = Math.max(
+      0,
+      Math.round((netHandoverTotalAmount - (resolvedAdvancePaid + resolvedReceivedNow)) * 100) / 100,
+    );
 
-          fastTagBalance: Number(payment?.fastTagBalance) || 0,
-
-          fastTagPayableAmount: Number(payment?.fastTagPayableAmount) || 0,
-
-          totalFare: Number(payment?.totalFare) || 0,
-
-          securityDeposit: Number(payment?.securityDeposit) || 0,
-
-          extraCharges: Number(payment?.extraCharges) || 0,
-
-          discountAmount: Number(payment?.discountAmount) || 0,
-
-          totalAmount: Number(payment?.totalAmount) || 0,
-
-          bookingAmountPaid: Number(payment?.bookingAmountPaid) || 0,
-
-          amountReceivedNow: Number(payment?.amountReceivedNow) || 0,
-
-          balanceAmount: Number(payment?.balanceAmount) || 0,
-
-          paymentMethod: payment?.paymentMethod || "cash",
-
-          upiLast4: normalizedUpiLast4,
-
-          paymentBreakdown: {
-            cash: Number(payment?.paymentBreakdown?.cash) || 0,
-
-            phonePe: Number(payment?.paymentBreakdown?.phonePe) || 0,
-
-            razorpay: Number(payment?.paymentBreakdown?.razorpay) || 0,
-          },
-          billSummary: {
-            totalFare: Number(payment?.totalFare) || 0,
-
-            fastTagPayable: Number(payment?.fastTagPayableAmount) || 0,
-
-            pickupCharge: Number(booking?.pickup?.charge) || 0,
-
-            dropCharge: Number(booking?.drop?.charge) || 0,
-
-            securityDeposit: Number(payment?.securityDeposit) || 0,
-
-            extraCharges: Number(payment?.extraCharges) || 0,
-
-            discountAmount: Number(payment?.discountAmount) || 0,
-
-            totalAmount: Number(payment?.totalAmount) || 0,
-
-            bookingAmountPaid: Number(payment?.bookingAmountPaid) || 0,
-
-            amountReceivedNow: Number(payment?.amountReceivedNow) || 0,
-
-            totalCollected:
-              Number(payment?.bookingAmountPaid || 0) +
-              Number(payment?.amountReceivedNow || 0),
-
-            balanceAmount: Number(payment?.balanceAmount) || 0,
-          },
-        },
-
-        notes: notes || "",
-
-        bookingStatus: "draft",
-
-        images: {
-          customerPhoto: files?.customerPhoto?.[0]?.path || "",
-
-          customerWithVehicle: files?.customerWithVehicle?.[0]?.path || "",
-
-          vehicleFront: files?.vehicleFront?.[0]?.path || "",
-
-          vehicleRear: files?.vehicleRear?.[0]?.path || "",
-
-          vehicleLeft: files?.vehicleLeft?.[0]?.path || "",
-
-          vehicleRight: files?.vehicleRight?.[0]?.path || "",
-        },
-      }], { session });
-      return created;
-    });
+    const resolvedOrigin = normalizeCustomerOrigin(customer.origin);
 
     // ==========================
-    // CREATE PAYMENT HISTORY
+    // CREATE HANDOVER (TRANSACTION + LOCK)
     // ==========================
-    // Only record money actually received during handover.
-    // bookingAmountPaid is NOT recorded here because it may
-    // have been collected previously during booking.
-    if (Number(payment?.amountReceivedNow) > 0) {
-      try {
-        const paymentHistory = await PaymentHistory.create({
+    const handover = await withVehicleAvailabilityLock(
+      selectedVehicle._id,
+      async (session, lockedVehicle) => {
+        assertBookableUntil(lockedVehicle, dropDT);
+        if (lockedVehicle.status !== "available") {
+          throw new VehicleAvailabilityError(409, {
+            success: false,
+            code: "VEHICLE_ALREADY_ACTIVE",
+            message: "This vehicle is currently on another active rental.",
+          });
+        }
+
+        const handoverDoc = {
           company: req.user.company || req.user._id,
-
-          bookingId,
-
-          handoverId: handover._id,
-
+          createdBy: req.user._id,
+          ...(booking ? { bookingId: booking._id } : {}),
+          ...(booking?.handoverOtp?.status
+            ? {
+                otpStatus: booking.handoverOtp.status,
+                otpVerifiedAt: booking.handoverOtp.verifiedAt || undefined,
+                otpVerifiedBy: booking.handoverOtp.verifiedBy || undefined,
+              }
+            : {}),
           customer: {
             fullName: customer.fullName,
             mobileNumber: customer.mobileNumber,
+            alternateMobileNumber: customer.alternateMobileNumber || "",
+            occupation: customer.occupation || "",
+            ...(resolvedOrigin ? { origin: resolvedOrigin } : {}),
+            destination: customer.destination || "",
+          },
+
+          identity: {
+            aadhaarNumber: identity.aadhaarNumber,
+            drivingLicenseNumber: identity.drivingLicenseNumber,
           },
 
           vehicle: {
             vehicleId: selectedVehicle._id,
             vehicleName: selectedVehicle.vehicleName,
             vehicleNumber: selectedVehicle.vehicleNumber,
+            vehicleColor: selectedVehicle.color || "",
+            handoverKm: num(vehicle?.handoverKm),
+            spareAvailable: vehicle?.spareAvailable === true,
+            toolkitAvailable: vehicle?.toolkitAvailable === true,
+          },
+
+          trip: {
+            tripType: trip?.tripType || "local",
+            numberOfDays: Math.max(1, num(trip?.numberOfDays) || 1),
+            pickupDateTime: pickupDT,
+            dropDateTime: dropDT,
+          },
+
+          driverMode: resolvedDriverMode,
+          ...(resolvedMembershipDiscount > 0
+            ? { membershipDiscount: resolvedMembershipDiscount }
+            : {}),
+          ...(resolvedSawariCashUsed > 0
+            ? { sawariCashUsed: resolvedSawariCashUsed }
+            : {}),
+          ...(resolvedPayment.paymentDate
+            ? { paymentDate: resolvedPayment.paymentDate }
+            : {}),
+          ...(resolvedPayment.paymentTime
+            ? { paymentTime: resolvedPayment.paymentTime }
+            : {}),
+          ...(resolvedPayment.customPaymentDate
+            ? { customPaymentDate: resolvedPayment.customPaymentDate }
+            : {}),
+          ...(normalizedUpiLast4.length > 0
+            ? {
+                upiLast4: normalizedUpiLast4,
+                transactionId: normalizedUpiLast4[0],
+              }
+            : {}),
+
+          payment: {
+            fuelLevel: fuelLevelRaw,
+            fastTagBalance: resolvedFastag,
+            fastTagPayableAmount: resolvedFastag,
+            totalFare: resolvedFare,
+            ...(resolvedDriverCharge > 0 ? { driverCharge: resolvedDriverCharge } : {}),
+            driverMode: resolvedDriverMode,
+            ...(resolvedPickupCharge > 0 ? { pickupCharge: resolvedPickupCharge } : {}),
+            ...(resolvedDropCharge > 0 ? { dropCharge: resolvedDropCharge } : {}),
+            securityDeposit: resolvedSecurityDeposit,
+            extraCharges: resolvedExtraCharges,
+            ...(resolvedChallanAmount > 0
+              ? { challanAmount: resolvedChallanAmount }
+              : {}),
+            discountAmount: resolvedTotalDiscount,
+            ...(resolvedManualDiscount > 0
+              ? { manualDiscount: resolvedManualDiscount }
+              : {}),
+            ...(resolvedMembershipDiscount > 0
+              ? { membershipDiscount: resolvedMembershipDiscount }
+              : {}),
+            ...(resolvedCouponDiscount > 0
+              ? { couponDiscount: resolvedCouponDiscount }
+              : {}),
+            ...(resolvedCouponCode ? { couponCode: resolvedCouponCode } : {}),
+            ...(resolvedSawariCashUsed > 0
+              ? { sawariCashUsed: resolvedSawariCashUsed }
+              : {}),
+            totalAmount: netHandoverTotalAmount,
+            bookingAmountPaid: resolvedAdvancePaid,
+            amountReceivedNow: resolvedReceivedNow,
+            balanceAmount: resolvedHandoverBalance,
+            paymentMethod: handoverPaymentMethod,
+            ...(resolvedPayment.paymentDate
+              ? { paymentDate: resolvedPayment.paymentDate }
+              : {}),
+            ...(resolvedPayment.paymentTime
+              ? { paymentTime: resolvedPayment.paymentTime }
+              : {}),
+            ...(resolvedPayment.customPaymentDate
+              ? { customPaymentDate: resolvedPayment.customPaymentDate }
+              : {}),
+            ...(normalizedUpiLast4.length > 0
+              ? {
+                  upiLast4: normalizedUpiLast4,
+                  transactionId: normalizedUpiLast4[0],
+                }
+              : {}),
+            paymentBreakdown: {
+              cash: mixedCash,
+              phonePe: mixedPhonePe,
+              ...(mixedGpay > 0 ? { gpay: mixedGpay } : {}),
+              razorpay: mixedRazorpay,
+            },
+            billSummary: {
+              totalFare: resolvedFare,
+              ...(resolvedDriverCharge > 0
+                ? { driverCharge: resolvedDriverCharge }
+                : {}),
+              fastTagPayable: resolvedFastag,
+              pickupCharge: resolvedPickupCharge,
+              dropCharge: resolvedDropCharge,
+              securityDeposit: resolvedSecurityDeposit,
+              extraCharges: resolvedExtraCharges,
+              ...(resolvedChallanAmount > 0
+                ? { challanAmount: resolvedChallanAmount }
+                : {}),
+              discountAmount: resolvedTotalDiscount,
+              ...(resolvedManualDiscount > 0
+                ? { manualDiscount: resolvedManualDiscount }
+                : {}),
+              ...(resolvedMembershipDiscount > 0
+                ? { membershipDiscount: resolvedMembershipDiscount }
+                : {}),
+              ...(resolvedCouponDiscount > 0
+                ? { couponDiscount: resolvedCouponDiscount }
+                : {}),
+              ...(resolvedCouponCode ? { couponCode: resolvedCouponCode } : {}),
+              ...(resolvedSawariCashUsed > 0
+                ? { sawariCashUsed: resolvedSawariCashUsed }
+                : {}),
+              totalAmount: netHandoverTotalAmount,
+              bookingAmountPaid: resolvedAdvancePaid,
+              amountReceivedNow: resolvedReceivedNow,
+              totalCollected: resolvedAdvancePaid + resolvedReceivedNow,
+              balanceAmount: resolvedHandoverBalance,
+            },
+          },
+
+          notes: notes || "",
+          bookingStatus: "draft",
+
+          images: {
+            customerPhoto: files?.customerPhoto?.[0]?.path || "",
+            customerProfileImage: files?.customerProfileImage?.[0]?.path || "",
+            customerWithVehicle: files?.customerWithVehicle?.[0]?.path || "",
+            idCardFront: files?.idCardFront?.[0]?.path || "",
+            idCardBack: files?.idCardBack?.[0]?.path || "",
+            drivingLicenseFront: files?.drivingLicenseFront?.[0]?.path || "",
+            drivingLicenseBack: files?.drivingLicenseBack?.[0]?.path || "",
+            toolkit: files?.toolkit?.[0]?.path || "",
+            spareTyre: files?.spareTyre?.[0]?.path || "",
+            vehicleFront: files?.vehicleFront?.[0]?.path || "",
+            vehicleRear: files?.vehicleRear?.[0]?.path || "",
+            vehicleLeft: files?.vehicleLeft?.[0]?.path || "",
+            vehicleRight: files?.vehicleRight?.[0]?.path || "",
+            tyreFront: files?.tyreFront?.[0]?.path || "",
+            tyreRear: files?.tyreRear?.[0]?.path || "",
+            tyreLeft: files?.tyreLeft?.[0]?.path || "",
+            tyreRight: files?.tyreRight?.[0]?.path || "",
+            bikeHandle: files?.bikeHandle?.[0]?.path || "",
+            indicator: files?.indicator?.[0]?.path || "",
+          },
+        };
+
+        const [created] = await Handover.create([handoverDoc], { session });
+
+        await Vehicle.updateOne(
+          { _id: selectedVehicle._id },
+          {
+            $set: {
+              status: "rent",
+              ...(vehicle?.handoverKm ? { currentKm: num(vehicle.handoverKm) } : {}),
+            },
+          },
+          { session },
+        );
+
+        if (booking) {
+          let bookingPayStatus = "pending";
+          if (resolvedHandoverBalance === 0 && resolvedAdvancePaid + resolvedReceivedNow > 0) {
+            bookingPayStatus = "paid";
+          } else if (resolvedAdvancePaid + resolvedReceivedNow > 0) {
+            bookingPayStatus = "partial";
+          }
+
+          const bookingSet = {
+            handover: created._id,
+            status: "vehicle_handover",
+            alternateMobileNumber: customer.alternateMobileNumber || "",
+            occupation: customer.occupation || "",
+            ...(customer.origin !== undefined ? { origin: resolvedOrigin } : {}),
+            destination: customer.destination || "",
+            aadhaarNumber: identity.aadhaarNumber,
+            drivingLicenseNumber: identity.drivingLicenseNumber,
+            tripType: trip?.tripType || booking.tripType || "local",
+            fromDate: pickupDT,
+            toDate: dropDT,
+            pickupTime: formatTimeIST(pickupDT),
+            dropTime: formatTimeIST(dropDT),
+            totalDays: Math.max(1, num(trip?.numberOfDays) || 1),
+            vehicleId: selectedVehicle._id,
+            vehicleName: selectedVehicle.vehicleName,
+            vehicleNumber: selectedVehicle.vehicleNumber,
+            vehicleColor: selectedVehicle.color || "",
+            driverMode: resolvedDriverMode,
+            quotationAmount: netHandoverTotalAmount,
+            discountAmount: resolvedTotalDiscount,
+            membershipDiscount: resolvedMembershipDiscount,
+            manualDiscount: resolvedManualDiscount,
+            couponDiscount: resolvedCouponDiscount,
+            couponCode: resolvedCouponCode,
+            sawariCashUsed: resolvedSawariCashUsed,
+            securityDeposit: resolvedSecurityDeposit,
+            fastagBalance: resolvedFastag,
+            "payment.vehicleRent": resolvedFare + resolvedDriverCharge,
+            "payment.driverCharge": resolvedDriverCharge,
+            "payment.fastagAmount": resolvedFastag,
+            "payment.securityDeposit": resolvedSecurityDeposit,
+            "payment.totalAmount": grossHandoverCharges,
+            "payment.discountAmount": resolvedTotalDiscount,
+            "payment.manualDiscount": resolvedManualDiscount,
+            "payment.membershipDiscount": resolvedMembershipDiscount,
+            "payment.couponDiscount": resolvedCouponDiscount,
+            "payment.couponCode": resolvedCouponCode,
+            "payment.sawariCashUsed": resolvedSawariCashUsed,
+            "payment.bookingAmountPaid": resolvedAdvancePaid,
+            "payment.balanceAmount": resolvedHandoverBalance,
+            "payment.totalCollected": resolvedAdvancePaid + resolvedReceivedNow,
+            "payment.paymentStatus": bookingPayStatus,
+          };
+
+          const bookingUpdate = { $set: bookingSet };
+          if (
+            booking.vehicleId &&
+            String(booking.vehicleId) !== String(selectedVehicle._id)
+          ) {
+            bookingUpdate.$push = {
+              vehicleHistory: {
+                fromVehicle: {
+                  vehicleId: booking.vehicleId,
+                  vehicleName: booking.vehicleName || "",
+                  vehicleNumber: booking.vehicleNumber || "",
+                },
+                toVehicle: {
+                  vehicleId: selectedVehicle._id,
+                  vehicleName: selectedVehicle.vehicleName,
+                  vehicleNumber: selectedVehicle.vehicleNumber,
+                },
+                changedBy: req.user._id,
+                changedAt: new Date(),
+                note: "Vehicle changed during handover",
+              },
+            };
+          }
+
+          await Booking.findByIdAndUpdate(booking._id, bookingUpdate, { session });
+        }
+
+        return created;
+      },
+    );
+
+    // ==========================
+    // CREATE PAYMENT HISTORY
+    // ==========================
+    if (resolvedReceivedNow > 0) {
+      try {
+        const paymentHistory = await PaymentHistory.create({
+          company: req.user.company || req.user._id,
+          ...(booking ? { bookingId: booking._id } : {}),
+          handoverId: handover._id,
+          customer: {
+            fullName: customer.fullName,
+            mobileNumber: customer.mobileNumber,
+          },
+          vehicle: {
+            vehicleId: selectedVehicle._id,
+            vehicleName: selectedVehicle.vehicleName,
+            vehicleNumber: selectedVehicle.vehicleNumber,
           },
           booking: {
-            fromDate: trip.pickupDateTime,
-            toDate: trip.dropDateTime,
-            bookingAmount: Number(payment?.bookingAmountPaid) || 0,
+            fromDate: pickupDT,
+            toDate: dropDT,
+            bookingAmount: resolvedAdvancePaid,
           },
-
-          amount: Number(payment.amountReceivedNow),
-
-          paymentMethod: payment?.paymentMethod || "cash",
+          amount: resolvedReceivedNow,
+          paymentMethod: handoverPaymentMethod,
+          ...(resolvedPayment.paymentDate
+            ? { paymentDate: resolvedPayment.paymentDate }
+            : {}),
+          ...(resolvedPayment.paymentTime
+            ? { paymentTime: resolvedPayment.paymentTime }
+            : {}),
+          ...(resolvedPayment.customPaymentDate
+            ? { customPaymentDate: resolvedPayment.customPaymentDate }
+            : {}),
           upiLast4: normalizedUpiLast4,
-
+          ...(normalizedUpiLast4.length > 0
+            ? { transactionId: normalizedUpiLast4[0] }
+            : {}),
           paymentBreakdown: {
-            cash: Number(payment?.paymentBreakdown?.cash) || 0,
-            phonePe: Number(payment?.paymentBreakdown?.phonePe) || 0,
-            razorpay: Number(payment?.paymentBreakdown?.razorpay) || 0,
+            cash: mixedCash,
+            phonePe: mixedPhonePe,
+            ...(mixedGpay > 0 ? { gpay: mixedGpay } : {}),
+            razorpay: mixedRazorpay,
           },
-
           type: "handover",
-
           note: "Payment received during vehicle handover",
-
           createdBy: req.user._id,
         });
         await Vehicle.findByIdAndUpdate(selectedVehicle._id, {
@@ -938,7 +1420,6 @@ export const createHandover = async (req, res, next) => {
           },
         });
       } catch (paymentHistoryError) {
-        // Do NOT break the handover flow if payment history fails.
         console.error(
           "Payment History Creation Error:",
           paymentHistoryError?.message || paymentHistoryError,
@@ -947,21 +1428,7 @@ export const createHandover = async (req, res, next) => {
     }
 
     // ==========================
-    // UPDATE VEHICLE STATUS
-    // ==========================
-    selectedVehicle.status = "rent";
-
-    if (vehicle?.handoverKm) {
-      selectedVehicle.currentKm = Number(vehicle.handoverKm);
-    }
-
-    await selectedVehicle.save();
-    await Booking.findByIdAndUpdate(bookingId, {
-      handover: handover._id,
-      status: "vehicle_handover",
-    });
-    // ==========================
-    // SEND WHATSAPP BOOKING MESSAGE
+    // SEND WHATSAPP BOOKING MESSAGE & INVALIDATE CACHE
     // ==========================
     try {
       const result = await sendBookingConfirmation({
@@ -975,23 +1442,20 @@ export const createHandover = async (req, res, next) => {
         accepted: result.success,
         localMessageId: result.localMessageId || null,
       });
-    } catch (whatsappError) {
+    } catch {
       console.warn("Handover WhatsApp confirmation failed.");
-
-      // Booking should still be created
     }
 
-    // ==========================
-    // SUCCESS RESPONSE
-    // ==========================
+    invalidateCustomerLookupCache(customer.mobileNumber);
+
     return res.status(201).json({
       success: true,
       message: "Handover created successfully",
       data: handover,
     });
   } catch (error) {
+    if (sendVehicleAvailabilityError(res, error)) return;
     console.error("Create Handover Error:", error);
-
     next(error);
   }
 };
@@ -1023,44 +1487,32 @@ export const uploadHandoverImages = async (req, res, next) => {
       handover.images = {};
     }
 
-    // Customer Images
-    if (req.files?.customerPhoto?.[0]) {
-      handover.images.customerPhoto = req.files.customerPhoto[0].path;
-    }
-    if (req.files?.customerProfileImage?.[0]) {
-      handover.images.customerProfileImage =
-        req.files.customerProfileImage[0].path;
-    }
+    const uploadFields = [
+      "customerPhoto",
+      "customerProfileImage",
+      "customerWithVehicle",
+      "idCardFront",
+      "idCardBack",
+      "vehicleFront",
+      "vehicleRear",
+      "vehicleLeft",
+      "vehicleRight",
+      "drivingLicenseFront",
+      "drivingLicenseBack",
+      "toolkit",
+      "spareTyre",
+      "tyreFront",
+      "tyreRear",
+      "tyreLeft",
+      "tyreRight",
+      "bikeHandle",
+      "indicator",
+    ];
 
-    if (req.files?.customerWithVehicle?.[0]) {
-      handover.images.customerWithVehicle =
-        req.files.customerWithVehicle[0].path;
-    }
-
-    // ID Card Images
-    if (req.files?.idCardFront?.[0]) {
-      handover.images.idCardFront = req.files.idCardFront[0].path;
-    }
-
-    if (req.files?.idCardBack?.[0]) {
-      handover.images.idCardBack = req.files.idCardBack[0].path;
-    }
-
-    // Vehicle Images
-    if (req.files?.vehicleFront?.[0]) {
-      handover.images.vehicleFront = req.files.vehicleFront[0].path;
-    }
-
-    if (req.files?.vehicleRear?.[0]) {
-      handover.images.vehicleRear = req.files.vehicleRear[0].path;
-    }
-
-    if (req.files?.vehicleLeft?.[0]) {
-      handover.images.vehicleLeft = req.files.vehicleLeft[0].path;
-    }
-
-    if (req.files?.vehicleRight?.[0]) {
-      handover.images.vehicleRight = req.files.vehicleRight[0].path;
+    for (const field of uploadFields) {
+      if (req.files?.[field]?.[0]?.path) {
+        handover.images[field] = req.files[field][0].path;
+      }
     }
 
     await handover.save();
@@ -1216,8 +1668,7 @@ export const saveHandoverImages = async (req, res) => {
       });
     }
 
-    // These MUST be present for the handover to be considered complete
-    const REQUIRED_IMAGES = [
+    const BASE_REQUIRED_IMAGES = [
       "customerPhoto",
       "customerProfileImage",
       "customerWithVehicle",
@@ -1229,12 +1680,17 @@ export const saveHandoverImages = async (req, res) => {
       "vehicleRight",
     ];
 
-    // Saved if provided, but don't affect completion/progress calculation
     const OPTIONAL_IMAGES = [
       "drivingLicenseFront",
       "drivingLicenseBack",
       "toolkit",
       "spareTyre",
+      "tyreFront",
+      "tyreRear",
+      "tyreLeft",
+      "tyreRight",
+      "bikeHandle",
+      "indicator",
       "odometer",
       "fuelGauge",
       "interior",
@@ -1243,7 +1699,7 @@ export const saveHandoverImages = async (req, res) => {
 
     const update = {};
 
-    REQUIRED_IMAGES.forEach((key) => {
+    BASE_REQUIRED_IMAGES.forEach((key) => {
       const value = req.body[key];
       if (typeof value === "string" && value.trim() !== "") {
         update[`images.${key}`] = value.trim();
@@ -1293,6 +1749,7 @@ export const saveHandoverImages = async (req, res) => {
     }
 
     const images = handover.images || {};
+    const REQUIRED_IMAGES = await getRequiredHandoverImages(handover);
 
     const uploadedCount = REQUIRED_IMAGES.filter((key) => {
       const value = images[key];
@@ -1310,6 +1767,11 @@ export const saveHandoverImages = async (req, res) => {
     // Keep booking as draft until every required image is uploaded
     if (allImagesUploaded) {
       handover.bookingStatus = "confirmed";
+      if (handover.draftProgress) {
+        handover.draftProgress.imagesCompleted = true;
+        handover.draftProgress.enabled = false;
+        handover.draftProgress.currentScreen = "completed";
+      }
     } else {
       handover.bookingStatus = "draft";
     }
@@ -1392,11 +1854,17 @@ export const saveSingleHandoverImage = async (req, res) => {
       "vehicleLeft",
       "vehicleRight",
 
-      // Optional
+      // Optional / bike / tyre fields
       "drivingLicenseFront",
       "drivingLicenseBack",
       "toolkit",
       "spareTyre",
+      "tyreFront",
+      "tyreRear",
+      "tyreLeft",
+      "tyreRight",
+      "bikeHandle",
+      "indicator",
       "odometer",
       "fuelGauge",
       "interior",
@@ -1410,18 +1878,6 @@ export const saveSingleHandoverImage = async (req, res) => {
       });
     }
 
-    const REQUIRED_IMAGES = [
-      "customerPhoto",
-      "customerProfileImage",
-      "customerWithVehicle",
-      "idCardFront",
-      "idCardBack",
-      "vehicleFront",
-      "vehicleRear",
-      "vehicleLeft",
-      "vehicleRight",
-    ];
-
     const handover = await Handover.findById(handoverId);
 
     if (!handover) {
@@ -1430,6 +1886,8 @@ export const saveSingleHandoverImage = async (req, res) => {
         message: "Handover not found",
       });
     }
+
+    const REQUIRED_IMAGES = await getRequiredHandoverImages(handover);
 
     // Immediately save this single image
     handover.images = handover.images || {};
@@ -4055,6 +4513,239 @@ export const discardHandoverDraft = async (req, res) => {
       success: false,
       message: "Unable to discard draft.",
       error: process.env.NODE_ENV === "development" ? error.message : undefined,
+    });
+  }
+};
+
+export const saveHandoverDetails = async (req, res) => {
+  try {
+    const { handoverId } = req.params;
+    const {
+      handoverKm,
+      fuelLevel,
+      spareAvailable,
+      toolkitAvailable,
+    } = req.body || {};
+
+    if (!mongoose.Types.ObjectId.isValid(handoverId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid handover ID",
+      });
+    }
+
+    const km = Number(handoverKm);
+    const fuel = Number(fuelLevel);
+
+    if (!Number.isFinite(km) || km < 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a valid odometer reading",
+      });
+    }
+
+    if (!Number.isInteger(fuel) || fuel < 0 || fuel > 7) {
+      return res.status(400).json({
+        success: false,
+        message: "Fuel level must be between 0 and 7",
+      });
+    }
+
+    if (
+      typeof spareAvailable !== "boolean" ||
+      typeof toolkitAvailable !== "boolean"
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select toolkit and spare tyre availability",
+      });
+    }
+
+    const handover = await Handover.findById(handoverId);
+
+    if (!handover || handover.isDeleted) {
+      return res.status(404).json({
+        success: false,
+        message: "Handover not found",
+      });
+    }
+
+    handover.vehicle.handoverKm = km;
+    handover.vehicle.spareAvailable = spareAvailable;
+    handover.vehicle.toolkitAvailable = toolkitAvailable;
+    handover.payment.fuelLevel = fuel;
+
+    await handover.save();
+
+    if (handover.vehicle?.vehicleId) {
+      await Vehicle.findByIdAndUpdate(handover.vehicle.vehicleId, {
+        $set: { currentKm: km },
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Handover details saved successfully",
+      data: {
+        handoverKm: handover.vehicle.handoverKm,
+        fuelLevel: handover.payment.fuelLevel,
+        spareAvailable: handover.vehicle.spareAvailable,
+        toolkitAvailable: handover.vehicle.toolkitAvailable,
+      },
+    });
+  } catch (error) {
+    console.error("SAVE HANDOVER DETAILS ERROR:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to save handover details",
+    });
+  }
+};
+
+export const getHandoverVehicleDetails = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid handover ID" });
+    }
+    const handover = await Handover.findOne({ _id: id, isDeleted: false })
+      .populate("vehicle.vehicleId", "currentKm vehicleName vehicleNumber")
+      .lean();
+
+    if (!handover) {
+      return res.status(404).json({ success: false, message: "Handover not found" });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        handoverKm: handover.vehicle?.handoverKm ?? 0,
+        currentKm: handover.vehicle?.vehicleId?.currentKm ?? 0,
+        fuelLevel: handover.payment?.fuelLevel ?? 1,
+      },
+    });
+  } catch (error) {
+    console.error("GET HANDOVER VEHICLE DETAILS ERROR:", error);
+    return res.status(500).json({ success: false, message: "Failed to load handover details" });
+  }
+};
+
+export const checkVehicleActiveHandover = async (req, res) => {
+  try {
+    const { vehicleId } = req.params;
+    const { bookingId } = req.query;
+
+    if (!mongoose.Types.ObjectId.isValid(vehicleId)) {
+      return res.status(400).json({ success: false, message: "Invalid vehicle id" });
+    }
+
+    const scope =
+      req.user?.businessName?.trim() || req.user?.role === "SUPER_ADMIN"
+        ? await fleetReadScope(req.user, "Vehicle handover")
+        : { records: {} };
+
+    const vehicleDoc = await Vehicle.findOne({
+      _id: vehicleId,
+      isDeleted: { $ne: true },
+    })
+      .select("status")
+      .lean();
+
+    const handover = await Handover.findOne({
+      ...(scope.records || {}),
+      "vehicle.vehicleId": vehicleId,
+      handoverStatus: "active",
+      bookingStatus:
+        vehicleDoc?.status === "rent"
+          ? { $nin: ["cancelled", "completed"] }
+          : { $nin: ["draft", "cancelled", "completed"] },
+      isDeleted: { $ne: true },
+    })
+      .sort({ createdAt: -1 })
+      .select(
+        "_id bookingId customer.fullName customer.mobileNumber vehicle.vehicleName vehicle.vehicleNumber trip.pickupDateTime trip.dropDateTime payment.balanceAmount",
+      )
+      .lean();
+
+    if (!handover) {
+      return res.status(200).json({ success: true, isActive: false, data: null });
+    }
+
+    return res.status(200).json({
+      success: true,
+      isActive: true,
+      sameBooking: bookingId ? String(handover.bookingId) === String(bookingId) : false,
+      message: `${handover.vehicle?.vehicleName || "This vehicle"} (${handover.vehicle?.vehicleNumber || ""}) is currently on rent with ${handover.customer?.fullName || "a customer"}.`,
+      data: {
+        handoverId: handover._id,
+        bookingId: handover.bookingId,
+        customerName: handover.customer?.fullName || "",
+        mobileNumber: handover.customer?.mobileNumber || "",
+        vehicleName: handover.vehicle?.vehicleName || "",
+        vehicleNumber: handover.vehicle?.vehicleNumber || "",
+        pickupDateTime: handover.trip?.pickupDateTime,
+        dropDateTime: handover.trip?.dropDateTime,
+        balanceAmount: handover.payment?.balanceAmount || 0,
+      },
+    });
+  } catch (error) {
+    console.error("checkVehicleActiveHandover error:", error);
+    return res.status(500).json({ success: false, message: "Failed to check vehicle status" });
+  }
+};
+
+export const lookupHandoverCustomer = async (req, res) => {
+  try {
+    const rawMobile = String(req.body?.mobileNumber || "").trim();
+    const { sanitized, exactOrClauses } = getMobileVariants(rawMobile);
+
+    if (!/^\d{10}$/.test(sanitized)) {
+      return res.status(400).json({
+        success: false,
+        message: "Enter a valid 10-digit mobile number.",
+      });
+    }
+
+    const [lookupResult, membershipResult, customerDocs] = await Promise.all([
+      lookupCustomerProfileByMobile(sanitized),
+      lookupMembershipByMobile(sanitized).catch(() => ({ status: "none", membership: null })),
+      exactOrClauses.length
+        ? Customer.find({ $or: exactOrClauses })
+            .sort({ createdAt: -1 })
+            .limit(5)
+            .select("walletBalance sawariCash rewardsPoints")
+            .lean()
+        : [],
+    ]);
+
+    const bestCustomer = (customerDocs || [])[0] || null;
+    const sawariCashBalance = Number(
+      bestCustomer?.walletBalance ??
+        bestCustomer?.sawariCash ??
+        bestCustomer?.rewardsPoints ??
+        0,
+    ) || 0;
+
+    return res.status(200).json({
+      success: true,
+      hasPreviousData: Boolean(lookupResult?.found),
+      previousDataSource: lookupResult?.source || null,
+      profile: lookupResult?.profile || null,
+      membershipStatus: membershipResult?.status || "none",
+      membership:
+        membershipResult?.membership && membershipResult.status === "active"
+          ? {
+              membershipId: membershipResult.membership.membershipId || "",
+              plan: membershipResult.membership.plan || "",
+            }
+          : null,
+      sawariCashBalance,
+    });
+  } catch {
+    console.error("lookupHandoverCustomer error");
+    return res.status(500).json({
+      success: false,
+      message: "Unable to look up customer profile.",
     });
   }
 };

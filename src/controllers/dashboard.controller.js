@@ -6,6 +6,7 @@ import { isChangeStreamActive, onInvalidate } from "../realtime/changeFeed.js";
 import { parallelFind, parallelFindIn, sortLikeMongo } from "../utils/parallelFind.js";
 import { packedFind } from "../utils/packedRead.js";
 import { readAbort } from "../utils/readAbort.js";
+import { enqueueWarmTask } from "../utils/backgroundWarmQueue.js";
 import Maintenance from "../models/maintenance.model.js";
 import Vehicle from "../models/vehicle.model.js";
 import Booking from "../models/booking.model.js";
@@ -22,6 +23,11 @@ import {
 } from "../services/paymentAllocation.service.js";
 import { normalizePaymentMethod } from "../../shared/paymentReporting.mjs";
 import { vehicleDeactivationDate } from "../../shared/vehicleDeactivation.mjs";
+import {
+  BOOKING_VEHICLES_CACHE_KEY,
+  BOOKING_VEHICLES_TOPICS,
+  computeBookingVehiclesPayload,
+} from "./bookingController.js";
 import {
   parseRevenueRange,
   daysBetweenKeys,
@@ -53,6 +59,7 @@ function resolveStatus(bookingStatus, handover) {
 function handoverFields(handover) {
   return {
     handoverId: handover?._id || null,
+    handoverBookingStatus: handover?.bookingStatus || null,
     // Handover date & time = when the handover record was created
     handoverDateTime: handover?.createdAt || null,
     // Return date & time (includes any extensions)
@@ -95,6 +102,8 @@ const FLEET_MAINT_TOPICS = ["maintenances", "vehicles"];
 const FLEET_STATS_TOPICS = ["vehicles", "bookings", "handovers", "returns", "maintenances"];
 const FLEET_LIVE_HOME_CACHE_KEY = "fleet-timeline-live-home-v1";
 const FLEET_LIVE_HOME_TOPICS = ["bookings", "handovers", "returns", "vehicles"];
+const FLEET_CUSTOMERS_CACHE_KEY = "fleet-booking-customers-v1";
+const FLEET_CUSTOMERS_TOPICS = ["bookings", "handovers", "returns"];
 
 async function computeVehiclesForImportPayload() {
   const vehicles = await Vehicle.find({})
@@ -174,6 +183,7 @@ const MAX_CUSTOMER_SUGGESTIONS = 100;
 const BOOKING_FIELDS =
   "_id bookingCode customerName mobileNumber alternateMobileNumber destination fromDate toDate " +
   "pickupTime dropTime flexibleTime originalEndDate totalDays vehicleId vehicleName vehicleNumber status " +
+  "handoverOtp.status " +
   "pickup.location pickup.landmark bookingAmount payment.bookingAmountPaid payment.bookingAmount";
 
 const HANDOVER_FIELDS =
@@ -181,13 +191,13 @@ const HANDOVER_FIELDS =
   "vehicle.vehicleId vehicle.vehicleName vehicle.vehicleNumber " +
   "trip.pickupDateTime trip.dropDateTime trip.numberOfDays " +
   "payment.bookingAmountPaid payment.bookingAmount " +
-  "handoverStatus returnDetails.returnedAt createdAt" +
+  "bookingStatus handoverStatus returnDetails.returnedAt createdAt" +
   // ADDED: vehicle exchanges (for the colour sheet split)
   " vehicleHistory.oldVehicle vehicleHistory.newVehicle vehicleHistory.changedAt vehicleHistory.reason";
 
 // A booking's handover only feeds handoverFields() + resolveStatus()
 const BOOKING_HANDOVER_FIELDS =
-  "_id bookingId trip.dropDateTime handoverStatus returnDetails.returnedAt createdAt" +
+  "_id bookingId trip.dropDateTime bookingStatus handoverStatus returnDetails.returnedAt createdAt" +
   // ADDED: vehicle exchanges (for the colour sheet split)
   " vehicleHistory.oldVehicle vehicleHistory.newVehicle vehicleHistory.changedAt vehicleHistory.reason";
 
@@ -224,6 +234,7 @@ function formatBooking(booking, handover) {
     status: resolveStatus(booking.status, handover),
     pickup: booking.pickup,
     bookingAmount: resolveBookingAmount(booking),
+    handoverOtpStatus: booking.handoverOtp?.status || null,
     isWalkIn: false,
     ...handoverFields(handover),
   };
@@ -258,13 +269,23 @@ async function latestHandoverByBooking(ids) {
   const latest = new Map();
   if (!ids.length) return latest;
 
-  const handovers = await parallelFindIn(
-    Handover,
-    "bookingId",
-    ids,
-    { isDeleted: false, handoverStatus: { $ne: "cancelled" } },
-    { select: BOOKING_HANDOVER_FIELDS, sort: { createdAt: -1 } },
-  );
+  const uniqueIds = [...new Map(ids.map((id) => [String(id), id])).values()];
+  const handovers = uniqueIds.length <= 2000
+    ? await Handover.find({
+        bookingId: { $in: uniqueIds },
+        isDeleted: false,
+        handoverStatus: { $ne: "cancelled" },
+      })
+        .select(BOOKING_HANDOVER_FIELDS)
+        .sort({ createdAt: -1 })
+        .lean()
+    : await parallelFindIn(
+        Handover,
+        "bookingId",
+        uniqueIds,
+        { isDeleted: false, handoverStatus: { $ne: "cancelled" } },
+        { select: BOOKING_HANDOVER_FIELDS, sort: { createdAt: -1 } },
+      );
 
   for (const h of handovers) {
     const key = String(h.bookingId);
@@ -452,28 +473,36 @@ function parseDateParam(value) {
 
 // ---------- scope=availability ----------
 async function loadAvailabilityBookings() {
-  const [[bookings, latest], walkIns] = await Promise.all([
-    loadBookingsWithHandovers({
+  // Read open bookings and open walk-ins directly using indexed filters
+  // instead of parallelFind's extra $bucketAuto round-trip, keeping fresh
+  // availability checks fast without serving cached conflict decisions.
+  const [bookings, walkIns] = await Promise.all([
+    Booking.find({
       isDeleted: false,
-      status: { $nin: ["cancelled", "completed"] },
-    }),
-    parallelFind(
-      Handover,
-      {
-        isDeleted: false,
-        bookingId: null,
-        handoverStatus: { $nin: ["returned", "cancelled"] },
-        "returnDetails.returnedAt": null,
-      },
-      { select: HANDOVER_FIELDS, sort: { createdAt: -1 } },
-    ),
+      status: { $nin: ["cancelled", "completed", "Cancelled", "Completed"] },
+      vehicleReturn: null,
+    })
+      .select(BOOKING_FIELDS)
+      .sort({ fromDate: 1 })
+      .lean(),
+    Handover.find({
+      isDeleted: false,
+      bookingId: null,
+      handoverStatus: { $nin: ["returned", "cancelled", "Returned", "Cancelled"] },
+      "returnDetails.returnedAt": null,
+    })
+      .select(HANDOVER_FIELDS)
+      .sort({ createdAt: -1 })
+      .lean(),
   ]);
+
+  const latest = await latestHandoverByBooking(bookings.map((b) => b._id));
 
   const openBookings = bookings.filter((booking) => {
     const handover = latest.get(String(booking._id));
     return (
       !handover ||
-      (handover.handoverStatus !== "returned" &&
+      (String(handover.handoverStatus || "").toLowerCase() !== "returned" &&
         !handover.returnDetails?.returnedAt)
     );
   });
@@ -732,7 +761,11 @@ export const getTimelineBookings = async (req, res) => {
       }
       result = await searchTimelineVehicles(search);
     } else if (scope === "customers") {
-      result = await loadCustomerSuggestions();
+      result = await cachedValue(
+        FLEET_CUSTOMERS_CACHE_KEY,
+        loadCustomerSuggestions,
+        { maxAgeMs: 5 * 60_000, topics: FLEET_CUSTOMERS_TOPICS },
+      );
     } else {
       result = await loadLiveBookings(now, { home: view === "home" });
     }
@@ -4412,7 +4445,16 @@ const bookingPaymentsSnapshot = createBackgroundSnapshot({
 });
 onInvalidate((topics) => {
   if (topics && !topics.some((t) => BOOKING_PAYMENTS_TOPICS.includes(t))) return;
+<<<<<<< HEAD
   bookingPaymentsSnapshot.invalidate();
+=======
+  clearTimeout(bookingPaymentsRewarmTimer);
+  bookingPaymentsRewarmTimer = setTimeout(() => {
+    bookingPaymentsRewarmTimer = null;
+    enqueueWarmTask("booking-payments-ledger", () => warmBookingPaymentsLedger(), { delayMs: 25 });
+  }, 250);
+  bookingPaymentsRewarmTimer.unref?.();
+>>>>>>> a2f0c64fd5a312dbb1fe949d9a67bcb658d71131
 });
 
 let fleetAutoRewarm = false;
@@ -4422,13 +4464,16 @@ function scheduleFleetWarm(key, topics, fn) {
   if (topics && !topics.some((t) => key.topics.includes(t))) return;
   clearTimeout(fleetRewarmTimers.get(key.id));
   const timer = setTimeout(() => {
-    fn().catch(() => {});
+    fleetRewarmTimers.delete(key.id);
+    enqueueWarmTask(`fleet:${key.id}`, () => fn(), { delayMs: 25 });
   }, 250);
   timer.unref?.();
   fleetRewarmTimers.set(key.id, timer);
 }
 const FLEET_WARM_TARGETS = [
   { id: "import", topics: FLEET_IMPORT_TOPICS, run: () => cachedValue(FLEET_IMPORT_CACHE_KEY, computeVehiclesForImportPayload, { maxAgeMs: 5 * 60_000, topics: FLEET_IMPORT_TOPICS }) },
+  { id: "bookingVehicles", topics: BOOKING_VEHICLES_TOPICS, run: () => cachedValue(BOOKING_VEHICLES_CACHE_KEY, computeBookingVehiclesPayload, { maxAgeMs: 5 * 60_000, topics: BOOKING_VEHICLES_TOPICS }) },
+  { id: "bookingCustomers", topics: FLEET_CUSTOMERS_TOPICS, run: () => cachedValue(FLEET_CUSTOMERS_CACHE_KEY, loadCustomerSuggestions, { maxAgeMs: 5 * 60_000, topics: FLEET_CUSTOMERS_TOPICS }) },
   { id: "maint", topics: FLEET_MAINT_TOPICS, run: () => cachedValue(FLEET_MAINT_CACHE_KEY, computeTimelineMaintenancesPayload, { maxAgeMs: 60_000, topics: FLEET_MAINT_TOPICS }) },
   { id: "liveHome", topics: FLEET_LIVE_HOME_TOPICS, run: () => cachedValue(FLEET_LIVE_HOME_CACHE_KEY, computeLiveHomeTimelinePayload, { maxAgeMs: 30_000, topics: FLEET_LIVE_HOME_TOPICS }) },
   {
@@ -4470,7 +4515,16 @@ onInvalidate((topics) => {
 export async function warmFleetDashboardCaches({ autoRewarm = false } = {}) {
   if (autoRewarm) fleetAutoRewarm = true;
   if (process.env.DASHBOARD_CACHE === "off" || !isChangeStreamActive()) return null;
-  return Promise.allSettled(FLEET_WARM_TARGETS.map((target) => target.run()));
+  const results = [];
+  for (const target of FLEET_WARM_TARGETS) {
+    try {
+      results.push({ status: "fulfilled", value: await target.run() });
+    } catch (reason) {
+      results.push({ status: "rejected", reason });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20).unref?.());
+  }
+  return results;
 }
 
 export async function warmBookingPaymentsLedger({ autoRewarm = false } = {}) {

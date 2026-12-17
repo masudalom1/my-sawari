@@ -3,6 +3,35 @@ import Booking from "../models/booking.model.js";
 import Handover from "../models/handover.model.js";
 import User from "../models/user.model.js";
 import Vehicle from "../models/vehicle.model.js";
+import { normalizeVehicleCategory } from "../../shared/vehicleCategory.mjs";
+import { cachedValue } from "../realtime/responseCache.js";
+
+export const BOOKING_VEHICLES_CACHE_KEY = "booking-vehicles-v1";
+export const BOOKING_VEHICLES_TOPICS = ["vehicles"];
+
+export async function computeBookingVehiclesPayload() {
+  const rows = await Vehicle.find({ isDeleted: false })
+    .select({
+      vehicleName: 1,
+      vehicleNumber: 1,
+      category: 1,
+      vehicleType: 1,
+      seatingCapacity: 1,
+      status: 1,
+      pricePerDay: 1,
+      deactivation: 1,
+      images: { $slice: 1 },
+    })
+    .sort({ pricePerDay: 1, vehicleName: 1 })
+    .lean();
+
+  const vehicles = rows.map((vehicle) => ({
+    ...vehicle,
+    category: normalizeVehicleCategory(vehicle),
+  }));
+
+  return { success: true, vehicles };
+}
 
 export const getBookingVehicles = async (req, res, next) => {
   try {
@@ -10,9 +39,12 @@ export const getBookingVehicles = async (req, res, next) => {
     // (/dashboard/import), whichever company registered them.
     // `deactivation` lets the booking form apply the same last-bookable-day
     // rule as the server.
-    const vehicles = await Vehicle.find({ isDeleted: false })
-      .select("vehicleName vehicleNumber category status pricePerDay images deactivation").lean();
-    return res.json({ success: true, vehicles });
+    const payload = await cachedValue(
+      BOOKING_VEHICLES_CACHE_KEY,
+      computeBookingVehiclesPayload,
+      { maxAgeMs: 5 * 60_000, topics: BOOKING_VEHICLES_TOPICS },
+    );
+    return res.json(payload);
   } catch (error) { next(error); }
 };
 
@@ -91,6 +123,16 @@ export const getBookingDetails = async (req, res) => {
             (handoverBill.bookingAmountPaid || 0) +
               (handoverBill.amountReceivedNow || 0),
           balanceAmount: handoverBill.balanceAmount || 0,
+          driverCharge: handoverBill.driverCharge || 0,
+          manualDiscount: handoverBill.manualDiscount || 0,
+          membershipDiscount: handoverBill.membershipDiscount || 0,
+          couponDiscount: handoverBill.couponDiscount || 0,
+          couponCode: handoverBill.couponCode || handoverPayment.couponCode || "",
+          sawariCashUsed: handoverBill.sawariCashUsed || 0,
+          upiLast4: handoverPayment.upiLast4 || [],
+          paymentDate: handoverPayment.paymentDate || null,
+          paymentTime: handoverPayment.paymentTime || "",
+          customPaymentDate: handoverPayment.customPaymentDate || null,
           paymentMethod: handoverPayment.paymentMethod || null,
           paymentBreakdown: handoverPayment.paymentBreakdown || null,
           paymentStatus:
@@ -119,6 +161,22 @@ export const getBookingDetails = async (req, res) => {
               (bookingBill.bookingAmountPaid || 0) +
                 (bookingBill.amountReceivedNow || 0),
             balanceAmount: bookingBill.balanceAmount || 0,
+            driverCharge: bookingBill.driverCharge ?? bookingPayment.driverCharge ?? 0,
+            manualDiscount:
+              bookingBill.manualDiscount ?? bookingPayment.manualDiscount ?? 0,
+            membershipDiscount:
+              bookingBill.membershipDiscount ??
+              bookingPayment.membershipDiscount ??
+              0,
+            couponDiscount:
+              bookingBill.couponDiscount ?? bookingPayment.couponDiscount ?? 0,
+            couponCode: bookingBill.couponCode || bookingPayment.couponCode || "",
+            sawariCashUsed:
+              bookingBill.sawariCashUsed ?? bookingPayment.sawariCashUsed ?? 0,
+            upiLast4: bookingPayment.upiLast4 || [],
+            paymentDate: bookingPayment.paymentDate || null,
+            paymentTime: bookingPayment.paymentTime || "",
+            customPaymentDate: bookingPayment.customPaymentDate || null,
             paymentMethod: bookingPayment.paymentMethod || null,
             paymentBreakdown: bookingPayment.paymentBreakdown || null,
             paymentStatus:
@@ -133,8 +191,63 @@ export const getBookingDetails = async (req, res) => {
       .slice()
       .sort((a, b) => (a.billNumber || 0) - (b.billNumber || 0));
 
+    const safeHandoverOtp = booking.handoverOtp
+      ? {
+          status: booking.handoverOtp.status || "PENDING",
+          verifiedAt: booking.handoverOtp.verifiedAt || null,
+          bypassedAt: booking.handoverOtp.bypassedAt || null,
+          verifiedByName: booking.handoverOtp.verifiedByName || "",
+          bypassedByName: booking.handoverOtp.bypassedByName || "",
+        }
+      : null;
+
     const data = {
       ...booking,
+      handoverOtp: safeHandoverOtp,
+      origin: handover?.customer?.origin ?? booking.origin ?? "",
+      driverMode:
+        handover?.driverMode ||
+        handoverPayment?.driverMode ||
+        booking.driverMode ||
+        "",
+      driverCharge:
+        Number(
+          handoverBill?.driverCharge ??
+            handoverPayment?.driverCharge ??
+            bookingPayment?.driverCharge ??
+            0,
+        ) || 0,
+      membershipDiscount:
+        Number(
+          handoverBill?.membershipDiscount ??
+            handover?.membershipDiscount ??
+            bookingPayment?.membershipDiscount ??
+            0,
+        ) || 0,
+      manualDiscount:
+        Number(
+          handoverBill?.manualDiscount ?? bookingPayment?.manualDiscount ?? 0,
+        ) || 0,
+      couponDiscount:
+        Number(
+          handoverBill?.couponDiscount ??
+            booking?.couponDiscount ??
+            bookingPayment?.couponDiscount ??
+            0,
+        ) || 0,
+      couponCode:
+        handoverBill?.couponCode ||
+        booking?.couponCode ||
+        bookingPayment?.couponCode ||
+        "",
+      sawariCashUsed:
+        Number(
+          handoverBill?.sawariCashUsed ??
+            handover?.sawariCashUsed ??
+            booking?.sawariCashUsed ??
+            bookingPayment?.sawariCashUsed ??
+            0,
+        ) || 0,
 
       customerName: handover?.customer?.fullName || booking.customerName,
       mobileNumber: handover?.customer?.mobileNumber || booking.mobileNumber,
@@ -297,6 +410,7 @@ export const assignDriver = async (req, res) => {
     });
   }
 };
+
 export const assignDriverHandover = async (req, res) => {
   try {
     const { id: handoverId } = req.params;
@@ -351,6 +465,216 @@ export const assignDriverHandover = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Unable to assign driver.",
+    });
+  }
+};
+
+export const verifyHandoverOtp = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { otp } = req.body || {};
+
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid booking ID.",
+      });
+    }
+
+    if (!otp || typeof otp !== "string" || !otp.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter the OTP.",
+      });
+    }
+
+    const booking = await Booking.findOne({ _id: id, isDeleted: false }).select(
+      "+handoverOtp.otp",
+    );
+    if (!booking) {
+      return res.status(404).json({
+        success: false,
+        message: "Booking not found.",
+      });
+    }
+
+    const MAX_FAILED_ATTEMPTS = 5;
+    const LOCKOUT_PERIOD_MS = 15 * 60 * 1000;
+    const now = new Date();
+
+    if (
+      booking.handoverOtp?.attempts >= MAX_FAILED_ATTEMPTS &&
+      booking.handoverOtp?.lastAttemptAt &&
+      now.getTime() - new Date(booking.handoverOtp.lastAttemptAt).getTime() <
+        LOCKOUT_PERIOD_MS
+    ) {
+      const waitMinutes = Math.ceil(
+        (LOCKOUT_PERIOD_MS -
+          (now.getTime() -
+            new Date(booking.handoverOtp.lastAttemptAt).getTime())) /
+          60000,
+      );
+      return res.status(429).json({
+        success: false,
+        message: `Too many incorrect attempts. Please wait ${waitMinutes} minute(s) before trying again.`,
+      });
+    }
+
+    const enteredOtp = String(otp || "").replace(/\D/g, "");
+    const storedOtp = String(booking.handoverOtp?.otp || "").replace(/\D/g, "");
+
+    if (!storedOtp) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "No handover OTP found for this booking. Customer can view one in their MySawari app.",
+      });
+    }
+
+    if (enteredOtp !== storedOtp) {
+      const newAttempts = (booking.handoverOtp?.attempts || 0) + 1;
+      await Booking.updateOne(
+        { _id: id },
+        {
+          $set: {
+            "handoverOtp.attempts": newAttempts,
+            "handoverOtp.lastAttemptAt": now,
+          },
+        },
+      );
+
+      const remaining = Math.max(0, MAX_FAILED_ATTEMPTS - newAttempts);
+      return res.status(400).json({
+        success: false,
+        message: "Invalid OTP. Please enter the correct booking OTP.",
+        remainingAttempts: remaining,
+      });
+    }
+
+    const verifiedByName = req.user?.fullName || req.user?.name || "Executive";
+    await Booking.updateOne(
+      { _id: id },
+      {
+        $set: {
+          "handoverOtp.status": "VERIFIED",
+          "handoverOtp.verifiedAt": now,
+          "handoverOtp.verifiedBy": req.user?._id || null,
+          "handoverOtp.verifiedByName": verifiedByName,
+          "handoverOtp.attempts": 0,
+          "handoverOtp.lastAttemptAt": now,
+        },
+      },
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "OTP verified successfully.",
+      handoverOtp: {
+        status: "VERIFIED",
+        verifiedAt: now,
+        verifiedByName,
+      },
+    });
+  } catch (err) {
+    console.error("verifyHandoverOtp error:", err);
+    return res.status(500).json({
+      success: false,
+      message: "Server error verifying handover OTP.",
+    });
+  }
+};
+
+export const bypassHandoverOtp = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid booking ID.",
+      });
+    }
+
+    const booking = await Booking.findOne({ _id: id, isDeleted: false })
+      .select("_id")
+      .lean();
+    if (!booking) {
+      return res.status(404).json({
+        success: false,
+        message: "Booking not found.",
+      });
+    }
+
+    const now = new Date();
+    const bypassedByName = req.user?.fullName || req.user?.name || "Executive";
+
+    await Booking.updateOne(
+      { _id: id },
+      {
+        $set: {
+          "handoverOtp.status": "BYPASSED",
+          "handoverOtp.bypassedAt": now,
+          "handoverOtp.bypassedBy": req.user?._id || null,
+          "handoverOtp.bypassedByName": bypassedByName,
+        },
+      },
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Handover OTP verification bypassed.",
+      handoverOtp: {
+        status: "BYPASSED",
+        bypassedAt: now,
+        bypassedByName,
+      },
+    });
+  } catch (err) {
+    console.error("bypassHandoverOtp error:", err);
+    return res.status(500).json({
+      success: false,
+      message: "Server error bypassing handover OTP.",
+    });
+  }
+};
+
+export const getHandoverOtpStatus = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid booking ID.",
+      });
+    }
+
+    const booking = await Booking.findOne({ _id: id, isDeleted: false })
+      .select("handoverOtp status customerName bookingCode")
+      .lean();
+
+    if (!booking) {
+      return res.status(404).json({
+        success: false,
+        message: "Booking not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      handoverOtp: {
+        status: booking.handoverOtp?.status || "PENDING",
+        verifiedAt: booking.handoverOtp?.verifiedAt || null,
+        bypassedAt: booking.handoverOtp?.bypassedAt || null,
+        verifiedByName: booking.handoverOtp?.verifiedByName || "",
+        bypassedByName: booking.handoverOtp?.bypassedByName || "",
+      },
+    });
+  } catch (err) {
+    console.error("getHandoverOtpStatus error:", err);
+    return res.status(500).json({
+      success: false,
+      message: "Server error retrieving OTP status.",
     });
   }
 };

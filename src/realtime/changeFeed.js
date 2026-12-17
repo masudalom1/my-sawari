@@ -38,9 +38,17 @@ import {
 
 // collection name -> topic sent to the browser
 const TOPIC_BY_COLLECTION = {
-  employees: "employees", employeeAttendance: "attendance", employeeAttendanceRevisions: "attendance",
-  employeeSalaryStructures: "compensation", employeeAdvances: "advances", employeeAdjustments: "payrollAdjustments",
-  employeePayrolls: "payroll", employeePayments: "employeePayments", employeePayrollSettings: "payrollSettings", employeeAuditLogs: "employeeAudit", employeeStatutoryAssessments: "payroll",
+  employees: "employees",
+  employeeAttendance: "attendance",
+  employeeAttendanceRevisions: "attendance",
+  employeeSalaryStructures: "compensation",
+  employeeAdvances: "advances",
+  employeeAdjustments: "payrollAdjustments",
+  employeePayrolls: "payroll",
+  employeePayments: "employeePayments",
+  employeePayrollSettings: "payrollSettings",
+  employeeAuditLogs: "employeeAudit",
+  employeeStatutoryAssessments: "payroll",
   bookings: "bookings",
   handovers: "handovers",
   vehicles: "vehicles",
@@ -67,9 +75,36 @@ const TOPIC_BY_COLLECTION = {
   wallets: "expenses",
   wallettransactions: "expenses",
 };
-const HR_COLLECTIONS = new Set(["employees", "employeeAttendance", "employeeAttendanceRevisions", "employeeSalaryStructures", "employeeAdvances", "employeeAdjustments", "employeePayrolls", "employeePayments", "employeePayrollSettings", "employeeAuditLogs", "employeeStatutoryAssessments"]);
-const HR_TOPICS = ["employees", "attendance", "compensation", "advances", "payrollAdjustments", "payroll", "employeePayments", "payrollSettings", "employeeAudit", "hrContext", "hr-employees:shared-v2"];
-const isHrWrite = url => /^\/api\/v1\/(?:employees|attendance|advances|employee-adjustments|payroll|payroll-settings)(?:[/?]|$)/.test(url);
+const HR_COLLECTIONS = new Set([
+  "employees",
+  "employeeAttendance",
+  "employeeAttendanceRevisions",
+  "employeeSalaryStructures",
+  "employeeAdvances",
+  "employeeAdjustments",
+  "employeePayrolls",
+  "employeePayments",
+  "employeePayrollSettings",
+  "employeeAuditLogs",
+  "employeeStatutoryAssessments",
+]);
+const HR_TOPICS = [
+  "employees",
+  "attendance",
+  "compensation",
+  "advances",
+  "payrollAdjustments",
+  "payroll",
+  "employeePayments",
+  "payrollSettings",
+  "employeeAudit",
+  "hrContext",
+  "hr-employees:shared-v2",
+];
+const isHrWrite = (url) =>
+  /^\/api\/v1\/(?:employees|attendance|advances|employee-adjustments|payroll|payroll-settings)(?:[/?]|$)/.test(
+    url,
+  );
 const ALL_TOPICS = [
   ...new Set(
     Object.entries(TOPIC_BY_COLLECTION)
@@ -78,8 +113,12 @@ const ALL_TOPICS = [
   ),
 ];
 // Expenses have no company field; scoped API writes signal their own topic.
-const RESYNC_TOPICS = [...new Set([...ALL_TOPICS, ...HR_TOPICS, "expenses", "permissions"])];
-const BROWSER_RESYNC_TOPICS = RESYNC_TOPICS.filter((topic) => topic !== "permissions");
+const RESYNC_TOPICS = [
+  ...new Set([...ALL_TOPICS, ...HR_TOPICS, "expenses", "permissions"]),
+];
+const BROWSER_RESYNC_TOPICS = RESYNC_TOPICS.filter(
+  (topic) => topic !== "permissions",
+);
 const SERVER_ONLY_TOPICS = new Set(["users", "hr-employees:shared-v2"]);
 const PERMISSION_USER_FIELDS = new Set([
   "accountStatus",
@@ -92,7 +131,10 @@ const PERMISSION_USER_FIELDS = new Set([
 // Write requests that only touch accounts (login, roles, ...)
 const ACCOUNT_WRITE_PREFIXES = ["/api/v1/auth"];
 
-import { clearTenantResolutionCache, resolveRootCompanyId } from "./tenantResolution.js";
+import {
+  clearTenantResolutionCache,
+  resolveRootCompanyId,
+} from "./tenantResolution.js";
 const EMIT_DEBOUNCE_MS = 50; // bursts of writes (one handover = several) -> one event
 const EMIT_MAX_WAIT_MS = 250;
 const RETRY_MIN_MS = 5_000;
@@ -107,6 +149,8 @@ let retryMs = RETRY_MIN_MS;
 const seqByCompany = new Map();
 
 const invalidationListeners = new Set();
+const changeEventListeners = new Set();
+const writeCommittedListeners = new Set();
 
 const pendingTopicsByCompany = new Map();
 const pendingGlobalTopics = new Set();
@@ -131,6 +175,16 @@ export const isChangeStreamActive = () => mode === "changeStream";
 export const onInvalidate = (fn) => {
   invalidationListeners.add(fn);
   return () => invalidationListeners.delete(fn);
+};
+
+export const onChangeEvent = (fn) => {
+  changeEventListeners.add(fn);
+  return () => changeEventListeners.delete(fn);
+};
+
+export const onWriteCommitted = (fn) => {
+  writeCommittedListeners.add(fn);
+  return () => writeCommittedListeners.delete(fn);
 };
 
 // ---------- Change handling ----------
@@ -190,7 +244,7 @@ function flushEmit() {
 function scheduleEmit(topics, companyId) {
   const target = companyId ? String(companyId) : null;
   const destination = target
-    ? (pendingTopicsByCompany.get(target) || new Set())
+    ? pendingTopicsByCompany.get(target) || new Set()
     : pendingGlobalTopics;
   for (const topic of topics) destination.add(topic);
   if (target) pendingTopicsByCompany.set(target, destination);
@@ -202,14 +256,22 @@ function scheduleEmit(topics, companyId) {
 // `topics` names what changed; undefined means "anything may have changed"
 // (stream lost or restarted). Listeners that cache only some kinds of data
 // (realtime/authCache.js) use it to keep unrelated entries.
-function invalidate(topics) {
+function invalidate(topics, meta) {
   generation += 1;
-  if (!topics || topics.some(topic => HR_TOPICS.includes(topic) || ["users", "permissions"].includes(topic))) {
-    void getRedisReadCache()?.invalidate(["hr-employees:shared-v2"]).catch(() => {});
+  if (
+    !topics ||
+    topics.some(
+      (topic) =>
+        HR_TOPICS.includes(topic) || ["users", "permissions"].includes(topic),
+    )
+  ) {
+    void getRedisReadCache()
+      ?.invalidate(["hr-employees:shared-v2"])
+      .catch(() => {});
   }
   for (const fn of invalidationListeners) {
     try {
-      fn(topics);
+      fn(topics, meta);
     } catch (err) {
       console.error("[realtime] invalidate listener error:", err);
     }
@@ -217,8 +279,8 @@ function invalidate(topics) {
 }
 
 // Something changed: drop cached data now, tell browsers shortly.
-export function markChanged(topics = ALL_TOPICS, companyId = null) {
-  invalidate(topics);
+export function markChanged(topics = ALL_TOPICS, companyId = null, meta) {
+  invalidate(topics, meta);
   scheduleEmit(topics, companyId);
 }
 
@@ -232,21 +294,60 @@ export function topicsForWriteRequest(originalUrl) {
   if (isHrWrite(originalUrl)) return HR_TOPICS;
   // These guarded confirmations update only PaymentHistory. Do not refresh
   // every operational catalog/form after recording one collection.
-  if (/^\/api\/v1\/dashboard\/payments-history\/(?:cash\/[^/?]+\/collect|upi\/[^/?]+\/verify)\/?(?:[?]|$)/.test(originalUrl)) return ["payments"];
+  if (
+    /^\/api\/v1\/dashboard\/payments-history\/(?:cash\/[^/?]+\/collect|upi\/[^/?]+\/verify)\/?(?:[?]|$)/.test(
+      originalUrl,
+    )
+  )
+    return ["payments"];
   if (/^\/api\/v1\/expenses(?:[/?]|$)/.test(originalUrl)) return ["expenses"];
-  if (/^\/api\/v1\/vehicles(?:[/?]|$)/.test(originalUrl)) return ["vehicles", "maintenances", "bookings", "handovers", "returns"];
-  if (/^\/api\/v1\/dashboard\/maintenance(?:[/?]|$)/.test(originalUrl)) return ["maintenances", "vehicles"];
-  if (/^\/api\/v1\/memberships(?:[/?]|$)/.test(originalUrl)) return ["memberships", "payments"];
-  if (/^\/api\/v1\/(?:bookings|leads)(?:[/?]|$)/.test(originalUrl)) return ["bookings", "handovers", "returns", "vehicles", "payments", "refunds", "memberships"];
-  if (/^\/api\/v1\/(?:handover|vehicle-return)(?:[/?]|$)/.test(originalUrl)) return ["bookings", "handovers", "returns", "vehicles", "payments", "refunds"];
-  if (/^\/api\/v1\/refund-requests(?:[/?]|$)/.test(originalUrl)) return ["refunds", "payments", "bookings", "handovers", "returns", "vehicles"];
-  if (/^\/api\/v1\/qr\/templates(?:[/?]|$)/.test(originalUrl)) return ["qrTemplates"];
+  if (/^\/api\/v1\/vehicles(?:[/?]|$)/.test(originalUrl))
+    return ["vehicles", "maintenances", "bookings", "handovers", "returns"];
+  if (/^\/api\/v1\/dashboard\/maintenance(?:[/?]|$)/.test(originalUrl))
+    return ["maintenances", "vehicles"];
+  if (/^\/api\/v1\/memberships(?:[/?]|$)/.test(originalUrl))
+    return ["memberships", "payments"];
+  if (/^\/api\/v1\/(?:bookings|leads)(?:[/?]|$)/.test(originalUrl))
+    return [
+      "bookings",
+      "handovers",
+      "returns",
+      "vehicles",
+      "payments",
+      "refunds",
+      "memberships",
+    ];
+  if (/^\/api\/v1\/(?:handover|vehicle-return)(?:[/?]|$)/.test(originalUrl))
+    return [
+      "bookings",
+      "handovers",
+      "returns",
+      "vehicles",
+      "payments",
+      "refunds",
+    ];
+  if (/^\/api\/v1\/refund-requests(?:[/?]|$)/.test(originalUrl))
+    return [
+      "refunds",
+      "payments",
+      "bookings",
+      "handovers",
+      "returns",
+      "vehicles",
+    ];
+  if (/^\/api\/v1\/qr\/templates(?:[/?]|$)/.test(originalUrl))
+    return ["qrTemplates"];
   if (/^\/api\/v1\/qr(?:[/?]|$)/.test(originalUrl)) return ["qrCodes"];
-  if (/^\/api\/v1\/(?:dashboard\/payments|payments)(?:[/?]|$)/.test(originalUrl)) return ["payments"];
+  if (
+    /^\/api\/v1\/(?:dashboard\/payments|payments)(?:[/?]|$)/.test(originalUrl)
+  )
+    return ["payments"];
   // Approval's committed controller/stream events name changed dependencies;
   // a rejection must not evict an unchanged vehicle catalog.
-  if (/^\/api\/v1\/extend-booking(?:[/?]|$)/.test(originalUrl)) return ["extensions"];
-  if (/^\/api\/v1\/service(?:[/?]|$)/.test(originalUrl)) return ["serviceTasks"];
+  if (/^\/api\/v1\/extend-booking(?:[/?]|$)/.test(originalUrl))
+    return ["extensions"];
+  if (/^\/api\/v1\/service(?:[/?]|$)/.test(originalUrl))
+    return ["serviceTasks"];
   const isAccountWrite = ACCOUNT_WRITE_PREFIXES.some((p) =>
     originalUrl.startsWith(p),
   );
@@ -260,31 +361,57 @@ export function topicsForWriteRequest(originalUrl) {
   // Login/token/password and permission-only changes do not change the names
   // displayed in financial reports. Keep authentication invalidation, without
   // evicting every booking snapshot during ordinary account activity.
-  const changesDirectory = /^\/api\/v1\/auth\/(?:register|employees(?:\/[^/?]+(?:\/(?:role|status))?)?)\/?(?:[?]|$)/.test(originalUrl);
+  const changesDirectory =
+    /^\/api\/v1\/auth\/(?:register|employees(?:\/[^/?]+(?:\/(?:role|status))?)?)\/?(?:[?]|$)/.test(
+      originalUrl,
+    );
   return isAccountWrite
-    ? ["users", ...(changesDirectory ? ["staff"] : []), ...(isPermissionWrite ? ["permissions"] : [])]
+    ? [
+        "users",
+        ...(changesDirectory ? ["staff"] : []),
+        ...(isPermissionWrite ? ["permissions"] : []),
+      ]
     : ALL_TOPICS;
 }
 
 export function trackWriteRequests(req, res, next) {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
   const requestPath = String(req.originalUrl).split("?")[0];
-  if (req.method === "POST" && /^\/api\/v1\/auth\/refresh(?:-token)?\/?$/i.test(requestPath)) return next();
+  if (
+    req.method === "POST" &&
+    /^\/api\/v1\/auth\/refresh(?:-token)?\/?$/i.test(requestPath)
+  )
+    return next();
   // Rental quotes are authenticated reads carried by POST. They must not
   // invalidate caches or announce a rental/payment change on every keystroke.
-  if (req.method === "POST" && /^\/api\/v1\/handover\/rentals\/[^/]+\/quote\/?$/i.test(requestPath)) return next();
+  if (
+    req.method === "POST" &&
+    /^\/api\/v1\/handover\/rentals\/[^/]+\/quote\/?$/i.test(requestPath)
+  )
+    return next();
+  const startedAt = Date.now();
   const topics = topicsForWriteRequest(req.originalUrl);
-  invalidate(topics);
+  invalidate(topics, {
+    source: "request",
+    phase: "start",
+    originalUrl: req.originalUrl,
+    method: req.method,
+    startedAt,
+  });
   res.on("finish", () => {
     if (res.statusCode >= 400) return;
     // Shared HR invalidations contain topic names only. Every subsequent read
     // authenticates and checks its own existing RBAC permissions.
-    if (isHrWrite(req.originalUrl)) { markChanged(HR_TOPICS); return; }
+    if (isHrWrite(req.originalUrl)) {
+      markChanged(HR_TOPICS);
+      return;
+    }
     // Expense ownership uses audited User relationships, not a document company
     // field, so its successful API writes signal the existing authenticated room
     // even while the stream watches other collections. No payout data is emitted.
-    if (mode === "changeStream" && !topics.includes("expenses")) invalidate(topics);
-    else markChanged(topics, companyIdForUser(req.user));
+    if (mode === "changeStream" && !topics.includes("expenses"))
+      invalidate(topics, commitMeta);
+    else markChanged(topics, companyIdForUser(req.user), commitMeta);
   });
   next();
 }
@@ -297,7 +424,13 @@ export function topicsFor(change) {
   if (HR_COLLECTIONS.has(change?.ns?.coll)) return HR_TOPICS;
   const topic = TOPIC_BY_COLLECTION[change?.ns?.coll];
   if (topic === "users") {
-    if (change.operationType !== "update") return ["users", "permissions", "staff", ...(change.operationType === "insert" ? [] : ["memberships"])];
+    if (change.operationType !== "update")
+      return [
+        "users",
+        "permissions",
+        "staff",
+        ...(change.operationType === "insert" ? [] : ["memberships"]),
+      ];
     const updatedFields = change.updateDescription?.updatedFields || {};
     const changedFields = [
       ...(Array.isArray(updatedFields)
@@ -309,9 +442,20 @@ export function topicsFor(change) {
       PERMISSION_USER_FIELDS.has(field.split(".")[0]),
     );
     const changesCreator = changedFields.some((field) =>
-      ["fullName", "name", "username", "role", "accountStatus", "deletedAt"].includes(field.split(".")[0]),
+      [
+        "fullName",
+        "name",
+        "username",
+        "role",
+        "accountStatus",
+        "deletedAt",
+      ].includes(field.split(".")[0]),
     );
-    return ["users", ...(changesAccess ? ["permissions"] : []), ...(changesCreator ? ["staff", "memberships"] : [])];
+    return [
+      "users",
+      ...(changesAccess ? ["permissions"] : []),
+      ...(changesCreator ? ["staff", "memberships"] : []),
+    ];
   }
   if (topic) return [topic];
   return STRUCTURAL_EVENTS.includes(change?.operationType) ? ALL_TOPICS : [];
@@ -372,6 +516,7 @@ async function runChangeStream() {
       $project: {
         ns: 1,
         operationType: 1,
+        documentKey: 1,
         "updateDescription.updatedFields": {
           $map: {
             input: {
@@ -400,13 +545,31 @@ async function runChangeStream() {
     },
   ];
 
-  stream = db.watch(pipeline, {
-    fullDocument: "updateLookup",
-    fullDocumentBeforeChange: "whenAvailable",
-  });
-
-  // First round-trip: throws right away on a standalone server.
-  const first = await stream.tryNext();
+  // First round-trip: throws right away on a standalone server. Fall back
+  // cleanly if a deployment does not support fullDocumentBeforeChange.
+  let first;
+  try {
+    stream = db.watch(pipeline, {
+      fullDocument: "updateLookup",
+      fullDocumentBeforeChange: "whenAvailable",
+    });
+    first = await stream.tryNext();
+  } catch (err) {
+    if (
+      !/fullDocumentBeforeChange|pre-image|unrecognized field/i.test(
+        String(err?.message || ""),
+      )
+    ) {
+      throw err;
+    }
+    try {
+      await stream?.close();
+    } catch {
+      /* ignore */
+    }
+    stream = db.watch(pipeline, { fullDocument: "updateLookup" });
+    first = await stream.tryNext();
+  }
   if (stopped) return;
 
   const wasInactive = mode !== "changeStream";
@@ -419,7 +582,7 @@ async function runChangeStream() {
   // "permissions" handler replaces the open page with the access check, and
   // their permission profile already revalidates on its own bounded schedule.
   if (wasInactive) {
-    invalidate(RESYNC_TOPICS);
+    invalidate(RESYNC_TOPICS, { source: "resync" });
     scheduleEmit(BROWSER_RESYNC_TOPICS, null);
   }
   if (first) {
@@ -434,21 +597,57 @@ async function runChangeStream() {
 
 async function publishChange(change) {
   if (stopped) return;
-  if (HR_COLLECTIONS.has(change?.ns?.coll)) { markChanged(HR_TOPICS); return; }
+  if (HR_COLLECTIONS.has(change?.ns?.coll)) {
+    markChanged(HR_TOPICS);
+    return;
+  }
   if (change?.ns?.coll === "users") clearTenantResolutionCache();
   const topics = topicsFor(change);
+  const docId =
+    change?.documentKey?._id ??
+    change?.fullDocument?._id ??
+    change?.fullDocumentBeforeChange?._id;
+  const detail = {
+    source: "changeStream",
+    coll: change?.ns?.coll || null,
+    operationType: change?.operationType || null,
+    documentId: docId ? String(docId) : null,
+    structural: STRUCTURAL_EVENTS.includes(change?.operationType),
+    topics,
+  };
+  for (const fn of changeEventListeners) {
+    try {
+      fn(detail);
+    } catch (err) {
+      console.error("[realtime] change listener error:", err);
+    }
+  }
+  const globalPaymentTopic =
+    topics.includes("payments") &&
+    process.env.PAYMENTS_SCOPE_BY_COMPANY !== "true";
   // Memberships and their customer/creator references are shared across apps.
   // Broadcast only an invalidation; each browser re-fetches through its permissions.
-  if (topics.includes("memberships")) markChanged(["memberships"]);
+  if (topics.includes("memberships"))
+    markChanged(["memberships"], null, detail);
   // Task owners and assignees can be different staff in one business. Mobile
   // writes must invalidate both dashboards; events contain no task records.
-  if (topics.includes("serviceTasks")) markChanged(["serviceTasks"]);
-  if (topics.includes("expenses")) markChanged(["expenses"]);
-  const scopedTopics = topics.filter((topic) => !["memberships", "serviceTasks", "expenses"].includes(topic));
+  if (topics.includes("serviceTasks"))
+    markChanged(["serviceTasks"], null, detail);
+  if (topics.includes("expenses")) markChanged(["expenses"], null, detail);
+  if (globalPaymentTopic) markChanged(["payments"], null, detail);
+  const excludedGlobal = new Set([
+    "memberships",
+    "serviceTasks",
+    "expenses",
+    ...(globalPaymentTopic ? ["payments"] : []),
+  ]);
+  const scopedTopics = topics.filter((topic) => !excludedGlobal.has(topic));
   if (scopedTopics.length) {
     const rawCompanyId = await companyIdForChange(change);
-    const companyId = rawCompanyId ? (await resolveRootCompanyId(rawCompanyId)) || rawCompanyId : null;
-    if (!stopped) markChanged(scopedTopics, companyId);
+    const companyId = rawCompanyId
+      ? (await resolveRootCompanyId(rawCompanyId)) || rawCompanyId
+      : null;
+    if (!stopped) markChanged(scopedTopics, companyId, detail);
   }
 }
 
@@ -477,8 +676,13 @@ async function superviseChangeStream() {
         // already closed
       }
       stream = null;
-      await new Promise((resolve) => { wakeRetry = resolve; retryTimer = setTimeout(resolve, retryMs); retryTimer.unref(); });
-      retryTimer = null; wakeRetry = null;
+      await new Promise((resolve) => {
+        wakeRetry = resolve;
+        retryTimer = setTimeout(resolve, retryMs);
+        retryTimer.unref();
+      });
+      retryTimer = null;
+      wakeRetry = null;
       retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
     }
   }
@@ -524,21 +728,34 @@ export function startRealtime(httpServer) {
     );
   };
   if (mongoose.connection.readyState === 1) begin();
-  else { beginWhenOpen = begin; mongoose.connection.once("open", begin); }
+  else {
+    beginWhenOpen = begin;
+    mongoose.connection.once("open", begin);
+  }
 
   return io;
+}
+
+export function disconnectRealtimeSockets() {
+  io?.disconnectSockets(true);
 }
 
 export async function stopRealtime() {
   stopped = true;
   mode = "off";
   invalidate();
-  clearTimeout(debounceTimer); clearTimeout(maxWaitTimer); clearTimeout(retryTimer);
-  debounceTimer = null; maxWaitTimer = null; retryTimer = null;
-  pendingTopicsByCompany.clear(); pendingGlobalTopics.clear();
+  clearTimeout(debounceTimer);
+  clearTimeout(maxWaitTimer);
+  clearTimeout(retryTimer);
+  debounceTimer = null;
+  maxWaitTimer = null;
+  retryTimer = null;
+  pendingTopicsByCompany.clear();
+  pendingGlobalTopics.clear();
   if (beginWhenOpen) mongoose.connection.off("open", beginWhenOpen);
   beginWhenOpen = null;
-  wakeRetry?.(); wakeRetry = null;
+  wakeRetry?.();
+  wakeRetry = null;
   try {
     await stream?.close();
   } catch {

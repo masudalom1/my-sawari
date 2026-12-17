@@ -15,7 +15,7 @@ const id = value => value && /^[a-f\d]{24}$/i.test(String(value)) ? String(value
 const numericFields = (value, fields) => Object.fromEntries(fields.map(key => [key, number(value?.[key])]));
 const BILL_FIELDS = ["totalFare", "fastTagPayable", "pickupCharge", "dropCharge", "securityDeposit", "extraCharges", "discountAmount", "membershipDiscount", "couponDiscount", "manualDiscount", "totalAmount", "bookingAmountPaid", "amountReceivedNow", "totalCollected", "balanceAmount"];
 const SETTLEMENT_FIELDS = ["pendingAmount", "lateReturnFine", "extraKmFine", "fuelUsageAmount", "damageAmount", "totalBalanceAmount", "amountCollected", "finalBalance"];
-const PHOTO_LABELS = { vehicleFront: "Front", vehicleRear: "Rear", vehicleLeft: "Left side", vehicleRight: "Right side", toolkit: "Toolkit", tyreFront: "Front tyre", tyreRear: "Rear tyre", tyreLeft: "Left tyre", tyreRight: "Right tyre", spareTyre: "Spare tyre", helmet: "Helmet", tyreFrontLeft: "Front left tyre", tyreFrontRight: "Front right tyre", tyreRearLeft: "Rear left tyre", tyreRearRight: "Rear right tyre" };
+const PHOTO_LABELS = { vehicleFront: "Front", vehicleRear: "Rear", vehicleLeft: "Left side", vehicleRight: "Right side", toolkit: "Toolkit", tyreFront: "Front tyre", tyreRear: "Rear tyre", tyreLeft: "Left tyre", tyreRight: "Right tyre", spareTyre: "Spare tyre", helmet: "Helmet", bikeHandle: "Handlebar", indicator: "Indicator", tyreFrontLeft: "Front left tyre", tyreFrontRight: "Front right tyre", tyreRearLeft: "Rear left tyre", tyreRearRight: "Rear right tyre" };
 const SORTS = {
   newest: { _returnDate: -1, _id: -1 }, oldest: { _returnDate: 1, _id: 1 },
   balance: { _balanceKnown: -1, _balanceSort: -1, _returnDate: -1, _id: -1 },

@@ -42,7 +42,7 @@ export async function resolveUserPermissions(user, { fresh = false } = {}) {
 
   const rolePermissions = isSuperAdmin
     ? Object.fromEntries(RBAC_PERMISSION_KEYS.map((key) => [key, true]))
-    : normalizeStoredRolePermissionMap(policy?.permissions);
+    : normalizeStoredRolePermissionMap(policy?.permissions, user.role);
   const overrides = toPlainPermissionMap(user.permissionOverrides);
   const effectivePermissions = getEffectivePermissions(
     rolePermissions,

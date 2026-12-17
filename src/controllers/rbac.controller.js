@@ -68,7 +68,7 @@ export const getRolePermissionConfiguration = asyncHandler(async (req, res) => {
     const policy = policyByRole.get(role);
     const permissions = role === "SUPER_ADMIN"
       ? Object.fromEntries(RBAC_PERMISSION_KEYS.map((key) => [key, true]))
-      : normalizeStoredRolePermissionMap(policy?.permissions);
+      : normalizeStoredRolePermissionMap(policy?.permissions, role);
     const allowedPermissionCount = Object.values(permissions).filter(
       (allowed) => allowed === true,
     ).length;
@@ -139,7 +139,9 @@ export const updateRolePermissionConfiguration = asyncHandler(
       role,
     }).select("permissions").lean();
     const permissions = {
-      ...normalizeStoredRolePermissionMap(previousPolicy?.permissions),
+      ...(previousPolicy?.permissions
+        ? normalizeStoredRolePermissionMap(previousPolicy.permissions, role)
+        : normalizeStoredRolePermissionMap(undefined)),
       ...submittedPermissions,
     };
     const policy = await RolePermission.findOneAndUpdate(

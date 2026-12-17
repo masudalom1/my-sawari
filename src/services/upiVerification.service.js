@@ -4,8 +4,11 @@ import User from "../models/user.model.js";
 import Booking from "../models/booking.model.js";
 import ApiError from "../utils/ApiError.js";
 import { packedBatches } from "../utils/packedRead.js";
-import { cachedValue } from "../realtime/responseCache.js";
-import { isChangeStreamActive, onInvalidate } from "../realtime/changeFeed.js";
+import { enqueueWarmTask } from "../utils/backgroundWarmQueue.js";
+import {
+  isChangeStreamActive,
+  onInvalidate,
+} from "../realtime/changeFeed.js";
 import {
   classifyPayment,
   normalizePaymentMethod,
@@ -759,61 +762,226 @@ function sortByDateMsDesc(entries, msOf) {
   );
 }
 
-async function buildUpiLedger(user) {
+const UPI_LEDGER_MAX_SCOPES = 16;
+const UPI_LEDGER_MAX_AGE_MS = 30 * 60_000;
+const upiLedgerStore = new Map(); // scopeKey -> ledger state
+const inflightLedgerBuilds = new Map(); // scopeKey -> Promise
+const activeLedgerBuilds = new Set(); // tracks concurrent cold builds for delta capture
+let upiLedgerEpoch = 0;
+
+const paymentSignature = (p) => JSON.stringify([
+  p.__v ?? null,
+  p.updatedAt ? new Date(p.updatedAt).getTime() : null,
+  p.type ?? null,
+  p.verificationStatus ?? null,
+  p.paymentMethod ?? null,
+  p.amount ?? null,
+  p.paymentBreakdown ?? null,
+  p.collectedAmount ?? null,
+  p.collectedPhonePe ?? null,
+  p.isCollected ?? null,
+  p.isPhonePeCollected ?? null,
+  p.customPaymentDate ? new Date(p.customPaymentDate).getTime() : null,
+  p.paymentDate ? new Date(p.paymentDate).getTime() : null,
+  p.paymentTime ?? null,
+  Array.isArray(p.verificationHistory) ? p.verificationHistory.length : null,
+  Array.isArray(p.collectionHistory) ? p.collectionHistory.length : 0,
+  p.customer?.fullName ?? null,
+  p.customer?.mobileNumber ?? null,
+  p.vehicle?.vehicleName ?? null,
+  p.vehicle?.vehicleNumber ?? null,
+  p.note ?? null,
+  p.transactionId ?? null,
+  p.upiLast4 ?? null,
+  p.company ? String(p.company) : null,
+]);
+
+const compareEntriesDesc = (aMs, aId, bMs, bId) => {
+  if (aMs !== bMs) return bMs > aMs ? 1 : -1;
+  if (aId === bId) return 0;
+  return bId.localeCompare(aId);
+};
+
+function findEntryInsertIndex(list, entry, msKey) {
+  let lo = 0;
+  let hi = list.length;
+  const eMs = entry[msKey];
+  const eId = entry.idStr;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const item = list[mid];
+    if (compareEntriesDesc(item[msKey], item.idStr, eMs, eId) < 0) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function removeSortedEntry(list, entry, msKey) {
+  let idx = findEntryInsertIndex(list, entry, msKey);
+  if (list[idx] !== entry) {
+    idx = list.indexOf(entry);
+    if (idx === -1) return;
+  }
+  list.splice(idx, 1);
+}
+
+function insertSortedEntry(list, entry, msKey) {
+  const idx = findEntryInsertIndex(list, entry, msKey);
+  list.splice(idx, 0, entry);
+}
+
+function buildChannelSummaryMeta(part) {
+  const collectedMs = toTimestampMs(part.collectedAt);
+  return {
+    amount: part.amount,
+    amountPaise: Math.round(part.amount * 100),
+    verifiedPaise: Math.round(part.verifiedAmount * 100),
+    remainingPaise: Math.round(part.remainingAmount * 100),
+    verified: part.verified,
+    collectedAt: part.collectedAt,
+    collectedMs,
+    collectedDay: collectedMs > -Infinity ? toDayKey(collectedMs) : null,
+  };
+}
+
+function buildUpiEntry(payment) {
+  const row = scopeToChannels(upiPaymentRow(payment), UPI_CHANNELS);
+  const createdMs = toTimestampMs(row.createdAt);
+  const effectiveMs = row.effectivePaymentDate ? toTimestampMs(row.effectivePaymentDate) : createdMs;
+  const effectivePaymentDay = row.effectivePaymentDate ? row.paymentDay : row.recordedDay;
+  return {
+    idStr: String(row._id),
+    sig: paymentSignature(payment),
+    entriesIndex: -1,
+    row,
+    createdMs,
+    effectiveMs,
+    effectivePaymentDay,
+    hasReview: row.reviewReasons.length > 0,
+    channelMeta: {
+      phonepe: buildChannelSummaryMeta(row.verification.phonepe),
+      gpay: buildChannelSummaryMeta(row.verification.gpay),
+      razorpay: buildChannelSummaryMeta(row.verification.razorpay),
+    },
+  };
+}
+
+function fastScopedSummaryViewFromEntry(entry, channels, dateType) {
+  const row = entry.row;
+  let amountPaise = 0;
+  let verifiedPaise = 0;
+  let remainingPaise = 0;
+  let positiveCount = 0;
+  let allVerified = true;
+  let anyVerified = false;
+  let collectedMs = -Infinity;
+  let collectedDay = null;
+  const matchedChannels = [];
+  for (const ch of channels) {
+    const part = entry.channelMeta[ch];
+    if (!(part.amount > 0)) continue;
+    positiveCount += 1;
+    matchedChannels.push(ch);
+    amountPaise += part.amountPaise;
+    verifiedPaise += part.verifiedPaise;
+    remainingPaise += part.remainingPaise;
+    if (part.verified) anyVerified = true;
+    else allVerified = false;
+    if (part.collectedMs > collectedMs) {
+      collectedMs = part.collectedMs;
+      collectedDay = part.collectedDay;
+    }
+  }
+  if (amountPaise <= 0) return null;
+  const dateDay = dateType === "created"
+    ? row.recordedDay
+    : dateType === "collected"
+      ? collectedDay
+      : entry.effectivePaymentDay;
+  const amountScaled = amountPaise / 100;
+  const remainingScaled = remainingPaise / 100;
+  return {
+    visibleChannels: matchedChannels,
+    upiAmount: amountScaled,
+    verifiedAmount: verifiedPaise / 100,
+    remainingAmount: remainingScaled,
+    amountPaise,
+    verifiedPaise,
+    remainingPaise,
+    verified: !entry.hasReview && positiveCount > 0 && allVerified,
+    anyVerified,
+    hasReview: entry.hasReview,
+    dateDay,
+  };
+}
+
+async function buildUpiLedger(user, buildTracker = null) {
+  const scopeOwnerId = process.env.PAYMENTS_SCOPE_BY_COMPANY === "true"
+    ? String(staffId(user?.company ?? user?.createdBy ?? user?._id) || "")
+    : "";
   const candidate = baseDigitalQuery();
-  const scope = await upiScope(user, { candidate });
-  const paymentQuery = { ...candidate, ...scope };
-  const payments = await PaymentHistory.find(paymentQuery)
-    .select(viewFields)
+  const scopePromise = upiScope(user, { candidate });
+  const usersPromise = User.find({})
+    .select("fullName username")
+    .batchSize(1000)
     .lean();
 
-  const entries = payments.map((payment) => {
-    const row = scopeToChannels(upiPaymentRow(payment), UPI_CHANNELS);
-    const createdMs = toTimestampMs(row.createdAt);
-    const effectiveMs = row.effectivePaymentDate ? toTimestampMs(row.effectivePaymentDate) : createdMs;
-    const effectivePaymentDay = row.effectivePaymentDate ? row.paymentDay : row.recordedDay;
-    return {
-      row,
-      createdMs,
-      effectiveMs,
-      effectivePaymentDay,
-    };
-  });
+  const scope = await scopePromise;
+  const paymentQuery = { ...candidate, ...scope };
+  const [payments, allUsers] = await Promise.all([
+    PaymentHistory.find(paymentQuery)
+      .select(fields)
+      .batchSize(5000)
+      .lean(),
+    usersPromise,
+  ]);
 
-  const creatorIds = [
-    ...new Set(
-      entries
-        .map((entry) => entry.row.createdBy)
-        .filter((id) => mongoose.isObjectIdOrHexString(id))
-        .map(String),
-    ),
-  ];
-  const creators = creatorIds.length
-    ? await User.find({ _id: { $in: creatorIds } })
-        .select("fullName username")
-        .lean()
-    : [];
+  const entries = [];
+  const entriesById = new Map();
+  for (const payment of payments) {
+    const entry = buildUpiEntry(payment);
+    entry.entriesIndex = entries.length;
+    entries.push(entry);
+    entriesById.set(entry.idStr, entry);
+  }
+
   const creatorsById = new Map(
-    creators.map((creator) => [String(creator._id), creatorSnapshot(creator)]),
+    allUsers.map((creator) => [String(creator._id), creatorSnapshot(creator)]),
   );
 
-  const byPayment = [...entries].sort(
-    (a, b) =>
-      b.effectiveMs - a.effectiveMs ||
-      String(b.row._id).localeCompare(String(a.row._id)),
+  const byPayment = [...entries].sort((a, b) =>
+    compareEntriesDesc(a.effectiveMs, a.idStr, b.effectiveMs, b.idStr),
   );
-  const byCreated = [...entries].sort(
-    (a, b) =>
-      b.createdMs - a.createdMs ||
-      String(b.row._id).localeCompare(String(a.row._id)),
+  const byCreated = [...entries].sort((a, b) =>
+    compareEntriesDesc(a.createdMs, a.idStr, b.createdMs, b.idStr),
   );
 
-  const ledger = { entries, byPayment, byCreated, creatorsById, viewCache: new Map() };
-  // Pre-build initial tabs in memory so first page open serves in microseconds.
-  for (const tab of ["all", "pending", "today"]) {
-    for (const section of ["page", "summary"]) {
-      serveUpiFromLedger(ledger, parseUpiQuery({ tab, method: "all", dateType: "payment", page: "1", limit: "25", section }));
-    }
+  const ledger = {
+    scopeKey: upiScopeKey(user),
+    scopeOwnerId: scopeOwnerId || null,
+    builtAt: Date.now(),
+    needsFullRebuild: false,
+    entries,
+    entriesById,
+    byPayment,
+    byCreated,
+    creatorsById,
+    viewCache: new Map(),
+    dirtyPaymentIds: buildTracker ? new Set(buildTracker.dirtyPaymentIds) : new Set(),
+    dirtyCreatorIds: buildTracker ? new Set(buildTracker.dirtyCreatorIds) : new Set(),
+    pendingCreateSinceMs: buildTracker ? buildTracker.pendingCreateSinceMs : null,
+    dirtyCreatorsRefresh: buildTracker ? buildTracker.dirtyCreatorsRefresh : false,
+    flushPromise: null,
+  };
+  if (
+    ledger.dirtyPaymentIds.size > 0 ||
+    ledger.dirtyCreatorIds.size > 0 ||
+    ledger.pendingCreateSinceMs != null ||
+    ledger.dirtyCreatorsRefresh
+  ) {
+    await flushLedgerDeltas(ledger);
+  } else {
+    prewarmLedgerViews(ledger);
   }
   return ledger;
 }
@@ -831,11 +999,14 @@ function accumulateSummaryFromRows(entries, filter, today, yesterday, search) {
 
   for (const entry of entries) {
     const row = entry.row ?? entry;
+    const useEntryMeta = Boolean(entry.channelMeta);
     for (const method of methodsToScan) {
       if (UPI_CHANNELS.includes(method) && row.verification[method].amount <= 0) continue;
       if (method === "mixed" && row.paymentMethod !== "mixed") continue;
       const channels = UPI_CHANNELS.includes(method) ? [method] : UPI_CHANNELS;
-      const baseScoped = fastScopedSummaryView(row, channels, filter.dateType);
+      const baseScoped = useEntryMeta
+        ? fastScopedSummaryViewFromEntry(entry, channels, filter.dateType)
+        : fastScopedSummaryView(row, channels, filter.dateType);
       if (
         !baseScoped ||
         !matchesSearchWithAmounts(row, baseScoped.upiAmount, baseScoped.remainingAmount, search)
@@ -857,7 +1028,9 @@ function accumulateSummaryFromRows(entries, filter, today, yesterday, search) {
             const sub = baseScoped.visibleChannels.filter(
               (ch) => row.verification[ch].verified === (tab === "completed"),
             );
-            target = sub.length ? fastScopedSummaryView(row, sub, filter.dateType) : null;
+            target = sub.length
+              ? (useEntryMeta ? fastScopedSummaryViewFromEntry(entry, sub, filter.dateType) : fastScopedSummaryView(row, sub, filter.dateType))
+              : null;
           } else if (tab === "pending") {
             if (!baseScoped.visibleChannels.some((ch) => !row.verification[ch].verified)) target = null;
           } else if (tab === "completed") {
@@ -873,7 +1046,9 @@ function accumulateSummaryFromRows(entries, filter, today, yesterday, search) {
           const sub = baseScoped.visibleChannels.filter(
             (ch) => row.verification[ch].verified === (filter.tab === "completed"),
           );
-          selectedTarget = sub.length ? fastScopedSummaryView(row, sub, filter.dateType) : null;
+          selectedTarget = sub.length
+            ? (useEntryMeta ? fastScopedSummaryViewFromEntry(entry, sub, filter.dateType) : fastScopedSummaryView(row, sub, filter.dateType))
+            : null;
         } else if (filter.tab === "pending") {
           if (!baseScoped.visibleChannels.some((ch) => !row.verification[ch].verified)) selectedTarget = null;
         } else if (filter.tab === "completed") {
@@ -891,7 +1066,9 @@ function accumulateSummaryFromRows(entries, filter, today, yesterday, search) {
           const sub = baseScoped.visibleChannels.filter(
             (ch) => row.verification[ch].verified === (filter.tab === "completed"),
           );
-          methodTarget = sub.length ? fastScopedSummaryView(row, sub, filter.dateType) : null;
+          methodTarget = sub.length
+            ? (useEntryMeta ? fastScopedSummaryViewFromEntry(entry, sub, filter.dateType) : fastScopedSummaryView(row, sub, filter.dateType))
+            : null;
         } else if (filter.tab === "pending") {
           if (!baseScoped.visibleChannels.some((ch) => !row.verification[ch].verified)) methodTarget = null;
         } else if (filter.tab === "completed") {
@@ -915,9 +1092,9 @@ function accumulateSummaryFromRows(entries, filter, today, yesterday, search) {
   return { summary, methodTotals, stats };
 }
 
-function serveUpiFromLedger(ledger, filter) {
-  const today = toDayKey(new Date());
-  const yesterday = addDayKeys(today, -1);
+function serveUpiFromLedger(ledger, filter, { nowToday, nowYesterday } = {}) {
+  const today = nowToday || toDayKey(new Date());
+  const yesterday = nowYesterday || addDayKeys(today, -1);
   const search = filter.search.toLowerCase();
   const cacheKey = JSON.stringify([
     filter.section,
@@ -935,7 +1112,7 @@ function serveUpiFromLedger(ledger, filter) {
   if (cachedView) return cachedView;
   const cacheAndReturn = (payload) => {
     if (ledger.viewCache) {
-      if (ledger.viewCache.size >= 64) {
+      if (ledger.viewCache.size >= 128) {
         ledger.viewCache.delete(ledger.viewCache.keys().next().value);
       }
       ledger.viewCache.set(cacheKey, payload);
@@ -990,8 +1167,9 @@ function serveUpiFromLedger(ledger, filter) {
   const pageSize = filter.limit === "all" ? Infinity : Number(filter.limit);
   const end = filter.limit === "all" ? Infinity : skip + pageSize;
   const needsRuntimeSort = filter.dateType === "collected";
+  const fastPagedMode = !needsRuntimeSort && filter.section === "page" && filter.limit !== "all";
   const matched = [];
-  const tailRows = [];
+  const tailRing = fastPagedMode ? new Array(pageSize) : null;
   let total = 0;
 
   for (const entry of orderedEntries) {
@@ -1021,45 +1199,46 @@ function serveUpiFromLedger(ledger, filter) {
       if (scopedRow.upiAmount <= 0) continue;
     }
 
-    const datedRow =
+    const dateDay =
       filter.dateType === "payment"
-        ? {
-            ...scopedRow,
-            dateValue: scopedRow.effectivePaymentDate ?? scopedRow.createdAt,
-            dateDay: entry.effectivePaymentDay,
-          }
+        ? entry.effectivePaymentDay
         : filter.dateType === "created"
-          ? {
-              ...scopedRow,
-              dateValue: scopedRow.createdAt,
-              dateDay: scopedRow.recordedDay,
-            }
-          : withDateBasis(scopedRow, filter.dateType);
+          ? scopedRow.recordedDay
+          : (scopedRow.collectedDay ?? null);
 
     if (
-      (filter.month && !datedRow.dateDay?.startsWith(`${filter.month}-`)) ||
-      (filter.date && datedRow.dateDay !== filter.date) ||
-      (filter.tab === "today" && datedRow.dateDay !== today) ||
-      (filter.tab === "yesterday" && datedRow.dateDay !== yesterday)
+      (filter.month && !dateDay?.startsWith(`${filter.month}-`)) ||
+      (filter.date && dateDay !== filter.date) ||
+      (filter.tab === "today" && dateDay !== today) ||
+      (filter.tab === "yesterday" && dateDay !== yesterday)
     ) {
       continue;
     }
 
     total += 1;
-    if (needsRuntimeSort || filter.section === "all" || filter.limit === "all") {
-      const sortMs =
-        filter.dateType === "payment"
-          ? entry.effectiveMs
-          : filter.dateType === "created"
-            ? entry.createdMs
-            : toTimestampMs(datedRow.dateValue);
-      matched.push({ row: datedRow, sortMs });
+    const dateValue =
+      filter.dateType === "payment"
+        ? (scopedRow.effectivePaymentDate ?? scopedRow.createdAt)
+        : filter.dateType === "created"
+          ? scopedRow.createdAt
+          : scopedRow.collectedAt;
+
+    if (fastPagedMode) {
+      const rank = total - 1;
+      const item = { rank, scopedRow, dateValue, dateDay };
+      if (rank >= skip && rank < end) matched.push(item);
+      tailRing[rank % pageSize] = item;
       continue;
     }
-    const rank = total - 1;
-    if (rank >= skip && rank < end) matched.push({ rank, row: datedRow });
-    tailRows.push({ rank, row: datedRow });
-    if (tailRows.length > pageSize) tailRows.shift();
+
+    const datedRow = { ...scopedRow, dateValue, dateDay };
+    const sortMs =
+      filter.dateType === "payment"
+        ? entry.effectiveMs
+        : filter.dateType === "created"
+          ? entry.createdMs
+          : toTimestampMs(dateValue);
+    matched.push({ row: datedRow, sortMs });
   }
 
   const totalPages =
@@ -1068,7 +1247,18 @@ function serveUpiFromLedger(ledger, filter) {
   const pageSkip = filter.limit === "all" ? 0 : (page - 1) * pageSize;
 
   let selectedRows;
-  if (needsRuntimeSort) {
+  if (fastPagedMode) {
+    const items = page === filter.page
+      ? matched
+      : tailRing
+          .filter((item) => item && item.rank >= pageSkip && item.rank < pageSkip + pageSize)
+          .sort((a, b) => a.rank - b.rank);
+    selectedRows = items.map(({ scopedRow, dateValue, dateDay }) => ({
+      ...scopedRow,
+      dateValue,
+      dateDay,
+    }));
+  } else if (needsRuntimeSort) {
     matched.sort(
       (a, b) =>
         b.sortMs - a.sortMs ||
@@ -1078,15 +1268,11 @@ function serveUpiFromLedger(ledger, filter) {
       filter.limit === "all"
         ? matched.map((item) => item.row)
         : matched.slice(pageSkip, pageSkip + pageSize).map((item) => item.row);
-  } else if (filter.section === "all" || filter.limit === "all") {
+  } else {
     selectedRows =
       filter.limit === "all"
         ? matched.map((item) => item.row)
         : matched.slice(pageSkip, pageSkip + pageSize).map((item) => item.row);
-  } else {
-    selectedRows = (page === filter.page ? matched : tailRows)
-      .filter(({ rank }) => rank >= pageSkip && rank < pageSkip + pageSize)
-      .map(({ row }) => row);
   }
 
   const visibleData = selectedRows.map((row) => ({
@@ -1163,44 +1349,507 @@ function serveUpiFromLedger(ledger, filter) {
   });
 }
 
+function prewarmDefaultSummaries(ledger, today, yesterday) {
+  const methodKeys = ["all", ...UPI_CHANNELS];
+  const statsAccumulators = Object.fromEntries(
+    TABS.map((tab) => [tab, createSummaryAccumulator()]),
+  );
+  const methodAccumulatorsByTab = Object.fromEntries(
+    TABS.map((tab) => [
+      tab,
+      Object.fromEntries(methodKeys.map((method) => [method, createSummaryAccumulator()])),
+    ]),
+  );
+
+  for (const entry of ledger.entries) {
+    const row = entry.row;
+    for (const method of methodKeys) {
+      if (UPI_CHANNELS.includes(method) && row.verification[method].amount <= 0) continue;
+      const channels = UPI_CHANNELS.includes(method) ? [method] : UPI_CHANNELS;
+      const baseScoped = fastScopedSummaryViewFromEntry(entry, channels, "payment");
+      if (!baseScoped) continue;
+
+      for (const tab of TABS) {
+        let target = baseScoped;
+        if ((tab === "pending" || tab === "completed") && baseScoped.visibleChannels.length > 1) {
+          const sub = baseScoped.visibleChannels.filter(
+            (ch) => row.verification[ch].verified === (tab === "completed"),
+          );
+          target = sub.length ? fastScopedSummaryViewFromEntry(entry, sub, "payment") : null;
+        } else if (tab === "pending") {
+          if (!baseScoped.visibleChannels.some((ch) => !row.verification[ch].verified)) target = null;
+        } else if (tab === "completed") {
+          if (!baseScoped.anyVerified) target = null;
+        }
+        if (
+          !target ||
+          (tab === "today" && target.dateDay !== today) ||
+          (tab === "yesterday" && target.dateDay !== yesterday)
+        ) {
+          continue;
+        }
+        if (method === "all") addSummaryValues(statsAccumulators[tab], target);
+        addSummaryValues(methodAccumulatorsByTab[tab][method], target);
+      }
+    }
+  }
+
+  const stats = Object.fromEntries(
+    TABS.map((tab) => [tab, finishSummary(statsAccumulators[tab])]),
+  );
+  const fullStats = { ...stats, verified: stats.completed };
+  for (const tab of TABS) {
+    const summary = stats[tab];
+    const methodTotals = Object.fromEntries(
+      methodKeys.map((method) => {
+        const t = finishSummary(methodAccumulatorsByTab[tab][method]);
+        return [method, { amount: t.amount, count: t.count }];
+      }),
+    );
+    const total = summary.count;
+    const totalPages = Math.max(1, Math.ceil(total / 25));
+    const cacheKey = JSON.stringify(["summary", tab, "all", "", "", "", "payment", 1, "25", today]);
+    ledger.viewCache.set(cacheKey, {
+      success: true,
+      dateType: "payment",
+      dateBasis: DATE_BASIS.payment,
+      total,
+      summary,
+      methodTotals,
+      stats: fullStats,
+      pagination: {
+        page: 1,
+        pageSize: 25,
+        total,
+        totalPages,
+        from: total ? 1 : 0,
+        to: Math.min(total, 25),
+      },
+      today,
+      yesterday,
+    });
+  }
+}
+
+function prewarmLedgerViews(ledger) {
+  if (!ledger) return;
+  const today = toDayKey(new Date());
+  const yesterday = addDayKeys(today, -1);
+  prewarmDefaultSummaries(ledger, today, yesterday);
+  for (const tab of TABS) {
+    serveUpiFromLedger(
+      ledger,
+      parseUpiQuery({ tab, method: "all", dateType: "payment", page: "1", limit: "25", section: "page" }),
+      { nowToday: today, nowYesterday: yesterday },
+    );
+  }
+}
+
+function removeEntryFromLedger(ledger, existing) {
+  if (!existing) return false;
+  ledger.entriesById.delete(existing.idStr);
+  removeSortedEntry(ledger.byPayment, existing, "effectiveMs");
+  removeSortedEntry(ledger.byCreated, existing, "createdMs");
+  const idx = existing.entriesIndex;
+  const last = ledger.entries.pop();
+  if (last && idx >= 0 && idx < ledger.entries.length) {
+    last.entriesIndex = idx;
+    ledger.entries[idx] = last;
+  }
+  return true;
+}
+
+function upsertEntryInLedger(ledger, payment) {
+  const idStr = String(payment._id);
+  const existing = ledger.entriesById.get(idStr);
+  const sig = paymentSignature(payment);
+  if (existing && existing.sig === sig) return false;
+
+  if (!UPI_RECEIPT_TYPES.includes(payment.type)) {
+    return removeEntryFromLedger(ledger, existing);
+  }
+  const entry = buildUpiEntry(payment);
+  if (entry.row.upiAmount <= 0) {
+    return removeEntryFromLedger(ledger, existing);
+  }
+  if (existing) {
+    entry.entriesIndex = existing.entriesIndex;
+    ledger.entries[existing.entriesIndex] = entry;
+    removeSortedEntry(ledger.byPayment, existing, "effectiveMs");
+    removeSortedEntry(ledger.byCreated, existing, "createdMs");
+    insertSortedEntry(ledger.byPayment, entry, "effectiveMs");
+    insertSortedEntry(ledger.byCreated, entry, "createdMs");
+  } else {
+    entry.entriesIndex = ledger.entries.length;
+    ledger.entries.push(entry);
+    insertSortedEntry(ledger.byPayment, entry, "effectiveMs");
+    insertSortedEntry(ledger.byCreated, entry, "createdMs");
+  }
+  ledger.entriesById.set(idStr, entry);
+  return true;
+}
+
+async function paymentBelongsToScopedLedger(ledger, payment) {
+  if (!ledger.scopeOwnerId) return true;
+  if (payment.company != null) return String(payment.company) === ledger.scopeOwnerId;
+  const bId = staffId(payment.bookingId);
+  if (!bId) return false;
+  return Boolean(await Booking.exists({ _id: bId, company: new mongoose.Types.ObjectId(ledger.scopeOwnerId) }));
+}
+
+async function applySavedPaymentToWarmLedgers(saved) {
+  if (!saved?._id || process.env.DASHBOARD_CACHE === "off" || !isChangeStreamActive()) return;
+  const idStr = String(saved._id);
+  for (const tracker of activeLedgerBuilds) {
+    tracker.dirtyPaymentIds.add(idStr);
+  }
+  for (const ledger of upiLedgerStore.values()) {
+    if (ledger.needsFullRebuild) continue;
+    if (ledger.flushPromise) await ledger.flushPromise.catch(() => {});
+    const allowed = await paymentBelongsToScopedLedger(ledger, saved);
+    let changed = false;
+    if (!allowed) {
+      changed = removeEntryFromLedger(ledger, ledger.entriesById.get(idStr));
+    } else {
+      changed = upsertEntryInLedger(ledger, saved);
+      const creatorId = staffId(saved.createdBy);
+      if (creatorId && !ledger.creatorsById.has(String(creatorId))) {
+        const creator = await User.findById(creatorId).select("fullName username").lean().catch(() => null);
+        if (creator) ledger.creatorsById.set(String(creator._id), creatorSnapshot(creator));
+      }
+    }
+    if (changed) {
+      ledger.builtAt = Date.now();
+      ledger.viewCache.clear();
+      prewarmLedgerViews(ledger);
+    }
+  }
+}
+
+async function flushLedgerDeltas(ledger) {
+  if (ledger.flushPromise) return ledger.flushPromise;
+  const run = async () => {
+    const epochAtStart = upiLedgerEpoch;
+    while (
+      ledger.dirtyPaymentIds.size > 0 ||
+      ledger.dirtyCreatorIds.size > 0 ||
+      ledger.pendingCreateSinceMs != null ||
+      ledger.dirtyCreatorsRefresh
+    ) {
+      if (epochAtStart !== upiLedgerEpoch || ledger.needsFullRebuild) return;
+      const dirtyIds = [...ledger.dirtyPaymentIds];
+      ledger.dirtyPaymentIds.clear();
+      const dirtyCreators = [...ledger.dirtyCreatorIds];
+      ledger.dirtyCreatorIds.clear();
+      const sinceMs = ledger.pendingCreateSinceMs;
+      ledger.pendingCreateSinceMs = null;
+      const refreshAllCreators = ledger.dirtyCreatorsRefresh;
+      ledger.dirtyCreatorsRefresh = false;
+
+      let changed = false;
+      const missingCreatorIds = new Set();
+
+      if (refreshAllCreators) {
+        const users = await User.find({}).select("fullName username").lean();
+        if (epochAtStart !== upiLedgerEpoch) return;
+        for (const u of users) {
+          ledger.creatorsById.set(String(u._id), creatorSnapshot(u));
+        }
+        changed = true;
+      } else if (dirtyCreators.length) {
+        const validIds = dirtyCreators.filter((id) => mongoose.isObjectIdOrHexString(id));
+        if (validIds.length) {
+          const users = await User.find({ _id: { $in: validIds } }).select("fullName username").lean();
+          if (epochAtStart !== upiLedgerEpoch) return;
+          const foundSet = new Set();
+          for (const u of users) {
+            const k = String(u._id);
+            foundSet.add(k);
+            ledger.creatorsById.set(k, creatorSnapshot(u));
+          }
+          for (const id of validIds) {
+            if (!foundSet.has(id)) ledger.creatorsById.delete(id);
+          }
+          changed = true;
+        }
+      }
+
+      const docsById = new Map();
+      const validPaymentIds = dirtyIds.filter((id) => mongoose.isObjectIdOrHexString(id));
+      if (validPaymentIds.length) {
+        const docs = await PaymentHistory.find({ _id: { $in: validPaymentIds } }).select(fields).lean();
+        if (epochAtStart !== upiLedgerEpoch) return;
+        for (const doc of docs) docsById.set(String(doc._id), doc);
+        for (const id of validPaymentIds) {
+          if (!docsById.has(id)) {
+            if (removeEntryFromLedger(ledger, ledger.entriesById.get(id))) changed = true;
+          }
+        }
+      }
+
+      if (sinceMs != null && Number.isFinite(sinceMs)) {
+        const recentQuery = { ...baseDigitalQuery(), createdAt: { $gte: new Date(sinceMs) } };
+        if (ledger.scopeOwnerId) {
+          recentQuery.$or = [
+            { company: new mongoose.Types.ObjectId(ledger.scopeOwnerId) },
+            { company: null },
+          ];
+        }
+        const recentDocs = await PaymentHistory.find(recentQuery).select(fields).lean();
+        if (epochAtStart !== upiLedgerEpoch) return;
+        for (const doc of recentDocs) docsById.set(String(doc._id), doc);
+      }
+
+      if (docsById.size) {
+        for (const doc of docsById.values()) {
+          const idStr = String(doc._id);
+          const allowed = await paymentBelongsToScopedLedger(ledger, doc);
+          if (epochAtStart !== upiLedgerEpoch) return;
+          if (!allowed) {
+            if (removeEntryFromLedger(ledger, ledger.entriesById.get(idStr))) changed = true;
+            continue;
+          }
+          if (upsertEntryInLedger(ledger, doc)) {
+            changed = true;
+            const cId = staffId(doc.createdBy);
+            if (cId && !ledger.creatorsById.has(String(cId))) missingCreatorIds.add(String(cId));
+          }
+        }
+      }
+
+      if (missingCreatorIds.size) {
+        const extraUsers = await User.find({ _id: { $in: [...missingCreatorIds] } }).select("fullName username").lean();
+        if (epochAtStart !== upiLedgerEpoch) return;
+        for (const u of extraUsers) {
+          ledger.creatorsById.set(String(u._id), creatorSnapshot(u));
+        }
+      }
+
+      if (changed) {
+        ledger.builtAt = Date.now();
+        ledger.viewCache.clear();
+        prewarmLedgerViews(ledger);
+      }
+    }
+  };
+  ledger.flushPromise = run().finally(() => {
+    ledger.flushPromise = null;
+  });
+  return ledger.flushPromise;
+}
+
+const DELTA_FLUSH_DELAY_MS = 15;
+let deltaFlushTimer = null;
+function scheduleDeltaFlush() {
+  if (deltaFlushTimer) return;
+  deltaFlushTimer = setTimeout(() => {
+    deltaFlushTimer = null;
+    if (process.env.DASHBOARD_CACHE === "off" || !isChangeStreamActive()) return;
+    for (const ledger of upiLedgerStore.values()) {
+      if (
+        !ledger.needsFullRebuild &&
+        (ledger.dirtyPaymentIds.size > 0 ||
+          ledger.dirtyCreatorIds.size > 0 ||
+          ledger.pendingCreateSinceMs != null ||
+          ledger.dirtyCreatorsRefresh)
+      ) {
+        flushLedgerDeltas(ledger).catch(() => {});
+      }
+    }
+  }, DELTA_FLUSH_DELAY_MS);
+  deltaFlushTimer.unref?.();
+}
+
+function storeUpiLedger(key, ledger) {
+  if (process.env.DASHBOARD_CACHE === "off" || !isChangeStreamActive()) return null;
+  upiLedgerStore.delete(key);
+  upiLedgerStore.set(key, ledger);
+  while (upiLedgerStore.size > UPI_LEDGER_MAX_SCOPES) {
+    upiLedgerStore.delete(upiLedgerStore.keys().next().value);
+  }
+  return ledger;
+}
+
+async function getOrBuildWarmUpiLedger(user) {
+  const key = upiScopeKey(user);
+  const cached = upiLedgerStore.get(key);
+  if (
+    cached &&
+    !cached.needsFullRebuild &&
+    Date.now() - cached.builtAt < UPI_LEDGER_MAX_AGE_MS
+  ) {
+    upiLedgerStore.delete(key);
+    upiLedgerStore.set(key, cached);
+    if (
+      cached.dirtyPaymentIds.size > 0 ||
+      cached.dirtyCreatorIds.size > 0 ||
+      cached.pendingCreateSinceMs != null ||
+      cached.dirtyCreatorsRefresh
+    ) {
+      await flushLedgerDeltas(cached);
+    }
+    if (!cached.needsFullRebuild) return cached;
+  }
+
+  const inflight = inflightLedgerBuilds.get(key);
+  if (inflight) {
+    const built = await inflight;
+    if (built && !built.needsFullRebuild) {
+      await flushLedgerDeltas(built);
+      return built;
+    }
+  }
+
+  const epochAtStart = upiLedgerEpoch;
+  const tracker = {
+    dirtyPaymentIds: new Set(),
+    dirtyCreatorIds: new Set(),
+    pendingCreateSinceMs: null,
+    dirtyCreatorsRefresh: false,
+  };
+  activeLedgerBuilds.add(tracker);
+  const promise = buildUpiLedger(user, tracker)
+    .then((ledger) => {
+      if (epochAtStart !== upiLedgerEpoch || process.env.DASHBOARD_CACHE === "off" || !isChangeStreamActive()) {
+        return ledger;
+      }
+      storeUpiLedger(key, ledger);
+      return ledger;
+    })
+    .finally(() => {
+      activeLedgerBuilds.delete(tracker);
+      if (inflightLedgerBuilds.get(key) === promise) inflightLedgerBuilds.delete(key);
+    });
+  inflightLedgerBuilds.set(key, promise);
+  return promise;
+}
+
 let upiAutoRewarm = false;
 let upiRewarmTimer = null;
-onInvalidate((topics) => {
+function scheduleWarmRewarm(delayMs = 100) {
   if (!upiAutoRewarm) return;
-  const deps = upiLedgerTopics();
-  if (topics && !topics.some((t) => deps.includes(t))) return;
   clearTimeout(upiRewarmTimer);
   upiRewarmTimer = setTimeout(() => {
-    warmUpiLedger().catch(() => {});
-  }, 250);
+    upiRewarmTimer = null;
+    enqueueWarmTask("upi-ledger", () => warmUpiLedger(), { delayMs: 25 });
+  }, delayMs);
   upiRewarmTimer.unref?.();
+}
+
+onInvalidate((topics, meta) => {
+  if (process.env.DASHBOARD_CACHE === "off" || !topics || !isChangeStreamActive() || meta?.structural) {
+    upiLedgerEpoch += 1;
+    upiLedgerStore.clear();
+    inflightLedgerBuilds.clear();
+    activeLedgerBuilds.clear();
+    clearTimeout(upiRewarmTimer);
+    clearTimeout(deltaFlushTimer);
+    upiRewarmTimer = null;
+    deltaFlushTimer = null;
+    return;
+  }
+
+  if (meta?.source === "changeStream") {
+    if (meta.coll === "paymenthistories" && meta.documentId) {
+      for (const tracker of activeLedgerBuilds) tracker.dirtyPaymentIds.add(meta.documentId);
+      for (const ledger of upiLedgerStore.values()) ledger.dirtyPaymentIds.add(meta.documentId);
+      scheduleDeltaFlush();
+      return;
+    }
+    if (meta.coll === "users" && meta.documentId) {
+      for (const tracker of activeLedgerBuilds) tracker.dirtyCreatorIds.add(meta.documentId);
+      for (const ledger of upiLedgerStore.values()) ledger.dirtyCreatorIds.add(meta.documentId);
+      scheduleDeltaFlush();
+      return;
+    }
+    if (meta.coll === "bookings") return;
+  }
+
+  if (meta?.source === "request") {
+    if (meta.phase === "start") return;
+    if (meta.phase === "commit") {
+      if (/^\/api\/v1\/dashboard\/payments-history\/upi\/[^/?]+\/verify(?:[/?]|$)/.test(meta.originalUrl || "")) {
+        return;
+      }
+      const cashMatch = /^\/api\/v1\/dashboard\/payments-history\/cash\/([^/?]+)\/collect(?:[/?]|$)/.exec(meta.originalUrl || "");
+      if (cashMatch) {
+        const payId = cashMatch[1];
+        for (const tracker of activeLedgerBuilds) tracker.dirtyPaymentIds.add(payId);
+        for (const ledger of upiLedgerStore.values()) ledger.dirtyPaymentIds.add(payId);
+        scheduleDeltaFlush();
+        return;
+      }
+      if (topics.includes("payments")) {
+        const since = meta.startedAt - 2000;
+        for (const tracker of activeLedgerBuilds) {
+          tracker.pendingCreateSinceMs = Math.min(tracker.pendingCreateSinceMs ?? Infinity, since);
+        }
+        for (const ledger of upiLedgerStore.values()) {
+          ledger.pendingCreateSinceMs = Math.min(ledger.pendingCreateSinceMs ?? Infinity, since);
+        }
+        scheduleDeltaFlush();
+        return;
+      }
+      if (topics.includes("users") || topics.includes("staff")) {
+        for (const tracker of activeLedgerBuilds) tracker.dirtyCreatorsRefresh = true;
+        for (const ledger of upiLedgerStore.values()) ledger.dirtyCreatorsRefresh = true;
+        scheduleDeltaFlush();
+        return;
+      }
+    }
+    return;
+  }
+
+  const deps = upiLedgerTopics();
+  if (!topics.some((t) => deps.includes(t))) return;
+  for (const ledger of upiLedgerStore.values()) ledger.needsFullRebuild = true;
+  if (upiAutoRewarm) {
+    scheduleWarmRewarm(meta?.source === "resync" ? 10 : 150);
+  }
 });
+
+let warmUpiFlight = null;
 
 export async function warmUpiLedger({ autoRewarm = false } = {}) {
   if (autoRewarm) upiAutoRewarm = true;
-  if (
-    process.env.DASHBOARD_CACHE === "off" ||
-    process.env.PAYMENTS_SCOPE_BY_COMPANY === "true" ||
-    !isChangeStreamActive()
-  ) {
+  if (process.env.DASHBOARD_CACHE === "off" || !isChangeStreamActive()) {
     return null;
   }
-  return cachedValue(
-    `upi-ledger-v1:${upiScopeKey({})}`,
-    () => buildUpiLedger({}),
-    { maxAgeMs: 10 * 60_000, topics: upiLedgerTopics() },
-  );
+  if (warmUpiFlight) return warmUpiFlight;
+  warmUpiFlight = (async () => {
+    try {
+      if (process.env.PAYMENTS_SCOPE_BY_COMPANY !== "true") {
+        return await getOrBuildWarmUpiLedger({});
+      }
+      const companies = await PaymentHistory.distinct("company", {
+        company: { $ne: null },
+        type: { $in: UPI_RECEIPT_TYPES },
+      }).catch(() => []);
+      const targets = companies
+        .filter((id) => mongoose.isObjectIdOrHexString(id))
+        .slice(0, Math.min(UPI_LEDGER_MAX_SCOPES, 6));
+      if (!targets.length) return null;
+      let first = null;
+      for (const company of targets) {
+        const built = await getOrBuildWarmUpiLedger({ company }).catch(() => null);
+        if (!first && built) first = built;
+        if (targets.length > 1) {
+          await new Promise((resolve) => setTimeout(resolve, 20).unref?.());
+        }
+      }
+      return first;
+    } finally {
+      warmUpiFlight = null;
+    }
+  })();
+  return warmUpiFlight;
 }
 
 export async function readUpiView(user, query, options = {}) {
   const filter = parseUpiQuery(query);
   if (options.signal?.aborted) throw options.signal.reason || new DOMException("Aborted", "AbortError");
   if (process.env.DASHBOARD_CACHE !== "off" && isChangeStreamActive()) {
-    const ledger = await cachedValue(
-      `upi-ledger-v1:${upiScopeKey(user)}`,
-      () => buildUpiLedger(user),
-      { maxAgeMs: 10 * 60_000, topics: upiLedgerTopics() },
-    );
+    const ledger = await getOrBuildWarmUpiLedger(user);
     if (options.signal?.aborted) throw options.signal.reason || new DOMException("Aborted", "AbortError");
     return serveUpiFromLedger(ledger, filter);
   }
@@ -1570,10 +2219,12 @@ async function readUpiPage(user, filter, signal) {
   const skip = filter.limit === "all" ? 0 : (filter.page - 1) * Number(filter.limit);
   const end = filter.limit === "all" ? Infinity : skip + Number(filter.limit);
   const pageSize = filter.limit === "all" ? Infinity : Number(filter.limit);
-  const pageRows = [];
-  const tailRows = [];
-  let total = 0;
   const needsFullSort = filter.dateType === "collected" || filter.limit === "all";
+  const fastRawCheck = !needsFullSort && !search && filter.tab !== "pending" && filter.tab !== "completed";
+  const pageRows = [];
+  const tailRows = fastRawCheck && Number.isFinite(pageSize) ? new Array(pageSize) : [];
+  let total = 0;
+  const batchSize = 5000;
   const cursor = filter.dateType === "payment"
     ? PaymentHistory.aggregate([
         { $match: query },
@@ -1588,19 +2239,52 @@ async function readUpiPage(user, filter, signal) {
         { $project: fieldProjection },
       ])
         .option({ signal: signal }).allowDiskUse(true)
-        .cursor({ batchSize: COLLECTION_READ_BATCH_SIZE })
+        .cursor({ batchSize })
     : PaymentHistory.find(query)
         .select(viewFields)
         .sort({ createdAt: -1, _id: -1 })
+        .batchSize(batchSize)
         .setOptions({ signal: signal }).lean()
-        .cursor({ batchSize: COLLECTION_READ_BATCH_SIZE });
+        .cursor({ batchSize });
 
-  for await (const payment of cursor) {
+  const materializeRow = (payment) => {
     let row = upiPaymentRow(payment);
     const channels = filter.method === "all" || filter.method === "mixed"
       ? UPI_CHANNELS
       : [filter.method];
-    row = withDateBasis(scopeToChannels(row, channels), filter.dateType);
+    return withDateBasis(scopeToChannels(row, channels), filter.dateType);
+  };
+
+  for await (const payment of cursor) {
+    if (fastRawCheck) {
+      const allocation = upiAllocation(payment);
+      const method = normalizePaymentMethod(payment.paymentMethod);
+      if (filter.method === "mixed" && method !== "mixed") continue;
+      if (UPI_CHANNELS.includes(filter.method)) {
+        if ((allocation.channels[filter.method] ?? 0) <= 0) continue;
+      } else {
+        const sumDigital = UPI_CHANNELS.reduce((sum, ch) => sum + (allocation.channels[ch] ?? 0), 0);
+        if (sumDigital <= 0) continue;
+      }
+      const dateVal = filter.dateType === "payment"
+        ? (optionalDate(payment.customPaymentDate) ?? optionalDate(payment.paymentDate) ?? optionalDate(payment.createdAt))
+        : optionalDate(payment.createdAt);
+      const dateDay = dateVal && Number.isFinite(new Date(dateVal).getTime()) ? toDayKey(dateVal) : null;
+      if (
+        (filter.month && !dateDay?.startsWith(`${filter.month}-`)) ||
+        (filter.date && dateDay !== filter.date) ||
+        (filter.tab === "today" && dateDay !== today) ||
+        (filter.tab === "yesterday" && dateDay !== yesterday)
+      ) continue;
+
+      total += 1;
+      const rank = total - 1;
+      if (rank >= skip && rank < end) pageRows.push({ rank, payment });
+      if (Number.isFinite(pageSize)) tailRows[rank % pageSize] = { rank, payment };
+      continue;
+    }
+
+    let row = materializeRow(payment);
     if (
       row.upiAmount <= 0 ||
       (filter.method === "mixed" && row.paymentMethod !== "mixed") ||
@@ -1645,7 +2329,14 @@ async function readUpiPage(user, filter, signal) {
     : Math.max(1, Math.ceil(total / pageSize));
   const page = filter.limit === "all" ? 1 : Math.min(filter.page, totalPages);
   const pageSkip = filter.limit === "all" ? 0 : (page - 1) * pageSize;
-  const selectedRows = needsFullSort
+  const selectedRows = fastRawCheck
+    ? (page === filter.page
+        ? pageRows
+        : tailRows.filter((item) => item && item.rank >= pageSkip && item.rank < pageSkip + pageSize).sort((a, b) => a.rank - b.rank)
+      )
+        .filter(({ rank }) => rank >= pageSkip && rank < pageSkip + pageSize)
+        .map(({ payment }) => materializeRow(payment))
+    : needsFullSort
     ? pageRows
         .map((row) => ({ row, ms: toTimestampMs(row.dateValue) }))
         .sort(
@@ -2113,7 +2804,7 @@ export async function verifyUpi(user, id, body = {}) {
       $inc: { __v: 1 },
       ...(Object.keys(push).length ? { $push: push } : {}),
     },
-    { new: true, runValidators: true },
+    { returnDocument: "after", runValidators: true },
   )
     .select(fields)
     .lean();
@@ -2122,6 +2813,7 @@ export async function verifyUpi(user, id, body = {}) {
       409,
       "Payment changed during verification. Refresh and try again.",
     );
+  await applySavedPaymentToWarmLedgers(saved).catch(() => {});
   let updatedView = null;
   if (view !== undefined) {
     try {

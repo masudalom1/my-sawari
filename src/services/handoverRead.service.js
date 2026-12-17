@@ -30,7 +30,7 @@ const CHANNELS = ["cash", "phonePe", "gpay", "razorpay"];
 const PHOTOS = {
   identity: { idCardFront: "ID front", idCardBack: "ID back", drivingLicenseFront: "Driving licence front", drivingLicenseBack: "Driving licence back" },
   customer: { customerPhoto: "Customer form photo", customerProfileImage: "Customer profile", customerWithVehicle: "Customer with vehicle" },
-  vehicle: { vehicleFront: "Front", vehicleRear: "Rear", vehicleLeft: "Left side", vehicleRight: "Right side", toolkit: "Toolkit", spareTyre: "Spare tyre", odometer: "Odometer", fuelGauge: "Fuel gauge", interior: "Interior", roofTop: "Roof top", helmet: "Helmet" },
+  vehicle: { vehicleFront: "Front", vehicleRear: "Rear", vehicleLeft: "Left side", vehicleRight: "Right side", tyreFront: "Front tyre", tyreRear: "Rear tyre", tyreLeft: "Left tyre", tyreRight: "Right tyre", bikeHandle: "Bike handle", indicator: "Indicator", toolkit: "Toolkit", spareTyre: "Spare tyre", odometer: "Odometer", fuelGauge: "Fuel gauge", interior: "Interior", roofTop: "Roof top", helmet: "Helmet" },
 };
 const photoGroup = (record, labels) => Object.entries(labels).flatMap(([key, label]) => text(record?.[key]) ? [{ label, url: record[key] }] : []);
 const numeric = (record, keys) => Object.fromEntries(keys.map(key => [key, num(record?.[key])]));
@@ -243,7 +243,7 @@ export async function getHandoverTrackingDetails(user, handoverId, query, now = 
   const rental = query.module === "activeRentals";
   const [row] = await Handover.aggregate([
     { $match: { ...scope.records, _id: objectId(handoverId), isDeleted: { $ne: true } } }, ...(rental ? activeRentalStages(scope) : []),
-    { $project: { ...listProjection, ...fields("customer", ["alternateMobileNumber", "occupation"]), ...fields("identity", ["aadhaarNumber", "drivingLicenseNumber"]),
+    { $project: { ...listProjection, ...fields("customer", ["alternateMobileNumber", "occupation", "origin"]), ...fields("identity", ["aadhaarNumber", "drivingLicenseNumber"]),
       ...fields("vehicle", ["handoverKm", "spareAvailable", "toolkitAvailable"]),
       ...fields("payment", [...BILL_FIELDS, "fastTagPayableAmount", "fuelLevel", "fastTagBalance", "driverMode", "paymentMethod", "paymentBreakdown", "refundBreakdown", "paymentDate", "customPaymentDate", "paymentTime"]),
       ...fields("payment.billSummary", BILL_FIELDS), ...fields("payment.billSummary.returnCharges", ["lateFine", "extraKmFine", "fuelCharge", "damageCharge", "total"]),
@@ -275,7 +275,7 @@ export async function getHandoverTrackingDetails(user, handoverId, query, now = 
   return { success: true, ...(rental ? { meta: { asOf: now.toISOString(), timeZone: "Asia/Kolkata", returnDateBasis: "trip.dropDateTime" } } : {}), data: { ...dto, notes: text(row.notes),
     company: { id: id(row.company), name: text(company?.fullName), businessName: text(company?.businessName), found: !!company },
     membershipDiscount: num(row.membershipDiscount), sawariCashUsed: num(row.sawariCashUsed), hasUploadedImages: typeof row.hasUploadedImages === "boolean" ? row.hasUploadedImages : null,
-    customer: { ...dto.customer, alternateMobileNumber: text(row.customer?.alternateMobileNumber), occupation: text(row.customer?.occupation) },
+    customer: { ...dto.customer, alternateMobileNumber: text(row.customer?.alternateMobileNumber), occupation: text(row.customer?.occupation), origin: text(row.customer?.origin) },
     identity: { aadhaar: masked(row.identity?.aadhaarNumber, "12"), drivingLicence: masked(row.identity?.drivingLicenseNumber, "8,20") },
     vehicle: { ...dto.vehicle, manufacturer: text(row._vehicle?.manufacturer), model: text(row._vehicle?.model), variant: text(row._vehicle?.variant), fuelType: text(row._vehicle?.fuelType), seatingCapacity: num(row._vehicle?.seatingCapacity), transmission: text(row._vehicle?.transmission), handoverKm: num(row.vehicle?.handoverKm), spareAvailable: typeof row.vehicle?.spareAvailable === "boolean" ? row.vehicle.spareAvailable : null, toolkitAvailable: typeof row.vehicle?.toolkitAvailable === "boolean" ? row.vehicle.toolkitAvailable : null },
     payment: { fuelLevel: num(payment.fuelLevel), fastTagBalance: num(payment.fastTagBalance), driverMode: text(payment.driverMode), method: text(payment.paymentMethod), breakdown: numeric(payment.paymentBreakdown, CHANNELS), refundBreakdown: numeric(payment.refundBreakdown, CHANNELS), paidAt: date(payment.paymentDate) || date(payment.customPaymentDate) || date(row.paymentDate) || date(row.customPaymentDate), paymentTime: text(payment.paymentTime) || text(row.paymentTime) },

@@ -58,7 +58,7 @@ const timeline = cacheResponse({
   maxAgeMs: (req) =>
     req.query.scope === "availability"
       ? 0
-      : req.query.scope === "range"
+      : req.query.scope === "range" || req.query.scope === "customers"
         ? DATA_ONLY_MS
         : TIME_DEPENDENT_MS,
   cacheKey: sharedTenantCacheKey,

@@ -211,6 +211,11 @@ const vehicleSchema = new mongoose.Schema(
       default: "",
     },
 
+    currentKm: {
+      type: Number,
+      min: 0,
+    },
+
     images: [vehicleImageSchema],
 
     status: {

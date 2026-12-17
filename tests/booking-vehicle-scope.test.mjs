@@ -99,3 +99,62 @@ test("employee-registered vehicles are selectable in New Booking across the unif
   assert.deepEqual(await Booking.findById(bookingId).lean(), bookingBefore);
   assert.deepEqual(await PaymentHistory.find({ bookingId }).lean(), paymentsBefore);
 });
+
+test("bikes (explicit and legacy names) resolve to category bike in /bookings/vehicles and lead creation", async (t) => {
+  const ctx = await startTestApp();
+  t.after(() => ctx.stop());
+  const owner = await createUserAndLogin(ctx.base);
+  const ownerApi = client(ctx.base, owner.token);
+  const { default: Vehicle } = await import("../src/models/vehicle.model.js");
+  const { default: Lead } = await import("../src/models/lead.model.js");
+
+  const bikeRes = await ownerApi("POST", "/vehicles/create", {
+    vehicleName: "Hunter 350",
+    vehicleNumber: "KA01BK3500",
+    manufacturer: "Royal Enfield",
+    fuelType: "Petrol",
+    transmission: "Manual",
+    seatingCapacity: 2,
+    category: "bike",
+  });
+  assert.equal(bikeRes.status, 201, bikeRes.json.message);
+  const bikeId = bikeRes.json.data._id;
+  assert.equal((await ownerApi("PUT", `/vehicles/update/${bikeId}`, { pricePerDay: 900 })).status, 200);
+
+  // Legacy bike record without an explicit category field.
+  const legacyBikeId = new ctx.mongoose.Types.ObjectId();
+  await Vehicle.collection.insertOne({
+    _id: legacyBikeId,
+    company: owner.user.id,
+    vehicleName: "Activa 6G",
+    vehicleNumber: "KA01BK0006",
+    pricePerDay: 500,
+    status: "available",
+    isDeleted: false,
+  });
+
+  const choices = await ownerApi("GET", "/bookings/vehicles");
+  assert.equal(choices.status, 200);
+  const explicitBike = choices.json.vehicles.find((v) => String(v._id) === String(bikeId));
+  const legacyBike = choices.json.vehicles.find((v) => String(v._id) === String(legacyBikeId));
+  assert.equal(explicitBike?.category, "bike");
+  assert.equal(legacyBike?.category, "bike");
+
+  const bookingRes = await ownerApi("POST", "/leads/create", {
+    customerName: "Bike Rider",
+    mobileNumber: "9876500199",
+    tripType: "local",
+    fromDate: dayFromToday(15),
+    toDate: dayFromToday(16),
+    pickupTime: "10:00 AM",
+    dropTime: "10:00 AM",
+    vehicleId: String(legacyBikeId),
+    vehicleType: "car",
+    paymentMethod: "cash",
+    paymentDate: dayFromToday(-1),
+    paymentTime: "14:35",
+  });
+  assert.equal(bookingRes.status, 201, bookingRes.json.message);
+  const createdLead = await Lead.findById(bookingRes.json.leadId).lean();
+  assert.equal(createdLead?.vehicleType, "bike");
+});

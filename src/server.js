@@ -6,11 +6,28 @@ import { validateEnv } from "./config/env.js";
 import { getRbacEnforcementMode } from "./config/rbacEnforcement.js";
 import app from "./app.js";
 import connectDB from "./config/db.js";
-import { startRealtime, stopRealtime } from "./realtime/changeFeed.js";
+import {
+  disconnectRealtimeSockets,
+  startRealtime,
+  stopRealtime,
+} from "./realtime/changeFeed.js";
+import { closeRedisReadCache } from "./realtime/redisReadCache.js";
+import {
+  lifecycle,
+  createGracefulShutdown,
+  shutdownTimeoutMs,
+} from "./utils/serverLifecycle.js";
+import {
+  clearWarmQueue,
+  enqueueWarmTask,
+} from "./utils/backgroundWarmQueue.js";
 import { warmDefaultIntelligenceCache } from "./services/customerIntelligence.service.js";
 import { warmUpiLedger } from "./services/upiVerification.service.js";
 import { warmCashLedger } from "./controllers/paymentHistory.controller.js";
-import { warmBookingPaymentsLedger, warmFleetDashboardCaches } from "./controllers/dashboard.controller.js";
+import {
+  warmBookingPaymentsLedger,
+  warmFleetDashboardCaches,
+} from "./controllers/dashboard.controller.js";
 import { warmRevenueReportCache } from "./services/revenueReport.service.js";
 import { reportHrConstraintReadiness } from "./services/hrConstraints.service.js";
 
@@ -38,7 +55,12 @@ if (process.env.NODE_ENV !== "test") {
   const nextWarmup = () => {
     const run = warmups.shift();
     if (!run) return;
-    setTimeout(() => { Promise.resolve().then(run).catch(() => {}).finally(nextWarmup); }, 2500).unref();
+    setTimeout(() => {
+      Promise.resolve()
+        .then(run)
+        .catch(() => {})
+        .finally(nextWarmup);
+    }, 2500).unref();
   };
   nextWarmup();
 }
@@ -51,6 +73,35 @@ const server = app.listen(PORT, () => {
 // Socket.IO on the same port: pushes "data changed" events to the dashboards
 startRealtime(server);
 
+if (process.env.NODE_ENV !== "test") {
+  // Serialize background cache warmers after HTTP + Socket.IO are listening so
+  // port binding, health checks, and auth requests are never blocked or OOM'd.
+  enqueueWarmTask("upi-ledger", () => warmUpiLedger({ autoRewarm: true }), {
+    delayMs: 250,
+  });
+  enqueueWarmTask(
+    "fleet-dashboard",
+    () => warmFleetDashboardCaches({ autoRewarm: true }),
+    { delayMs: 60 },
+  );
+  enqueueWarmTask("cash-ledger", () => warmCashLedger(), { delayMs: 60 });
+  enqueueWarmTask(
+    "booking-payments-ledger",
+    () => warmBookingPaymentsLedger({ autoRewarm: true }),
+    { delayMs: 60 },
+  );
+  enqueueWarmTask(
+    "revenue-report",
+    () => warmRevenueReportCache({ autoRewarm: true }),
+    { delayMs: 60 },
+  );
+  enqueueWarmTask(
+    "customer-intelligence",
+    () => warmDefaultIntelligenceCache(),
+    { delayMs: 100 },
+  );
+}
+
 server.keepAliveTimeout = 65000;
 server.headersTimeout = 66000;
 
@@ -58,15 +109,18 @@ process.on("unhandledRejection", (reason) => {
   console.error("Unhandled promise rejection:", reason);
 });
 
-const shutdown = (signal) => {
-  console.log(`${signal} received, shutting down`);
-  stopRealtime().catch(() => {});
-  server.close(() => {
-    mongoose.connection.close(false).finally(() => process.exit(0));
-  });
-  // Don't hang forever on keep-alive connections.
-  setTimeout(() => process.exit(1), 10000).unref();
-};
+const shutdown = createGracefulShutdown({
+  server,
+  state: lifecycle,
+  timeoutMs: shutdownTimeoutMs(),
+  disconnectClients: () => {
+    clearWarmQueue();
+    disconnectRealtimeSockets();
+  },
+  stopRealtime,
+  closeCache: closeRedisReadCache,
+  closeDatabase: () => mongoose.connection.close(false),
+});
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));

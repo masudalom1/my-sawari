@@ -21,3 +21,40 @@ test("mounted health routes retain CORS/security, skip API quota and follow Mong
   assert.equal((await fetch(origin + "/health/ready")).status, 503);
   assert.equal((await fetch(origin + "/health/live")).status, 200);
 });
+
+test("trustedBrowserOrigin normalizes trailing slashes and quotes while background warm queue serializes work", async () => {
+  const { trustedBrowserOrigin } = await import("../src/utils/requestLogging.js");
+  const { enqueueWarmTask, clearWarmQueue } = await import("../src/utils/backgroundWarmQueue.js");
+  const prevUrl = process.env.CLIENT_URL;
+  process.env.CLIENT_URL = ' "https://dashboard-my-sawari.vercel.app/" , http://localhost:3000 ';
+  try {
+    assert.equal(trustedBrowserOrigin("https://dashboard-my-sawari.vercel.app"), true);
+    assert.equal(trustedBrowserOrigin("http://localhost:3000"), true);
+    assert.equal(trustedBrowserOrigin("https://evil.invalid"), false);
+  } finally {
+    if (prevUrl === undefined) delete process.env.CLIENT_URL;
+    else process.env.CLIENT_URL = prevUrl;
+  }
+
+  clearWarmQueue();
+  const trace = [];
+  let maxConcurrent = 0;
+  let active = 0;
+  const makeTask = (id) => async () => {
+    active += 1;
+    maxConcurrent = Math.max(maxConcurrent, active);
+    trace.push(`start:${id}`);
+    await new Promise((r) => setTimeout(r, 15));
+    trace.push(`end:${id}`);
+    active -= 1;
+  };
+  assert.equal(enqueueWarmTask("job-a", makeTask("a"), { delayMs: 5 }), true);
+  assert.equal(enqueueWarmTask("job-a", makeTask("dup"), { delayMs: 5 }), false);
+  assert.equal(enqueueWarmTask("job-b", makeTask("b"), { delayMs: 5 }), true);
+  for (let i = 0; i < 40 && trace.length < 4; i++) {
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  assert.equal(maxConcurrent, 1);
+  assert.deepEqual(trace, ["start:a", "end:a", "start:b", "end:b"]);
+  clearWarmQueue();
+});

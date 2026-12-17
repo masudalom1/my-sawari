@@ -2,14 +2,18 @@ import { USER_ROLES } from "../models/user.model.js";
 import {
   isRegisteredPermissionMap,
   isRegisteredUserOverrideMap,
+  DEFAULT_ROLE_PERMISSION_OVERRIDES,
   DEFAULT_ROLE_PERMISSION_VALUES,
+  defaultPermissionsForRole,
   PERMISSIONS,
   PROTECTED_USER_OVERRIDE_KEY_SET,
   RBAC_PERMISSION_KEYS,
 } from "../../shared/rbacPermissionRegistry.mjs";
 
 export {
+  DEFAULT_ROLE_PERMISSION_OVERRIDES,
   DEFAULT_ROLE_PERMISSION_VALUES,
+  defaultPermissionsForRole,
   PERMISSIONS,
   PROTECTED_USER_OVERRIDE_KEY_SET,
   RBAC_PERMISSION_KEYS,
@@ -44,14 +48,14 @@ export function toPlainPermissionMap(value) {
   return value instanceof Map ? Object.fromEntries(value) : { ...value };
 }
 
-export function normalizeStoredRolePermissionMap(value) {
+export function normalizeStoredRolePermissionMap(value, role) {
   const stored = toPlainPermissionMap(value);
   const normalized = Object.fromEntries(
     RBAC_PERMISSION_KEYS
       .filter((key) => typeof stored[key] === "boolean")
       .map((key) => [key, stored[key]]),
   );
-  for (const [key, allowed] of Object.entries(DEFAULT_ROLE_PERMISSION_VALUES)) {
+  for (const [key, allowed] of Object.entries(defaultPermissionsForRole(role))) {
     if (typeof normalized[key] !== "boolean") normalized[key] = allowed;
   }
   return normalized;

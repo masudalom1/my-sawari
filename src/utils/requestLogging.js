@@ -51,7 +51,9 @@ export function trustedBrowserOrigin(origin) {
   const configured = String(process.env.CLIENT_URL || "").split(",");
   return configured.some((value) => {
     try {
-      const url = new URL(value.trim());
+      const cleaned = value.trim().replace(/^["']|["']$/g, "");
+      if (!cleaned) return false;
+      const url = new URL(cleaned);
       return ["http:", "https:"].includes(url.protocol) && url.origin === origin;
     } catch { return false; }
   });

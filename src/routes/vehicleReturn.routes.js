@@ -2,10 +2,21 @@ import express from "express";
 import protect from "../middlewares/auth.middleware.js";
 import requirePermission from "../middlewares/requirePermission.middleware.js";
 import { PERMISSIONS } from "../config/rbacPermissions.js";
-import { vehicleReturnUpload } from "../middlewares/upload.middleware.js";
 import { cacheResponse } from "../realtime/responseCache.js";
 import { cacheResponsePreservingNoStore } from "../realtime/routeCacheHelpers.js";
-import { getReturnDetails, getServiceVehicles, getVehicleReturnsDashboard, markVehicleAvailable, receiveVehicle } from "../controllers/vehicleReturn.controller.js";
+import {
+  deleteReturnImage,
+  getPendingReturnsList,
+  getReceiveVehicleContext,
+  getReturnDetails,
+  getServiceVehicles,
+  getVehicleReturnsDashboard,
+  markVehicleAvailable,
+  receiveVehicle,
+  uploadReturnImage,
+  validateReturnImageRequest,
+} from "../controllers/vehicleReturn.controller.js";
+import { returnImageUpload, vehicleReturnUpload } from "../middlewares/upload.middleware.js";
 
 const router = express.Router();
 const returnReadCache = cacheResponsePreservingNoStore({
@@ -29,7 +40,17 @@ const readAccess = legacyKey => {
   };
 };
 
-router.post("/receive/:handoverId",requirePermission(PERMISSIONS.bookings.edit),vehicleReturnUpload,receiveVehicle);
+const returnEditAccess = requirePermission([
+  PERMISSIONS.bookings.edit,
+  PERMISSIONS.activeRentals.edit,
+  PERMISSIONS.vehicleReturns.create,
+]);
+
+router.get("/pending", returnEditAccess, getPendingReturnsList);
+router.get("/prepare/:handoverId", returnEditAccess, getReceiveVehicleContext);
+router.post("/images/:handoverId/:field", returnEditAccess, validateReturnImageRequest, returnImageUpload, uploadReturnImage);
+router.delete("/images/:handoverId/:field", returnEditAccess, validateReturnImageRequest, deleteReturnImage);
+router.post("/receive/:handoverId", returnEditAccess, vehicleReturnUpload, receiveVehicle);
 router.get("/details/:handoverId", readAccess(PERMISSIONS.bookings.view), getReturnDetails);
 router.get("/dashboard",readAccess(PERMISSIONS.dashboard.view), returnReadCache, getVehicleReturnsDashboard);
 

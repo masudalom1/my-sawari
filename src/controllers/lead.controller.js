@@ -8,6 +8,7 @@ import { membershipStatusExpression } from "../services/membershipLifecycle.js";
 import { bookingDuration, bookingRentalEditDelta, bookingTimeMinutes, bookingTimestamp, extraRentalDayChange } from "../../shared/bookingDuration.mjs";
 import { formatBookingPaymentTime, validateBookingPaymentTime } from "../../shared/bookingPaymentTime.mjs";
 import { validateNewBookingFields } from "../../shared/newBookingValidation.mjs";
+import { normalizeVehicleCategory } from "../../shared/vehicleCategory.mjs";
 import { isBlockedByVehicleDeactivation, vehicleDeactivatedResponse } from "../../shared/vehicleDeactivation.mjs";
 import { assertBookableUntil, withVehicleAvailabilityLock } from "../services/vehicleAvailability.js";
 import { prepareBookingFareEdit, applyBookingFareEdit } from "../services/bookingFareEdit.js";
@@ -2207,6 +2208,7 @@ export const getBookingsDashboards = async (req, res) => {
           "vehicleColor",
           "status",
           "handover",
+          "handoverOtp.status",
           "vehicleReturn",
           "pickupDropRequired",
           "serviceType",
@@ -2227,6 +2229,10 @@ export const getBookingsDashboards = async (req, res) => {
       .populate({
         path: "vehicleId",
         select: "vehicleName vehicleNumber color",
+      })
+      .populate({
+        path: "handover",
+        select: "bookingStatus handoverStatus",
       })
       .populate({ path: "createdBy", select: "name fullName" })
       .populate({
@@ -2301,8 +2307,13 @@ export const getBookingsDashboards = async (req, res) => {
           booking.lead?.bookingConfirmedAt || booking.createdAt,
         status,
         bookingStatus: booking.status,
-        handoverCompleted: booking.status !== "confirmed",
-        handover: booking.handover,
+        handoverCompleted:
+          booking.status !== "confirmed" &&
+          booking.handover?.bookingStatus !== "draft",
+        handover: booking.handover?._id || booking.handover || null,
+        handoverId: booking.handover?._id || booking.handover || null,
+        handoverBookingStatus: booking.handover?.bookingStatus || null,
+        handoverOtpStatus: booking.handoverOtp?.status || null,
         vehicleReturn: booking.vehicleReturn,
         pickupDropRequired: booking.pickupDropRequired,
         serviceType: booking.serviceType,
@@ -2473,6 +2484,7 @@ export const getBookingsDashboard = async (req, res) => {
           "vehicleColor",
           "status",
           "handover",
+          "handoverOtp.status",
           "vehicleReturn",
           "pickupDropRequired",
           "serviceType",
@@ -2494,6 +2506,10 @@ export const getBookingsDashboard = async (req, res) => {
       .populate({
         path: "vehicleId",
         select: "vehicleName vehicleNumber color",
+      })
+      .populate({
+        path: "handover",
+        select: "bookingStatus handoverStatus",
       })
       .populate({ path: "createdBy", select: "name fullName" })
       .populate({
@@ -2572,8 +2588,13 @@ export const getBookingsDashboard = async (req, res) => {
           booking.lead?.bookingConfirmedAt || booking.createdAt,
         status,
         bookingStatus: booking.status,
-        handoverCompleted: booking.status !== "confirmed",
-        handover: booking.handover,
+        handoverCompleted:
+          booking.status !== "confirmed" &&
+          booking.handover?.bookingStatus !== "draft",
+        handover: booking.handover?._id || booking.handover || null,
+        handoverId: booking.handover?._id || booking.handover || null,
+        handoverBookingStatus: booking.handover?.bookingStatus || null,
+        handoverOtpStatus: booking.handoverOtp?.status || null,
         vehicleReturn: booking.vehicleReturn,
         pickupDropRequired: booking.pickupDropRequired,
         serviceType: booking.serviceType,
@@ -3536,7 +3557,9 @@ export const createBookings = async (req, res, next) => {
     const vehicle = await Vehicle.findOne({
       _id: vehicleId,
       isDeleted: false,
-    });
+    })
+      .select("vehicleName vehicleNumber color pricePerDay category vehicleType deactivation")
+      .lean();
 
     if (!vehicle) {
       return res.status(404).json({
@@ -3742,7 +3765,10 @@ export const createBookings = async (req, res, next) => {
 
             mobileNumber: mobileNumber.trim(),
 
-            vehicleType: vehicleType === "bike" ? "bike" : "car",
+            vehicleType: normalizeVehicleCategory(
+              vehicle,
+              vehicleType === "bike" ? "bike" : "car",
+            ),
 
             vehicleName: vehicle.vehicleName,
 

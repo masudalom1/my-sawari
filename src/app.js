@@ -11,11 +11,16 @@ import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import hpp from "hpp";
 import path from "path";
 import ApiError from "./utils/ApiError.js";
-import { isMembershipRequest, safeRequestLogPath, trustedBrowserOrigin } from "./utils/requestLogging.js";
+import {
+  isMembershipRequest,
+  safeRequestLogPath,
+  trustedBrowserOrigin,
+} from "./utils/requestLogging.js";
 
 import authRoutes from "./routes/auth.routes.js";
 import notFound from "./middlewares/notFound.middleware.js";
 import serverTiming from "./middlewares/serverTiming.middleware.js";
+import availabilityMiddleware from "./middlewares/availability.middleware.js";
 import errorHandler from "./middlewares/error.middleware.js";
 import handoverRoutes from "./routes/handover.routes.js";
 import vehicleRoutes from "./routes/vehicle.routes.js";
@@ -27,11 +32,11 @@ import dashboardRoutes from "./routes/dashboard.routes.js";
 import membershipRoutes from "./routes/membership.routes.js";
 import expenseRoutes from "./routes/expense.routes.js";
 import { trackWriteRequests } from "./realtime/changeFeed.js";
-import PaymentsHistory from "./routes/paymentHistory.js"
+import PaymentsHistory from "./routes/paymentHistory.js";
 import refundRequestRoutes from "./routes/refundRequest.routes.js";
 import extendBookingRoutes from "./routes/extendBooking.routes.js";
 import serviceTaskRoutes from "./routes/serviceTask.routes.js";
-import qrRoutes from "../src/routes/qrRoutes.js"
+import qrRoutes from "../src/routes/qrRoutes.js";
 import apiActivityLogRoutes from "./routes/apiActivityLog.routes.js";
 import hrRoutes from "./routes/hr.routes.js";
 import employeeRoutes from "./routes/employee.routes.js";
@@ -49,7 +54,13 @@ app.set("trust proxy", 1);
 // cors
 app.use(
   cors({
-    origin: (origin, callback) => callback(trustedBrowserOrigin(origin) ? null : new ApiError(403, "Browser origin is not allowed."), true),
+    origin: (origin, callback) =>
+      callback(
+        trustedBrowserOrigin(origin)
+          ? null
+          : new ApiError(403, "Browser origin is not allowed."),
+        true,
+      ),
     credentials: true,
     // Cache only the existing allowlisted preflight policy; authorization and
     // token verification still run independently on every actual API request.
@@ -66,9 +77,17 @@ app.use(serverTiming);
 // security headers
 app.use(helmet());
 
+// Health probes (/health/live, /health/ready) and graceful shutdown drain guard
+// must bypass logging, body parsing, rate limits, and auth while keeping CORS/Helmet.
+app.use(availabilityMiddleware);
+
 // logging
 morgan.token("privacy-url", safeRequestLogPath);
-app.use(morgan(":method :privacy-url :status :response-time ms - :res[content-length]"));
+app.use(
+  morgan(
+    ":method :privacy-url :status :response-time ms - :res[content-length]",
+  ),
+);
 
 // compression
 app.use(compression());
@@ -84,10 +103,19 @@ app.use(cookieParser());
 
 // True for /api/v1/qr/templates, /api/v1/qr/templates/:id, /api/v1/qr/templates/:id/default.
 // Uses originalUrl + a regex so it still matches with a double slash or query string.
-const isQrTemplateRoute = (req) => /\/qr\/templates(\/|\?|$)/.test(req.originalUrl || req.url || "");
+const isQrTemplateRoute = (req) =>
+  /\/qr\/templates(\/|\?|$)/.test(req.originalUrl || req.url || "");
+const isHandoverPayloadRoute = (req) =>
+  /\/(?:handover\/(?:save-images|create|draft)|vehicle-return\/receive)(?:\/|\?|$)/.test(
+    req.originalUrl || req.url || "",
+  );
 
 const jsonParser = express.json({
   limit: "10kb",
+});
+
+const handoverJsonParser = express.json({
+  limit: "100kb",
 });
 
 const urlencodedParser = express.urlencoded({
@@ -96,10 +124,19 @@ const urlencodedParser = express.urlencoded({
 });
 
 // JSON bodies: 10kb everywhere, except QR template routes (parsed later in qrRoutes.js)
-app.use((req, res, next) => (isQrTemplateRoute(req) ? next() : jsonParser(req, res, next)));
+// and multi-image handover payloads (bounded at 100kb for URL lists).
+app.use((req, res, next) =>
+  isQrTemplateRoute(req)
+    ? next()
+    : isHandoverPayloadRoute(req)
+      ? handoverJsonParser(req, res, next)
+      : jsonParser(req, res, next),
+);
 
 // Form bodies: same rule
-app.use((req, res, next) => (isQrTemplateRoute(req) ? next() : urlencodedParser(req, res, next)));
+app.use((req, res, next) =>
+  isQrTemplateRoute(req) ? next() : urlencodedParser(req, res, next),
+);
 
 // prevent HTTP param pollution
 app.use(hpp());
@@ -144,13 +181,30 @@ const uploadLimiter = rateLimit({
   },
 });
 
+// Dedicated, more generous limiter for permission checks so shared office IPs never lock out UI tabs
+const permissionsLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 3000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.user?._id?.toString() || ipKeyGenerator(req.ip),
+  message: {
+    success: false,
+    message: "Too many permission checks, please try again shortly.",
+  },
+});
+
 // Apply upload limiter ONLY to the image upload route
 app.use("/api/v1/handover/image", uploadLimiter);
+app.use("/api/v1/auth/permissions/me", permissionsLimiter);
 
 // Apply general limiter to everything else
 app.use((req, res, next) => {
-  if (req.path.startsWith("/api/v1/handover/image")) {
-    return next(); // already handled above, skip general limiter
+  if (
+    req.path.startsWith("/api/v1/handover/image") ||
+    req.path === "/api/v1/auth/permissions/me"
+  ) {
+    return next(); // handled by dedicated limiter above
   }
   generalLimiter(req, res, next);
 });
