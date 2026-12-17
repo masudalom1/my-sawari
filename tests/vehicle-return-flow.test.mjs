@@ -451,3 +451,67 @@ test("bike return: bikeHandle/indicator photos, >60m hourly cheaper requires rea
   assert.equal(veh.status, "available");
   assert.equal(veh.currentKm, 4325);
 });
+
+test("OPERATIONS_EXECUTIVE default role enables Vehicle Receiving and responds to role edits", async () => {
+  const opSession = await createUserAndLogin(ctx.base, {
+    role: "OPERATIONS_EXECUTIVE",
+    businessName: "Return Flow Co",
+  });
+  const apiOpExec = client(ctx.base, opSession.token);
+
+  const fix = await createActiveRentalFixture({
+    vehicleNumber: "AS01RET909",
+    category: "bike",
+    seatingCapacity: 2,
+    pricePerDay: 900,
+    handoverKm: 1500,
+    pendingBalance: 300,
+  });
+
+  const pendingRes = await apiOpExec("GET", "/vehicle-return/pending");
+  assert.equal(pendingRes.status, 200, pendingRes.json?.message);
+
+  const prepareRes = await apiOpExec("GET", `/vehicle-return/prepare/${fix.handoverId}`);
+  assert.equal(prepareRes.status, 200, prepareRes.json?.message);
+
+  const images = {};
+  for (const field of [
+    "vehicleFront",
+    "vehicleRear",
+    "vehicleLeft",
+    "vehicleRight",
+    "tyreFront",
+    "tyreRear",
+    "bikeHandle",
+    "indicator",
+  ]) {
+    const up = await uploadReturnField(apiOpExec, fix.handoverId, field);
+    assert.equal(up.status, 201, up.json?.message);
+    images[field] = { url: up.json.data.url, publicId: up.json.data.publicId };
+  }
+
+  const completeRes = await apiOpExec("POST", `/vehicle-return/receive/${fix.handoverId}`, {
+    fuelLevel: 4,
+    kilometersAtReturn: 1580,
+    hasDamage: false,
+    inspection: [{ itemName: "Body & Panels", condition: "good", note: "" }],
+    amountCollected: 300,
+    paymentMode: "Cash",
+    paymentBreakdown: { cash: 300, phonePe: 0, gpay: 0, razorpay: 0 },
+    paymentDate: "2026-12-17",
+    paymentTime: "06:00 PM",
+    needsMaintenance: false,
+    images,
+    damageImages: [],
+    additionalImages: [],
+  });
+  assert.equal(completeRes.status, 201, completeRes.json?.message);
+
+  const revokeRole = await apiOwner("PUT", "/auth/roles/OPERATIONS_EXECUTIVE/permissions", {
+    permissions: {
+      "page.vehicleReturns.create": false,
+    },
+  });
+  assert.equal(revokeRole.status, 200);
+  assert.equal((await apiOpExec("GET", "/vehicle-return/pending")).status, 403);
+});

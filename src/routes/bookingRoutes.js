@@ -24,14 +24,14 @@ router.get("/vehicles", protect, requirePermission(PERMISSIONS.bookings.create),
 
 router.get("/drivers", protect, requirePermission(PERMISSIONS.bookings.view), getDrivers);
 
-router.post("/:id/verify-handover-otp", protect, requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit]), verifyHandoverOtp);
-router.post("/:id/bypass-handover-otp", protect, requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit]), bypassHandoverOtp);
-router.get("/:id/handover-otp-status", protect, requirePermission(PERMISSIONS.bookings.view), getHandoverOtpStatus);
+router.post("/:id/verify-handover-otp", protect, requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit, PERMISSIONS.vehicleHandovers.create, PERMISSIONS.vehicleHandovers.edit]), verifyHandoverOtp);
+router.post("/:id/bypass-handover-otp", protect, requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit, PERMISSIONS.vehicleHandovers.create, PERMISSIONS.vehicleHandovers.edit]), bypassHandoverOtp);
+router.get("/:id/handover-otp-status", protect, requirePermission([PERMISSIONS.bookings.view, PERMISSIONS.vehicleHandovers.create, PERMISSIONS.vehicleHandovers.edit]), getHandoverOtpStatus);
 
 router.put("/:id/assign-driver", protect, requirePermission(PERMISSIONS.bookings.edit), assignDriver);
 router.put("/:id/assign-driver-handover", protect, requirePermission(PERMISSIONS.bookings.edit), assignDriverHandover);
 
-router.get("/:id/details", protect, requirePermission(PERMISSIONS.bookings.view), getBookingDetails);
+router.get("/:id/details", protect, requirePermission([PERMISSIONS.bookings.view, PERMISSIONS.vehicleHandovers.create, PERMISSIONS.vehicleHandovers.edit]), getBookingDetails);
 
 router.get("/:id", protect, requirePermission(PERMISSIONS.bookings.view), getBookingById);
 

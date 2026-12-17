@@ -134,7 +134,7 @@ export const PERMISSION_MODULES = Object.freeze([
     href: "/vehicle-returns",
     group: "Fleet Operations",
     navigation: true,
-    actions: ["view"],
+    actions: ["view", "create"],
   },
   {
     key: "vehicleHandovers",
@@ -142,7 +142,7 @@ export const PERMISSION_MODULES = Object.freeze([
     href: "/vehicle-handovers",
     group: "Fleet Operations",
     navigation: true,
-    actions: ["view"],
+    actions: ["view", "create", "edit"],
   },
   {
     key: "activeRentals",
@@ -276,6 +276,23 @@ export const RBAC_PERMISSION_KEYS = Object.freeze(
 export const DEFAULT_ROLE_PERMISSION_VALUES = Object.freeze({
   [PERMISSIONS.bookings.cancel]: true,
 });
+
+export const DEFAULT_ROLE_PERMISSION_OVERRIDES = Object.freeze({
+  OPERATIONS_EXECUTIVE: Object.freeze({
+    [PERMISSIONS.vehicleHandovers.view]: true,
+    [PERMISSIONS.vehicleHandovers.create]: true,
+    [PERMISSIONS.vehicleHandovers.edit]: true,
+    [PERMISSIONS.vehicleReturns.view]: true,
+    [PERMISSIONS.vehicleReturns.create]: true,
+  }),
+});
+
+export function defaultPermissionsForRole(role) {
+  return {
+    ...DEFAULT_ROLE_PERMISSION_VALUES,
+    ...(DEFAULT_ROLE_PERMISSION_OVERRIDES[role] || {}),
+  };
+}
 
 const RBAC_PERMISSION_KEY_SET = new Set(RBAC_PERMISSION_KEYS);
 export const PROTECTED_USER_OVERRIDE_KEYS = Object.freeze(

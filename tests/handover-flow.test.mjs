@@ -495,3 +495,79 @@ test("Step 2 upload-image, save-details, save-single-image and save-images confi
   assert.equal(finishBike.json.data.bookingStatus, "confirmed");
   assert.equal(finishBike.json.data.hasUploadedImages, true);
 });
+
+test("OPERATIONS_EXECUTIVE default role enables Handover workflow and honors role permission edits", async () => {
+  const opExecSession = await createUserAndLogin(ctx.base, {
+    role: "OPERATIONS_EXECUTIVE",
+    businessName: companyOwner.businessName,
+  });
+  const opExec = client(ctx.base, opExecSession.token);
+
+  const meRes = await opExec("GET", "/auth/permissions/me");
+  assert.equal(meRes.status, 200);
+  assert.equal(meRes.json.data.effectivePermissions["page.vehicleHandovers.view"], true);
+  assert.equal(meRes.json.data.effectivePermissions["page.vehicleHandovers.create"], true);
+  assert.equal(meRes.json.data.effectivePermissions["page.vehicleHandovers.edit"], true);
+  assert.equal(meRes.json.data.effectivePermissions["page.vehicleReturns.view"], true);
+  assert.equal(meRes.json.data.effectivePermissions["page.vehicleReturns.create"], true);
+
+  assert.equal((await opExec("GET", "/leads/booking")).status, 403, "bookings list remains denied without bookings.view");
+  assert.equal((await opExec("GET", "/handover/ready-bookings?tab=All&limit=10")).status, 200);
+
+  const vehRes = await admin("POST", "/vehicles/create", {
+    vehicleName: "Hyundai i20",
+    vehicleNumber: "AS01OE3003",
+    manufacturer: "Hyundai",
+    category: "car",
+    vehicleType: "Hatchback",
+    fuelType: "Petrol",
+    transmission: "Manual",
+    seatingCapacity: 5,
+    pricePerDay: 1900,
+  });
+  assert.equal(vehRes.status, 201, vehRes.json.message);
+  const vehId = vehRes.json.data._id;
+
+  const availRes = await opExec(
+    "GET",
+    `/vehicles/available?fromDate=${dayFromToday(0)}&toDate=${dayFromToday(1)}&pickupTime=10:00%20AM&dropTime=10:00%20AM`,
+  );
+  assert.equal(availRes.status, 200);
+
+  const pickup = new Date();
+  const drop = new Date(pickup.getTime() + 24 * 60 * 60 * 1000);
+  const draftRes = await opExec("POST", "/handover/create", {
+    customer: {
+      fullName: "Op Exec Customer",
+      mobileNumber: "9876541111",
+      alternateMobileNumber: "9876542222",
+      destination: "Kaziranga",
+    },
+    identity: { aadhaarNumber: "444455556666", drivingLicenseNumber: "AS0120200099999" },
+    vehicle: { vehicleId: vehId, handoverKm: 2500 },
+    trip: { tripType: "local", pickupDateTime: pickup, dropDateTime: drop, numberOfDays: 1 },
+    payment: {
+      fuelLevel: 4,
+      totalFare: 1900,
+      bookingAmountPaid: 0,
+      amountReceivedNow: 1900,
+      paymentMethod: "cash",
+      paymentBreakdown: { cash: 1900 },
+    },
+  });
+  assert.equal(draftRes.status, 201, draftRes.json.message);
+
+  const discardRes = await opExec("PATCH", `/handover/discard/${draftRes.json.data._id}`);
+  assert.equal(discardRes.status, 200, discardRes.json.message);
+
+  const revokeRes = await admin("PUT", "/auth/roles/OPERATIONS_EXECUTIVE/permissions", {
+    permissions: {
+      "page.vehicleHandovers.view": false,
+      "page.vehicleHandovers.create": false,
+      "page.vehicleHandovers.edit": false,
+    },
+  });
+  assert.equal(revokeRes.status, 200, revokeRes.json.message);
+  assert.equal((await opExec("GET", "/handover/ready-bookings")).status, 403);
+  assert.equal((await opExec("POST", "/handover/create", {})).status, 403);
+});

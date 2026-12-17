@@ -9,7 +9,12 @@ const router = express.Router();
 router.post(
   "/calculate",
   protect,
-  requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit]),
+  requirePermission([
+    PERMISSIONS.bookings.create,
+    PERMISSIONS.bookings.edit,
+    PERMISSIONS.vehicleHandovers.create,
+    PERMISSIONS.vehicleHandovers.edit,
+  ]),
   calculateToll,
 );
 

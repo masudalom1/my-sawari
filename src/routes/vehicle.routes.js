@@ -42,7 +42,11 @@ router.get("/fleet-manager", requirePermission(PERMISSIONS.vehicleManager.view),
 router.get("/all", requirePermission(PERMISSIONS.dashboard.view), fleetReadCache, getAllVehicles);
 
 // Showing Available car in handover screen
-router.get("/available", (req, res, next) => requirePermission(isActiveRentalRequest(req) ? PERMISSIONS.activeRentals.view : PERMISSIONS.bookings.view)(req, res, next),
+router.get("/available", (req, res, next) => requirePermission(
+  isActiveRentalRequest(req)
+    ? PERMISSIONS.activeRentals.view
+    : [PERMISSIONS.bookings.view, PERMISSIONS.vehicleHandovers.create, PERMISSIONS.vehicleHandovers.edit],
+)(req, res, next),
   (req, res, next) => isActiveRentalRequest(req) ? requirePermission(PERMISSIONS.activeRentals.edit)(req, res, next) : next(), getAvailableVehicles);
 router.get("/getAll", protect, requirePermission(PERMISSIONS.dashboard.view), fleetReadCache, getAll);
 

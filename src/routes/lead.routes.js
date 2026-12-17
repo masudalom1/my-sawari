@@ -132,7 +132,7 @@ router.put("/:id/create-booking",protect,requirePermission(PERMISSIONS.bookings.
 router.get("/:id/create-booking",protect,requirePermission(PERMISSIONS.bookings.view),getLeadBookingDetails);
 router.get("/:id/bookings",protect,requirePermission(PERMISSIONS.bookings.view),getLeadBookings);
 router.post("/create",protect,requirePermission(PERMISSIONS.bookings.create),createBookings);
-router.get("/booking-details/:id", protect, requirePermission(PERMISSIONS.bookings.view), getBookingDetails);
+router.get("/booking-details/:id", protect, requirePermission([PERMISSIONS.bookings.view, PERMISSIONS.vehicleHandovers.create, PERMISSIONS.vehicleHandovers.edit]), getBookingDetails);
 router.put("/booking-update/:id", protect, requirePermission(PERMISSIONS.bookings.edit), updateBooking);
 router.put("/:id/cancel", protect, requirePermission(PERMISSIONS.bookings.cancel), cancelBooking);
 

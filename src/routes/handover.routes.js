@@ -37,14 +37,30 @@ import {
   uploadHandoverImages,
   uploadSingleImage,
 } from "../controllers/handover.controller.js";
+import { getBookingsDashboard } from "../controllers/lead.controller.js";
 
 import { handoverListCache } from "../realtime/routeCacheHelpers.js";
 const router = express.Router();
 const handoverReadCache = handoverListCache();
 
 router.use(protect);
-const legacyReadAccess = requirePermission(PERMISSIONS.bookings.view);
+const handoverReadOrWritePermissions = [
+  PERMISSIONS.bookings.view,
+  PERMISSIONS.vehicleHandovers.create,
+  PERMISSIONS.vehicleHandovers.edit,
+];
+const handoverMutatePermissions = [
+  PERMISSIONS.bookings.create,
+  PERMISSIONS.bookings.edit,
+  PERMISSIONS.vehicleHandovers.create,
+  PERMISSIONS.vehicleHandovers.edit,
+];
+const legacyReadAccess = requirePermission(handoverReadOrWritePermissions);
 const trackingReadAccess = requirePermission(PERMISSIONS.vehicleHandovers.view);
+const receiveListAccess = requirePermission([
+  ...handoverReadOrWritePermissions,
+  PERMISSIONS.vehicleReturns.create,
+]);
 const readAccess = (req, res, next) => {
   if (isActiveRentalRequest(req)) {
     res.set("Cache-Control", "no-store");
@@ -53,6 +69,9 @@ const readAccess = (req, res, next) => {
   if (req.method === "GET" && isHandoverTrackingRequest(req)) {
     res.set("Cache-Control", "no-store");
     return trackingReadAccess(req, res, next);
+  }
+  if (req.method === "GET" && req.path === "/receive-list") {
+    return receiveListAccess(req, res, next);
   }
   return legacyReadAccess(req, res, next);
 };
@@ -82,20 +101,21 @@ const rentalUploadError = async (error, req, res, next) => {
   return next(new ApiError(clientError ? 400 : 502, clientError ? "Use JPG, PNG or WebP exchange photos up to 10 MB each." : "Unable to upload vehicle exchange photos. Please retry."));
 };
 
-router.post("/customer-lookup", protect, requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit]), lookupHandoverCustomer);
-router.post("/create", requirePermission(PERMISSIONS.bookings.create), handoverUpload, createHandover);
+router.post("/customer-lookup", protect, requirePermission(handoverMutatePermissions), lookupHandoverCustomer);
+router.post("/create", requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.vehicleHandovers.create]), handoverUpload, createHandover);
 
-router.put("/upload-images/:handoverId",protect,requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit]),handoverUpload,uploadHandoverImages,);
-router.post("/image",protect,requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit]),singleImageUpload,uploadSingleImage);
-router.put("/save-images/:handoverId",protect,requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit]),saveHandoverImages);
-router.put("/save-single-image/:handoverId",protect,requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit]),saveSingleHandoverImage);
-router.put("/save-details/:handoverId", protect, requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit]), saveHandoverDetails);
-router.get("/images/:handoverId",protect,requirePermission(PERMISSIONS.bookings.view),getHandoverImages);
-router.get("/check-active/:vehicleId", protect, requirePermission([PERMISSIONS.bookings.view, PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit]), checkVehicleActiveHandover);
+router.put("/upload-images/:handoverId",protect,requirePermission(handoverMutatePermissions),handoverUpload,uploadHandoverImages,);
+router.post("/image",protect,requirePermission(handoverMutatePermissions),singleImageUpload,uploadSingleImage);
+router.put("/save-images/:handoverId",protect,requirePermission(handoverMutatePermissions),saveHandoverImages);
+router.put("/save-single-image/:handoverId",protect,requirePermission(handoverMutatePermissions),saveSingleHandoverImage);
+router.put("/save-details/:handoverId", protect, requirePermission(handoverMutatePermissions), saveHandoverDetails);
+router.get("/ready-bookings", protect, requirePermission(handoverReadOrWritePermissions), getBookingsDashboard);
+router.get("/images/:handoverId",protect,requirePermission(handoverReadOrWritePermissions),getHandoverImages);
+router.get("/check-active/:vehicleId", protect, requirePermission([...handoverReadOrWritePermissions, PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit]), checkVehicleActiveHandover);
 
-router.get("/active-handovers",protect,requirePermission(PERMISSIONS.bookings.view),getActiveHandovers);
+router.get("/active-handovers",protect,requirePermission(handoverReadOrWritePermissions),getActiveHandovers);
 router.get("/single/:id",protect,readAccess,getSingleHandover);
-router.get("/receive-list", requirePermission(PERMISSIONS.bookings.view), getReceiveCarList);
+router.get("/receive-list", receiveListAccess, getReceiveCarList);
 
 // ACTIVE RENTAL EDIT APIS
 router.get("/rentals/:id", rentalAccess, getRentalDetails);
@@ -112,7 +132,7 @@ router.put("/rentals/edit/:id", rentalAccess, rentalWriteScope, vehicleExchangeU
 
 //handover api 
 router.get("/list", protect, readAccess, handoverReadCache, getHandovers);
-router.patch("/discard/:id", requirePermission(PERMISSIONS.bookings.edit), discardHandoverDraft);
+router.patch("/discard/:id", requirePermission([PERMISSIONS.bookings.edit, PERMISSIONS.vehicleHandovers.edit]), discardHandoverDraft);
 // no use
 router.get("/all", requirePermission(PERMISSIONS.bookings.view), getAllHandovers);
 router.get("single/:id", requirePermission(PERMISSIONS.bookings.view), getSingleHandover);
@@ -125,11 +145,11 @@ router.get("/:id",protect,getHandoverById);
 
 
 // Draft route 
-router.post("/draft", protect,requirePermission(PERMISSIONS.bookings.create), createDraftHandover);
-router.put("/draft/:id", protect,requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit]), updateDraftHandover);
-router.put("/images/:id",protect,requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit]),handoverUpload,updateDraftImages);
-router.get("/draft/latest",protect,requirePermission(PERMISSIONS.bookings.view),getLatestDraftHandover);
+router.post("/draft", protect,requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.vehicleHandovers.create]), createDraftHandover);
+router.put("/draft/:id", protect,requirePermission(handoverMutatePermissions), updateDraftHandover);
+router.put("/images/:id",protect,requirePermission(handoverMutatePermissions),handoverUpload,updateDraftImages);
+router.get("/draft/latest",protect,requirePermission(handoverReadOrWritePermissions),getLatestDraftHandover);
 
-router.put("/complete/:id", protect,requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit]), completeDraftHandover);
+router.put("/complete/:id", protect,requirePermission(handoverMutatePermissions), completeDraftHandover);
 
 export default router;

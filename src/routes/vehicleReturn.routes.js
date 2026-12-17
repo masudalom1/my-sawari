@@ -40,7 +40,11 @@ const readAccess = legacyKey => {
   };
 };
 
-const returnEditAccess = requirePermission([PERMISSIONS.bookings.edit, PERMISSIONS.activeRentals.edit]);
+const returnEditAccess = requirePermission([
+  PERMISSIONS.bookings.edit,
+  PERMISSIONS.activeRentals.edit,
+  PERMISSIONS.vehicleReturns.create,
+]);
 
 router.get("/pending", returnEditAccess, getPendingReturnsList);
 router.get("/prepare/:handoverId", returnEditAccess, getReceiveVehicleContext);
