@@ -58,6 +58,7 @@ function resolveStatus(bookingStatus, handover) {
 function handoverFields(handover) {
   return {
     handoverId: handover?._id || null,
+    handoverBookingStatus: handover?.bookingStatus || null,
     // Handover date & time = when the handover record was created
     handoverDateTime: handover?.createdAt || null,
     // Return date & time (includes any extensions)
@@ -181,6 +182,7 @@ const MAX_CUSTOMER_SUGGESTIONS = 100;
 const BOOKING_FIELDS =
   "_id bookingCode customerName mobileNumber alternateMobileNumber destination fromDate toDate " +
   "pickupTime dropTime flexibleTime originalEndDate totalDays vehicleId vehicleName vehicleNumber status " +
+  "handoverOtp.status " +
   "pickup.location pickup.landmark bookingAmount payment.bookingAmountPaid payment.bookingAmount";
 
 const HANDOVER_FIELDS =
@@ -188,13 +190,13 @@ const HANDOVER_FIELDS =
   "vehicle.vehicleId vehicle.vehicleName vehicle.vehicleNumber " +
   "trip.pickupDateTime trip.dropDateTime trip.numberOfDays " +
   "payment.bookingAmountPaid payment.bookingAmount " +
-  "handoverStatus returnDetails.returnedAt createdAt" +
+  "bookingStatus handoverStatus returnDetails.returnedAt createdAt" +
   // ADDED: vehicle exchanges (for the colour sheet split)
   " vehicleHistory.oldVehicle vehicleHistory.newVehicle vehicleHistory.changedAt vehicleHistory.reason";
 
 // A booking's handover only feeds handoverFields() + resolveStatus()
 const BOOKING_HANDOVER_FIELDS =
-  "_id bookingId trip.dropDateTime handoverStatus returnDetails.returnedAt createdAt" +
+  "_id bookingId trip.dropDateTime bookingStatus handoverStatus returnDetails.returnedAt createdAt" +
   // ADDED: vehicle exchanges (for the colour sheet split)
   " vehicleHistory.oldVehicle vehicleHistory.newVehicle vehicleHistory.changedAt vehicleHistory.reason";
 
@@ -231,6 +233,7 @@ function formatBooking(booking, handover) {
     status: resolveStatus(booking.status, handover),
     pickup: booking.pickup,
     bookingAmount: resolveBookingAmount(booking),
+    handoverOtpStatus: booking.handoverOtp?.status || null,
     isWalkIn: false,
     ...handoverFields(handover),
   };
@@ -265,13 +268,23 @@ async function latestHandoverByBooking(ids) {
   const latest = new Map();
   if (!ids.length) return latest;
 
-  const handovers = await parallelFindIn(
-    Handover,
-    "bookingId",
-    ids,
-    { isDeleted: false, handoverStatus: { $ne: "cancelled" } },
-    { select: BOOKING_HANDOVER_FIELDS, sort: { createdAt: -1 } },
-  );
+  const uniqueIds = [...new Map(ids.map((id) => [String(id), id])).values()];
+  const handovers = uniqueIds.length <= 2000
+    ? await Handover.find({
+        bookingId: { $in: uniqueIds },
+        isDeleted: false,
+        handoverStatus: { $ne: "cancelled" },
+      })
+        .select(BOOKING_HANDOVER_FIELDS)
+        .sort({ createdAt: -1 })
+        .lean()
+    : await parallelFindIn(
+        Handover,
+        "bookingId",
+        uniqueIds,
+        { isDeleted: false, handoverStatus: { $ne: "cancelled" } },
+        { select: BOOKING_HANDOVER_FIELDS, sort: { createdAt: -1 } },
+      );
 
   for (const h of handovers) {
     const key = String(h.bookingId);
@@ -465,7 +478,8 @@ async function loadAvailabilityBookings() {
   const [bookings, walkIns] = await Promise.all([
     Booking.find({
       isDeleted: false,
-      status: { $nin: ["cancelled", "completed"] },
+      status: { $nin: ["cancelled", "completed", "Cancelled", "Completed"] },
+      vehicleReturn: null,
     })
       .select(BOOKING_FIELDS)
       .sort({ fromDate: 1 })
@@ -473,7 +487,7 @@ async function loadAvailabilityBookings() {
     Handover.find({
       isDeleted: false,
       bookingId: null,
-      handoverStatus: { $nin: ["returned", "cancelled"] },
+      handoverStatus: { $nin: ["returned", "cancelled", "Returned", "Cancelled"] },
       "returnDetails.returnedAt": null,
     })
       .select(HANDOVER_FIELDS)
@@ -487,7 +501,7 @@ async function loadAvailabilityBookings() {
     const handover = latest.get(String(booking._id));
     return (
       !handover ||
-      (handover.handoverStatus !== "returned" &&
+      (String(handover.handoverStatus || "").toLowerCase() !== "returned" &&
         !handover.returnDetails?.returnedAt)
     );
   });

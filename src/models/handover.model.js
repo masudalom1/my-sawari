@@ -117,6 +117,35 @@ const handoverSchema = new mongoose.Schema(
       index: true,
     },
 
+    otpStatus: {
+      type: String,
+      enum: ["PENDING", "VERIFIED", "BYPASSED"],
+    },
+    otpVerifiedAt: { type: Date },
+    otpVerifiedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+    },
+
+    draftProgress: {
+      type: new mongoose.Schema(
+        {
+          enabled: Boolean,
+          currentScreen: String,
+          customerCompleted: Boolean,
+          vehicleCompleted: Boolean,
+          tripCompleted: Boolean,
+          paymentCompleted: Boolean,
+          imagesCompleted: Boolean,
+          uploadedImages: Number,
+          totalImages: Number,
+          lastSavedAt: Date,
+        },
+        { _id: false },
+      ),
+      default: undefined,
+    },
+
     customer: {
       fullName: {
         type: String,
@@ -141,6 +170,11 @@ const handoverSchema = new mongoose.Schema(
         type: String,
         trim: true,
         default: "",
+      },
+
+      origin: {
+        type: String,
+        trim: true,
       },
 
       destination: {
@@ -301,6 +335,12 @@ const handoverSchema = new mongoose.Schema(
     // Keep these optional: a missing historical snapshot is not a recorded zero.
     membershipDiscount: { type: Number, min: 0 },
     sawariCashUsed: { type: Number, min: 0 },
+    driverMode: { type: String, trim: true },
+    paymentDate: { type: Date },
+    paymentTime: { type: String, trim: true },
+    customPaymentDate: { type: Date },
+    transactionId: { type: String, trim: true },
+    upiLast4: { type: [String], default: undefined },
 
     payment: {
       membershipDiscount: { type: Number, min: 0 },
@@ -329,6 +369,21 @@ const handoverSchema = new mongoose.Schema(
         required: true,
         min: 0,
       },
+
+      driverCharge: { type: Number, min: 0 },
+      driverMode: { type: String, trim: true },
+      pickupCharge: { type: Number, min: 0 },
+      dropCharge: { type: Number, min: 0 },
+      challanAmount: { type: Number, min: 0 },
+      challanProof: { type: String, trim: true },
+      manualDiscount: { type: Number, min: 0 },
+      couponDiscount: { type: Number, min: 0 },
+      couponCode: { type: String, trim: true },
+      paymentDate: { type: Date },
+      paymentTime: { type: String, trim: true },
+      customPaymentDate: { type: Date },
+      upiLast4: { type: [String], default: undefined },
+      transactionId: { type: String, trim: true },
 
       securityDeposit: {
         type: Number,
@@ -415,7 +470,9 @@ const handoverSchema = new mongoose.Schema(
         membershipDiscount: { type: Number, min: 0 },
         couponDiscount: { type: Number, min: 0 },
         manualDiscount: { type: Number, min: 0 },
+        couponCode: { type: String, trim: true },
         sawariCashUsed: { type: Number, min: 0 },
+        challanAmount: { type: Number, min: 0 },
         refundedAmount: { type: Number, min: 0 },
         refundDue: { type: Number, min: 0 },
         totalFare: {
@@ -575,6 +632,14 @@ const handoverSchema = new mongoose.Schema(
         type: String,
         default: "",
       },
+
+      tyreFront: { type: String, trim: true },
+      tyreRear: { type: String, trim: true },
+      tyreLeft: { type: String, trim: true },
+      tyreRight: { type: String, trim: true },
+      bikeHandle: { type: String, trim: true },
+      indicator: { type: String, trim: true },
+      helmet: { type: String, trim: true },
 
       damageImages: {
         type: [String],

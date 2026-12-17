@@ -13,6 +13,9 @@ import {
   getDrivers,
   assignDriver,
   assignDriverHandover,
+  verifyHandoverOtp,
+  bypassHandoverOtp,
+  getHandoverOtpStatus,
 } from "../controllers/bookingController.js";
 
 const router = express.Router();
@@ -20,6 +23,10 @@ router.get("/cancelled", protect, requirePermission(PERMISSIONS.bookings.view), 
 router.get("/vehicles", protect, requirePermission(PERMISSIONS.bookings.create), cacheResponse(READ_POLICIES.vehicleCatalog), getBookingVehicles);
 
 router.get("/drivers", protect, requirePermission(PERMISSIONS.bookings.view), getDrivers);
+
+router.post("/:id/verify-handover-otp", protect, requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit]), verifyHandoverOtp);
+router.post("/:id/bypass-handover-otp", protect, requirePermission([PERMISSIONS.bookings.create, PERMISSIONS.bookings.edit]), bypassHandoverOtp);
+router.get("/:id/handover-otp-status", protect, requirePermission(PERMISSIONS.bookings.view), getHandoverOtpStatus);
 
 router.put("/:id/assign-driver", protect, requirePermission(PERMISSIONS.bookings.edit), assignDriver);
 router.put("/:id/assign-driver-handover", protect, requirePermission(PERMISSIONS.bookings.edit), assignDriverHandover);

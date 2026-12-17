@@ -2208,6 +2208,7 @@ export const getBookingsDashboards = async (req, res) => {
           "vehicleColor",
           "status",
           "handover",
+          "handoverOtp.status",
           "vehicleReturn",
           "pickupDropRequired",
           "serviceType",
@@ -2228,6 +2229,10 @@ export const getBookingsDashboards = async (req, res) => {
       .populate({
         path: "vehicleId",
         select: "vehicleName vehicleNumber color",
+      })
+      .populate({
+        path: "handover",
+        select: "bookingStatus handoverStatus",
       })
       .populate({ path: "createdBy", select: "name fullName" })
       .populate({
@@ -2302,8 +2307,13 @@ export const getBookingsDashboards = async (req, res) => {
           booking.lead?.bookingConfirmedAt || booking.createdAt,
         status,
         bookingStatus: booking.status,
-        handoverCompleted: booking.status !== "confirmed",
-        handover: booking.handover,
+        handoverCompleted:
+          booking.status !== "confirmed" &&
+          booking.handover?.bookingStatus !== "draft",
+        handover: booking.handover?._id || booking.handover || null,
+        handoverId: booking.handover?._id || booking.handover || null,
+        handoverBookingStatus: booking.handover?.bookingStatus || null,
+        handoverOtpStatus: booking.handoverOtp?.status || null,
         vehicleReturn: booking.vehicleReturn,
         pickupDropRequired: booking.pickupDropRequired,
         serviceType: booking.serviceType,
@@ -2474,6 +2484,7 @@ export const getBookingsDashboard = async (req, res) => {
           "vehicleColor",
           "status",
           "handover",
+          "handoverOtp.status",
           "vehicleReturn",
           "pickupDropRequired",
           "serviceType",
@@ -2495,6 +2506,10 @@ export const getBookingsDashboard = async (req, res) => {
       .populate({
         path: "vehicleId",
         select: "vehicleName vehicleNumber color",
+      })
+      .populate({
+        path: "handover",
+        select: "bookingStatus handoverStatus",
       })
       .populate({ path: "createdBy", select: "name fullName" })
       .populate({
@@ -2573,8 +2588,13 @@ export const getBookingsDashboard = async (req, res) => {
           booking.lead?.bookingConfirmedAt || booking.createdAt,
         status,
         bookingStatus: booking.status,
-        handoverCompleted: booking.status !== "confirmed",
-        handover: booking.handover,
+        handoverCompleted:
+          booking.status !== "confirmed" &&
+          booking.handover?.bookingStatus !== "draft",
+        handover: booking.handover?._id || booking.handover || null,
+        handoverId: booking.handover?._id || booking.handover || null,
+        handoverBookingStatus: booking.handover?.bookingStatus || null,
+        handoverOtpStatus: booking.handoverOtp?.status || null,
         vehicleReturn: booking.vehicleReturn,
         pickupDropRequired: booking.pickupDropRequired,
         serviceType: booking.serviceType,

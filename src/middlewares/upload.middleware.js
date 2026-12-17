@@ -97,11 +97,62 @@ export const handoverUpload = upload.fields([
     name: "vehicleRight",
     maxCount: 1,
   },
+  { name: "drivingLicenseFront", maxCount: 1 },
+  { name: "drivingLicenseBack", maxCount: 1 },
+  { name: "toolkit", maxCount: 1 },
+  { name: "spareTyre", maxCount: 1 },
+  { name: "tyreFront", maxCount: 1 },
+  { name: "tyreRear", maxCount: 1 },
+  { name: "tyreLeft", maxCount: 1 },
+  { name: "tyreRight", maxCount: 1 },
+  { name: "bikeHandle", maxCount: 1 },
+  { name: "indicator", maxCount: 1 },
 ]);
 
 /* ==================================
    VEHICLE RETURN UPLOAD
 ================================== */
+
+export const returnImageFolder = (handoverId) =>
+  `my-sawari/vehicle-return/${handoverId}`;
+
+const returnImageStorage = new CloudinaryStorage({
+  cloudinary,
+  params: async (req) => ({
+    folder: returnImageFolder(req.params.handoverId),
+    allowed_formats: ["jpg", "jpeg", "png", "webp"],
+    public_id: `${req.params.field}_${randomUUID()}`,
+    overwrite: false,
+    resource_type: "image",
+    transformation: [
+      { width: 1600, height: 1600, crop: "limit", quality: "auto" },
+    ],
+  }),
+});
+
+const returnImageUploader = multer({
+  storage: returnImageStorage,
+  fileFilter: imageFileFilter,
+  limits: {
+    fileSize: 10 * 1024 * 1024, // 10 MB
+    files: 1,
+  },
+}).single("image");
+
+export const returnImageUpload = (req, res, next) => {
+  returnImageUploader(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({
+        success: false,
+        message:
+          err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE"
+            ? "Photo is too large (max 10 MB)"
+            : err.message || "Photo upload failed",
+      });
+    }
+    next();
+  });
+};
 
 export const vehicleReturnUpload = upload.fields([
   {
@@ -121,7 +172,23 @@ export const vehicleReturnUpload = upload.fields([
     maxCount: 1,
   },
 
-  // Optional tyre & toolkit photos
+  // Car tyres, bike accessories, and toolkit photos
+  {
+    name: "tyreFront",
+    maxCount: 1,
+  },
+  {
+    name: "tyreRear",
+    maxCount: 1,
+  },
+  {
+    name: "tyreLeft",
+    maxCount: 1,
+  },
+  {
+    name: "tyreRight",
+    maxCount: 1,
+  },
   {
     name: "tyreFrontLeft",
     maxCount: 1,
@@ -144,6 +211,18 @@ export const vehicleReturnUpload = upload.fields([
   },
   {
     name: "toolkit",
+    maxCount: 1,
+  },
+  {
+    name: "helmet",
+    maxCount: 1,
+  },
+  {
+    name: "bikeHandle",
+    maxCount: 1,
+  },
+  {
+    name: "indicator",
     maxCount: 1,
   },
 

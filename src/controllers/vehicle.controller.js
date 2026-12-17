@@ -611,7 +611,7 @@ async function listFleetVehicles(req, res, next, { separateDeactivated }) {
 export const getAvailableVehicles = async (req, res, next) => {
   try {
     if (isActiveRentalRequest(req) || req.query.handoverId !== undefined) { res.set("Cache-Control", "no-store"); return res.json(await rentalVehicles(req.user, req.query)); }
-    const { fromDate, toDate, pickupTime, dropTime } = req.query;
+    const { fromDate, toDate, pickupTime, dropTime, excludeBookingId } = req.query;
 
     let conflictingVehicleIds = new Set();
     // Without a valid range, "available" means available right now.
@@ -622,10 +622,14 @@ export const getAvailableVehicles = async (req, res, next) => {
 
       if (!isNaN(requestedStart) && !isNaN(requestedEnd) && requestedEnd > requestedStart) {
         deactivationCheckEnd = requestedEnd;
-        const overlappingBookings = await Booking.find({
+        const bookingFilter = {
           isDeleted: false,
           status: { $nin: ["cancelled", "completed", "returned"] },
-        })
+        };
+        if (excludeBookingId && mongoose.isValidObjectId(excludeBookingId)) {
+          bookingFilter._id = { $ne: excludeBookingId };
+        }
+        const overlappingBookings = await Booking.find(bookingFilter)
           .select("vehicleId fromDate toDate pickupTime dropTime")
           .lean();
 
@@ -661,6 +665,7 @@ export const getAvailableVehicles = async (req, res, next) => {
         model
         variant
         color
+        category
         vehicleType
         seatingCapacity
         transmission
@@ -709,6 +714,7 @@ export const getAll = async (req, res, next) => {
         model
         variant
         color
+        category
         vehicleType
         seatingCapacity
         transmission

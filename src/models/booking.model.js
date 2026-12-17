@@ -76,6 +76,11 @@ const bookingSchema = new mongoose.Schema(
       trim: true,
     },
 
+    origin: {
+      type: String,
+      trim: true,
+    },
+
     // =========================
     // ID DETAILS
     // =========================
@@ -272,6 +277,26 @@ const bookingSchema = new mongoose.Schema(
       manualDiscount: {
         type: Number,
         min: 0,
+      },
+      driverCharge: {
+        type: Number,
+        min: 0,
+      },
+      couponDiscount: {
+        type: Number,
+        min: 0,
+      },
+      couponCode: {
+        type: String,
+        trim: true,
+      },
+      sawariCashUsed: {
+        type: Number,
+        min: 0,
+      },
+      upiLast4: {
+        type: [String],
+        default: undefined,
       },
 
       securityDeposit: {
@@ -478,6 +503,39 @@ const bookingSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "Handover",
       default: null,
+    },
+
+    driverMode: {
+      type: String,
+      trim: true,
+    },
+
+    couponDiscount: {
+      type: Number,
+      min: 0,
+    },
+
+    couponCode: {
+      type: String,
+      trim: true,
+    },
+
+    sawariCashUsed: {
+      type: Number,
+      min: 0,
+    },
+
+    handoverOtp: {
+      otp: { type: String, select: false },
+      status: { type: String, enum: ["PENDING", "VERIFIED", "BYPASSED"] },
+      attempts: { type: Number, min: 0 },
+      lastAttemptAt: { type: Date },
+      verifiedAt: { type: Date },
+      verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+      verifiedByName: { type: String },
+      bypassedAt: { type: Date },
+      bypassedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+      bypassedByName: { type: String },
     },
 
     // =========================

@@ -32,6 +32,7 @@ import extendBookingRoutes from "./routes/extendBooking.routes.js";
 import serviceTaskRoutes from "./routes/serviceTask.routes.js";
 import qrRoutes from "../src/routes/qrRoutes.js"
 import apiActivityLogRoutes from "./routes/apiActivityLog.routes.js";
+import tollRoutes from "./routes/toll.routes.js";
 
 dotenv.config();
 
@@ -83,9 +84,14 @@ app.use(cookieParser());
 // True for /api/v1/qr/templates, /api/v1/qr/templates/:id, /api/v1/qr/templates/:id/default.
 // Uses originalUrl + a regex so it still matches with a double slash or query string.
 const isQrTemplateRoute = (req) => /\/qr\/templates(\/|\?|$)/.test(req.originalUrl || req.url || "");
+const isHandoverPayloadRoute = (req) => /\/(?:handover\/(?:save-images|create|draft)|vehicle-return\/receive)(?:\/|\?|$)/.test(req.originalUrl || req.url || "");
 
 const jsonParser = express.json({
   limit: "10kb",
+});
+
+const handoverJsonParser = express.json({
+  limit: "100kb",
 });
 
 const urlencodedParser = express.urlencoded({
@@ -94,7 +100,14 @@ const urlencodedParser = express.urlencoded({
 });
 
 // JSON bodies: 10kb everywhere, except QR template routes (parsed later in qrRoutes.js)
-app.use((req, res, next) => (isQrTemplateRoute(req) ? next() : jsonParser(req, res, next)));
+// and multi-image handover payloads (bounded at 100kb for URL lists).
+app.use((req, res, next) =>
+  isQrTemplateRoute(req)
+    ? next()
+    : isHandoverPayloadRoute(req)
+      ? handoverJsonParser(req, res, next)
+      : jsonParser(req, res, next),
+);
 
 // Form bodies: same rule
 app.use((req, res, next) => (isQrTemplateRoute(req) ? next() : urlencodedParser(req, res, next)));
@@ -192,6 +205,7 @@ app.use((req, res, next) => {
 // add trackWriteRequests themselves.
 app.use("/api/v1/memberships", membershipRoutes);
 app.use("/api/v1/expenses", expenseRoutes);
+app.use("/api/v1/toll", tollRoutes);
 
 // Real-time dashboard updates + cache invalidation on writes
 app.use(trackWriteRequests);
