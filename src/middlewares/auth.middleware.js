@@ -2,7 +2,7 @@ import User, { USER_ROLES } from "../models/user.model.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import ApiError from "../utils/ApiError.js";
 import { verifyAccessToken } from "../services/token.service.js";
-import { findUserById } from "../realtime/authCache.js";
+import { authCacheGeneration, findUserById } from "../realtime/authCache.js";
 
 // Token -> active user, or ApiError. Shared by REST (below) and Socket.IO
 // (realtime/socketAuth.js) so both apply exactly the same rules.
@@ -20,6 +20,7 @@ export const resolveActiveUser = async (token) => {
   }
 
   // Cached until any user or permission change (see realtime/authCache.js).
+  const generation = authCacheGeneration();
   const user = await findUserById(User, decoded.userId);
 
   if (!user) {
@@ -38,7 +39,11 @@ export const resolveActiveUser = async (token) => {
     throw new ApiError(403, "Account deleted");
   }
 
-  return { user, decoded };
+  // A verified denial keeps its existing 401/403 semantics. A stale positive
+  // lookup cannot authorize after a known invalidation.
+  if (generation !== authCacheGeneration()) throw new ApiError(503, "Access changed while authenticating; retry the request");
+
+  return { user, decoded, authCacheGeneration: generation };
 };
 
 const authMiddleware = asyncHandler(async (req, res, next) => {
@@ -55,9 +60,10 @@ const authMiddleware = asyncHandler(async (req, res, next) => {
     token = req.cookies.accessToken;
   }
 
-  const { user } = await resolveActiveUser(token);
+  const { user, authCacheGeneration: generation } = await resolveActiveUser(token);
 
   req.user = user;
+  req.authCacheGeneration = generation;
 
   next();
 });

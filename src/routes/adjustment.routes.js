@@ -1,0 +1,24 @@
+import express from "express";
+import rateLimit from "express-rate-limit";
+import protect from "../middlewares/auth.middleware.js";
+import hrRequest from "../middlewares/hrRequest.middleware.js";
+import requirePermission, { requireAllPermissions } from "../middlewares/requirePermission.middleware.js";
+import { employeeUploadWithLimits } from "../middlewares/employeeUpload.middleware.js";
+import { PERMISSIONS as P } from "../config/rbacPermissions.js";
+import asyncHandler from "../utils/asyncHandler.js";
+import { readAdjustments, readAdjustment, adjustmentMeta, writeAdjustment, applyAdjustments } from "../services/adjustment.service.js";
+import { admitAdjustmentEvidence, uploadAdjustmentEvidence, getAdjustmentEvidence } from "../controllers/adjustment.controller.js";
+
+const router = express.Router(); router.use(protect, requirePermission(P.payrollAdjustments.view), hrRequest);
+const writes = rateLimit({ windowMs: 60000, limit: 60, keyGenerator: req => String(req.user._id), standardHeaders: true, legacyHeaders: false });
+router.get("/", asyncHandler(async (req, res) => res.json({ success: true, data: await readAdjustments(req) })));
+router.get("/meta", asyncHandler(async (req, res) => res.json({ success: true, data: await adjustmentMeta(req) })));
+router.post("/payroll/:payrollId/apply", requireAllPermissions(P.payroll.view, P.payroll.calculate), writes, asyncHandler(async (req, res) => res.json({ success: true, data: { operation: await applyAdjustments(req) } })));
+router.post("/", requirePermission(P.payrollAdjustments.create), writes, asyncHandler(async (req, res) => res.json({ success: true, data: { operation: await writeAdjustment(req, "create") } })));
+router.patch("/:id", requirePermission(P.payrollAdjustments.create), writes, asyncHandler(async (req, res) => res.json({ success: true, data: { operation: await writeAdjustment(req, "update") } })));
+router.post("/:id/reverse", requirePermission(P.payrollAdjustments.create), writes, asyncHandler(async (req, res) => res.json({ success: true, data: { operation: await writeAdjustment(req, "reverse") } })));
+for (const action of ["approve", "reject", "withdraw"]) router.post(`/:id/${action}`, requirePermission(P.payrollAdjustments.approve), writes, asyncHandler(async (req, res) => res.json({ success: true, data: { operation: await writeAdjustment(req, action) } })));
+router.post("/:id/evidence", requirePermission(P.payrollAdjustments.create), writes, admitAdjustmentEvidence, employeeUploadWithLimits({ fields: 0, parts: 2 }), uploadAdjustmentEvidence);
+router.get("/:id/evidence", getAdjustmentEvidence);
+router.get("/:id", asyncHandler(async (req, res) => res.json({ success: true, data: await readAdjustment(req) })));
+export default router;

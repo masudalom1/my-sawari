@@ -1,0 +1,1218 @@
+{
+  "mode": "configured_read_only",
+  "writes": false,
+  "database": "data",
+  "autoIndex": false,
+  "foundation": {
+    "ready": true,
+    "missing": []
+  },
+  "operationGateFailure": null,
+  "employeeModelReady": true,
+  "all": {
+    "ready": true,
+    "missing": [],
+    "expected": [
+      {
+        "collection": "hrOperations",
+        "name": "hr_shared_operation_idempotency",
+        "key": {
+          "actor": 1,
+          "commandNamespace": 1,
+          "idempotencyKey": 1
+        },
+        "unique": true
+      },
+      {
+        "collection": "hrOperations",
+        "name": "hr_shared_operation_actor_history",
+        "key": {
+          "actor": 1,
+          "createdAt": -1,
+          "_id": -1
+        }
+      },
+      {
+        "collection": "employeeAuditLogs",
+        "name": "hr_shared_audit_entity",
+        "key": {
+          "entityType": 1,
+          "entityId": 1,
+          "createdAt": -1,
+          "_id": -1
+        }
+      },
+      {
+        "collection": "employeeAuditLogs",
+        "name": "hr_shared_audit_actor",
+        "key": {
+          "actor": 1,
+          "createdAt": -1,
+          "_id": -1
+        }
+      },
+      {
+        "collection": "employees",
+        "name": "hr_shared_employee_code_unique",
+        "key": {
+          "employeeCode": 1
+        },
+        "unique": true
+      },
+      {
+        "collection": "employees",
+        "name": "hr_shared_employee_user_unique",
+        "key": {
+          "userId": 1
+        },
+        "unique": true,
+        "partialFilterExpression": {
+          "userId": {
+            "$type": "objectId"
+          }
+        }
+      },
+      {
+        "collection": "employees",
+        "name": "hr_shared_employee_directory",
+        "key": {
+          "employmentStatus": 1,
+          "fullName": 1,
+          "_id": 1
+        }
+      },
+      {
+        "collection": "employees",
+        "name": "hr_shared_employee_manager",
+        "key": {
+          "reportingManager": 1,
+          "_id": 1
+        }
+      },
+      {
+        "collection": "employees",
+        "name": "hr_shared_employee_department",
+        "key": {
+          "department": 1,
+          "employeeCode": 1
+        }
+      },
+      {
+        "collection": "employees",
+        "name": "hr_shared_employee_role",
+        "key": {
+          "role": 1,
+          "employeeCode": 1
+        }
+      },
+      {
+        "collection": "employees",
+        "name": "hr_shared_employee_status_code",
+        "key": {
+          "employmentStatus": 1,
+          "employeeCode": 1
+        }
+      },
+      {
+        "collection": "employees",
+        "name": "hr_shared_employee_joining",
+        "key": {
+          "joiningDate": 1,
+          "employeeCode": 1
+        }
+      },
+      {
+        "collection": "employees",
+        "name": "hr_shared_employee_search_name",
+        "key": {
+          "searchName": 1
+        }
+      },
+      {
+        "collection": "employees",
+        "name": "hr_shared_employee_search_mobile",
+        "key": {
+          "mobileNumber": 1
+        }
+      },
+      {
+        "collection": "employees",
+        "name": "hr_shared_employee_search_email",
+        "key": {
+          "email": 1
+        }
+      },
+      {
+        "collection": "employeeAttendance",
+        "name": "hr_shared_attendance_day_unique",
+        "key": {
+          "employeeId": 1,
+          "localDate": 1
+        },
+        "unique": true
+      },
+      {
+        "collection": "employeeAttendance",
+        "name": "hr_shared_attendance_calendar",
+        "key": {
+          "localDate": 1,
+          "status": 1,
+          "employeeId": 1
+        }
+      },
+      {
+        "collection": "employeeAttendanceRevisions",
+        "name": "hr_shared_attendance_revision_history",
+        "key": {
+          "attendanceId": 1,
+          "createdAt": -1,
+          "_id": -1
+        }
+      },
+      {
+        "collection": "employeeSalaryStructures",
+        "name": "hr_shared_salary_revision_unique",
+        "key": {
+          "employeeId": 1,
+          "revision": 1
+        },
+        "unique": true
+      },
+      {
+        "collection": "employeeSalaryStructures",
+        "name": "hr_shared_salary_effective_unique",
+        "key": {
+          "employeeId": 1,
+          "effectiveFrom": 1
+        },
+        "unique": true,
+        "partialFilterExpression": {
+          "status": "approved"
+        }
+      },
+      {
+        "collection": "employeeAdvances",
+        "name": "hr_shared_advance_history",
+        "key": {
+          "employeeId": 1,
+          "createdAt": -1,
+          "_id": -1
+        }
+      },
+      {
+        "collection": "employeeAdvances",
+        "name": "hr_shared_advance_approval",
+        "key": {
+          "approvalStatus": 1,
+          "createdAt": -1,
+          "_id": -1
+        }
+      },
+      {
+        "collection": "employeeAdjustments",
+        "name": "hr_shared_adjustment_period",
+        "key": {
+          "employeeId": 1,
+          "payrollPeriod": 1,
+          "approvalStatus": 1
+        }
+      },
+      {
+        "collection": "employeePayrolls",
+        "name": "hr_shared_payroll_month_unique",
+        "key": {
+          "employeeId": 1,
+          "payrollPeriod": 1
+        },
+        "unique": true
+      },
+      {
+        "collection": "employeePayrolls",
+        "name": "hr_shared_payroll_processing",
+        "key": {
+          "payrollPeriod": 1,
+          "status": 1,
+          "_id": 1
+        }
+      },
+      {
+        "collection": "employeePayrolls",
+        "name": "hr_shared_payroll_due",
+        "key": {
+          "status": 1,
+          "dueDate": 1,
+          "_id": 1
+        }
+      },
+      {
+        "collection": "employeePayrolls",
+        "name": "hr_shared_payroll_advance_history",
+        "key": {
+          "employeeId": 1,
+          "recoveries.advanceId": 1,
+          "status": 1,
+          "postedAt": -1,
+          "_id": -1
+        }
+      },
+      {
+        "collection": "employeePayments",
+        "name": "hr_shared_payment_operation_unique",
+        "key": {
+          "operationId": 1
+        },
+        "unique": true
+      },
+      {
+        "collection": "employeePayments",
+        "name": "hr_shared_payment_employee_history",
+        "key": {
+          "employeeId": 1,
+          "paidAt": -1,
+          "_id": -1
+        }
+      },
+      {
+        "collection": "employeePayments",
+        "name": "hr_shared_payment_payroll_history",
+        "key": {
+          "payrollId": 1,
+          "paidAt": -1,
+          "_id": -1
+        }
+      },
+      {
+        "collection": "employeePayments",
+        "name": "hr_shared_payment_advance_history",
+        "key": {
+          "advanceId": 1,
+          "paidAt": -1,
+          "_id": -1
+        }
+      },
+      {
+        "collection": "employeePayments",
+        "name": "hr_shared_payment_reversal_unique",
+        "key": {
+          "reversesPaymentId": 1
+        },
+        "unique": true,
+        "partialFilterExpression": {
+          "reversesPaymentId": {
+            "$type": "objectId"
+          }
+        }
+      },
+      {
+        "collection": "employeePayments",
+        "name": "hr_shared_payment_source_unique",
+        "key": {
+          "cashMovement.source": 1,
+          "cashMovement.reference": 1
+        },
+        "unique": true
+      },
+      {
+        "collection": "employeePayrollSettings",
+        "name": "hr_shared_settings_revision_unique",
+        "key": {
+          "revision": 1
+        },
+        "unique": true
+      },
+      {
+        "collection": "employeePayrollSettings",
+        "name": "hr_shared_settings_effective_unique",
+        "key": {
+          "effectiveFrom": 1
+        },
+        "unique": true,
+        "partialFilterExpression": {
+          "status": "approved"
+        }
+      },
+      {
+        "collection": "employeeAdvances",
+        "name": "hr_shared_advance_all_history",
+        "key": {
+          "createdAt": -1,
+          "_id": -1
+        }
+      },
+      {
+        "collection": "employeePayments",
+        "name": "hr_shared_advance_disbursement_once",
+        "key": {
+          "advanceId": 1
+        },
+        "unique": true,
+        "partialFilterExpression": {
+          "kind": "advance_disbursement",
+          "contractVersion": 2,
+          "reversesPaymentId": null
+        }
+      },
+      {
+        "collection": "employeeAdjustments",
+        "name": "hr_shared_adjustment_all_history",
+        "key": {
+          "createdAt": -1,
+          "_id": -1
+        }
+      },
+      {
+        "collection": "employeeAdjustments",
+        "name": "hr_shared_adjustment_all_period",
+        "key": {
+          "payrollPeriod": 1,
+          "approvalStatus": 1,
+          "createdAt": -1,
+          "_id": -1
+        }
+      },
+      {
+        "collection": "employeeAdjustments",
+        "name": "hr_shared_adjustment_reversal_once",
+        "key": {
+          "reversesAdjustmentId": 1
+        },
+        "unique": true,
+        "partialFilterExpression": {
+          "contractVersion": 2,
+          "entryType": "reversal",
+          "approvalStatus": "approved"
+        }
+      },
+      {
+        "collection": "employeePayrolls",
+        "name": "hr_shared_payroll_adjustment_history",
+        "key": {
+          "employeeId": 1,
+          "adjustments.adjustmentId": 1,
+          "status": 1
+        }
+      },
+      {
+        "collection": "employeeStatutoryAssessments",
+        "name": "hr_shared_statutory_revision_unique",
+        "key": {
+          "employeeId": 1,
+          "payrollPeriod": 1,
+          "code": 1,
+          "revision": -1
+        },
+        "unique": true
+      },
+      {
+        "collection": "employeeStatutoryAssessments",
+        "name": "hr_shared_statutory_draft_unique",
+        "key": {
+          "employeeId": 1,
+          "payrollPeriod": 1,
+          "code": 1
+        },
+        "unique": true,
+        "partialFilterExpression": {
+          "status": "draft"
+        }
+      },
+      {
+        "collection": "employeePayrolls",
+        "name": "hr_shared_payroll_engine_drafts",
+        "key": {
+          "calculationVersion": 1,
+          "status": 1,
+          "calculationInvalidation.reason": 1,
+          "payrollPeriod": 1
+        }
+      },
+      {
+        "collection": "employeeAdjustments",
+        "name": "hr_shared_adjustment_payroll_correction",
+        "key": {
+          "correctsPayrollId": 1,
+          "createdAt": -1,
+          "_id": -1
+        }
+      }
+    ],
+    "actual": {
+      "hrOperations": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_operation_idempotency",
+          "key": {
+            "actor": 1,
+            "commandNamespace": 1,
+            "idempotencyKey": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_operation_actor_history",
+          "key": {
+            "actor": 1,
+            "createdAt": -1,
+            "_id": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        }
+      ],
+      "employeeAuditLogs": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_audit_entity",
+          "key": {
+            "entityType": 1,
+            "entityId": 1,
+            "createdAt": -1,
+            "_id": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_audit_actor",
+          "key": {
+            "actor": 1,
+            "createdAt": -1,
+            "_id": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        }
+      ],
+      "employeeAttendance": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_attendance_day_unique",
+          "key": {
+            "employeeId": 1,
+            "localDate": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_attendance_calendar",
+          "key": {
+            "localDate": 1,
+            "status": 1,
+            "employeeId": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        }
+      ],
+      "employees": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_employee_code_unique",
+          "key": {
+            "employeeCode": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_employee_user_unique",
+          "key": {
+            "userId": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": true,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_employee_directory",
+          "key": {
+            "employmentStatus": 1,
+            "fullName": 1,
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_employee_manager",
+          "key": {
+            "reportingManager": 1,
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_employee_department",
+          "key": {
+            "department": 1,
+            "employeeCode": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_employee_role",
+          "key": {
+            "role": 1,
+            "employeeCode": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_employee_status_code",
+          "key": {
+            "employmentStatus": 1,
+            "employeeCode": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_employee_joining",
+          "key": {
+            "joiningDate": 1,
+            "employeeCode": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_employee_search_name",
+          "key": {
+            "searchName": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_employee_search_mobile",
+          "key": {
+            "mobileNumber": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_employee_search_email",
+          "key": {
+            "email": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        }
+      ],
+      "employeeAttendanceRevisions": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_attendance_revision_history",
+          "key": {
+            "attendanceId": 1,
+            "createdAt": -1,
+            "_id": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        }
+      ],
+      "employeeSalaryStructures": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_salary_revision_unique",
+          "key": {
+            "employeeId": 1,
+            "revision": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_salary_effective_unique",
+          "key": {
+            "employeeId": 1,
+            "effectiveFrom": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": true,
+          "hasCollation": false,
+          "hasExpiry": false
+        }
+      ],
+      "employeeAdvances": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_advance_history",
+          "key": {
+            "employeeId": 1,
+            "createdAt": -1,
+            "_id": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_advance_approval",
+          "key": {
+            "approvalStatus": 1,
+            "createdAt": -1,
+            "_id": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_advance_all_history",
+          "key": {
+            "createdAt": -1,
+            "_id": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        }
+      ],
+      "employeeAdjustments": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_adjustment_period",
+          "key": {
+            "employeeId": 1,
+            "payrollPeriod": 1,
+            "approvalStatus": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_adjustment_all_history",
+          "key": {
+            "createdAt": -1,
+            "_id": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_adjustment_all_period",
+          "key": {
+            "payrollPeriod": 1,
+            "approvalStatus": 1,
+            "createdAt": -1,
+            "_id": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_adjustment_reversal_once",
+          "key": {
+            "reversesAdjustmentId": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": true,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_adjustment_payroll_correction",
+          "key": {
+            "correctsPayrollId": 1,
+            "createdAt": -1,
+            "_id": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        }
+      ],
+      "employeePayments": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_payment_operation_unique",
+          "key": {
+            "operationId": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_payment_employee_history",
+          "key": {
+            "employeeId": 1,
+            "paidAt": -1,
+            "_id": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_payment_payroll_history",
+          "key": {
+            "payrollId": 1,
+            "paidAt": -1,
+            "_id": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_payment_advance_history",
+          "key": {
+            "advanceId": 1,
+            "paidAt": -1,
+            "_id": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_payment_reversal_unique",
+          "key": {
+            "reversesPaymentId": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": true,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_payment_source_unique",
+          "key": {
+            "cashMovement.source": 1,
+            "cashMovement.reference": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_advance_disbursement_once",
+          "key": {
+            "advanceId": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": true,
+          "hasCollation": false,
+          "hasExpiry": false
+        }
+      ],
+      "employeePayrolls": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_payroll_month_unique",
+          "key": {
+            "employeeId": 1,
+            "payrollPeriod": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_payroll_processing",
+          "key": {
+            "payrollPeriod": 1,
+            "status": 1,
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_payroll_due",
+          "key": {
+            "status": 1,
+            "dueDate": 1,
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_payroll_advance_history",
+          "key": {
+            "employeeId": 1,
+            "recoveries.advanceId": 1,
+            "status": 1,
+            "postedAt": -1,
+            "_id": -1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_payroll_adjustment_history",
+          "key": {
+            "employeeId": 1,
+            "adjustments.adjustmentId": 1,
+            "status": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_payroll_engine_drafts",
+          "key": {
+            "calculationVersion": 1,
+            "status": 1,
+            "calculationInvalidation.reason": 1,
+            "payrollPeriod": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        }
+      ],
+      "employeePayrollSettings": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_settings_revision_unique",
+          "key": {
+            "revision": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_settings_effective_unique",
+          "key": {
+            "effectiveFrom": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": true,
+          "hasCollation": false,
+          "hasExpiry": false
+        }
+      ],
+      "employeeStatutoryAssessments": [
+        {
+          "name": "_id_",
+          "key": {
+            "_id": 1
+          },
+          "unique": false,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_statutory_revision_unique",
+          "key": {
+            "employeeId": 1,
+            "payrollPeriod": 1,
+            "code": 1,
+            "revision": -1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": false,
+          "hasCollation": false,
+          "hasExpiry": false
+        },
+        {
+          "name": "hr_shared_statutory_draft_unique",
+          "key": {
+            "employeeId": 1,
+            "payrollPeriod": 1,
+            "code": 1
+          },
+          "unique": true,
+          "sparse": false,
+          "hidden": false,
+          "partial": true,
+          "hasCollation": false,
+          "hasExpiry": false
+        }
+      ]
+    }
+  },
+  "transactions": {
+    "available": true,
+    "topology": "replica_set"
+  },
+  "recentCreateReceiptsLastHour": 1,
+  "bankEncryptionConfigured": true
+}

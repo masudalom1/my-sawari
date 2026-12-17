@@ -57,4 +57,12 @@ export function requirePermission(moduleOrKey, action) {
   });
 }
 
+// Express accepts middleware arrays. Each guard must pass; legacy arrays sent
+// to requirePermission retain their existing OR semantics.
+export function requireAllPermissions(...keys) {
+  const required = keys.flat();
+  if (!required.length) throw new TypeError("At least one permission is required");
+  return required.map(key => requirePermission(key));
+}
+
 export default requirePermission;

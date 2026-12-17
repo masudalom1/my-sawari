@@ -1,0 +1,26 @@
+import express from "express";
+import rateLimit from "express-rate-limit";
+import protect from "../middlewares/auth.middleware.js";
+import hrRequest from "../middlewares/hrRequest.middleware.js";
+import requirePermission, { requireAllPermissions } from "../middlewares/requirePermission.middleware.js";
+import { employeeUploadWithLimits } from "../middlewares/employeeUpload.middleware.js";
+import { PERMISSIONS as P } from "../config/rbacPermissions.js";
+import asyncHandler from "../utils/asyncHandler.js";
+import { advanceMeta, applyRecoveries, PAYMENT_PERMISSIONS, previewRecoveries, readAdvance, readAdvanceHistory, readAdvances, writeAdvance } from "../services/advance.service.js";
+import { admitAdvancePayment, getAdvanceProof, recordAdvancePayment } from "../controllers/advance.controller.js";
+
+const router = express.Router(); router.use(protect, requirePermission(P.advances.view), hrRequest);
+const writes = rateLimit({ windowMs: 60000, limit: 60, keyGenerator: req => String(req.user._id), standardHeaders: true, legacyHeaders: false });
+const upload = employeeUploadWithLimits({ fields: 1, fieldSize: 4096, parts: 3 });
+router.get("/", asyncHandler(async (req, res) => res.json({ success: true, data: await readAdvances(req) })));
+router.get("/meta", asyncHandler(async (req, res) => res.json({ success: true, data: await advanceMeta(req) })));
+router.get("/recovery-preview", requireAllPermissions(P.payroll.view, P.payroll.calculate), asyncHandler(async (req, res) => res.json({ success: true, data: await previewRecoveries(req) })));
+router.post("/payroll/:payrollId/recoveries", requireAllPermissions(P.payroll.view, P.payroll.calculate), writes, asyncHandler(async (req, res) => res.json({ success: true, data: { operation: await applyRecoveries(req) } })));
+router.post("/", requirePermission(P.advances.create), writes, asyncHandler(async (req, res) => res.json({ success: true, data: { operation: await writeAdvance(req, "create") } })));
+router.patch("/:id", requirePermission(P.advances.create), writes, asyncHandler(async (req, res) => res.json({ success: true, data: { operation: await writeAdvance(req, "update") } })));
+for (const action of ["approve", "reject", "cancel"]) router.post(`/:id/${action}`, requirePermission(P.advances.approve), writes, asyncHandler(async (req, res) => res.json({ success: true, data: { operation: await writeAdvance(req, action) } })));
+for (const action of ["disburse", "repay"]) router.post(`/:id/${action}`, requireAllPermissions(PAYMENT_PERMISSIONS), writes, (req, _res, next) => { req.advancePaymentAction = action; next(); }, admitAdvancePayment, upload, recordAdvancePayment);
+router.get("/:id/history", asyncHandler(async (req, res) => res.json({ success: true, data: await readAdvanceHistory(req) })));
+router.get("/:id/payments/:paymentId/proof", requirePermission(P.employeePayments.view), getAdvanceProof);
+router.get("/:id", asyncHandler(async (req, res) => res.json({ success: true, data: await readAdvance(req) })));
+export default router;

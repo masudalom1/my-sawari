@@ -11,9 +11,9 @@ loadEnv({ quiet: true });
 const args = process.argv.slice(2);
 const options = new Map();
 for (const arg of args) {
-  const match = /^--(connect-timeout-ms|warm-samples)=(\d+)$/.exec(arg);
+  const match = /^--(connect-timeout-ms|command-timeout-ms|warm-samples)=(\d+)$/.exec(arg);
   if (!match || options.has(match[1])) {
-    console.error("Usage: node scripts/diagnose-redis.mjs [--connect-timeout-ms=50..30000] [--warm-samples=1..30]");
+    console.error("Usage: node scripts/diagnose-redis.mjs [--connect-timeout-ms=50..30000] [--command-timeout-ms=25..2000] [--warm-samples=1..30]");
     process.exit(2);
   }
   options.set(match[1], Number(match[2]));
@@ -26,6 +26,13 @@ if (options.has("connect-timeout-ms")) {
     process.exit(2);
   }
   env.REDIS_CONNECT_TIMEOUT_MS = String(value);
+}
+if (options.has("command-timeout-ms")) {
+  const value = options.get("command-timeout-ms");
+  if (value < 25 || value > 2000) {
+    console.error("Command override must be between 25 and 2000ms."); process.exit(2);
+  }
+  env.REDIS_COMMAND_TIMEOUT_MS = String(value);
 }
 const warmSamples = options.get("warm-samples") ?? 0;
 if (options.has("warm-samples") && (warmSamples < 1 || warmSamples > 30)) {

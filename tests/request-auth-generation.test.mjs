@@ -19,3 +19,11 @@ test("refresh without a cookie or parsed body returns authentication failure rat
   const error = await new Promise(resolve => refreshAccessToken({ cookies: {} }, {}, resolve));
   assert.equal(error.statusCode, 401); assert.match(error.message, /Refresh token required/);
 });
+
+test("a known revocation during an asynchronous permission resolution cannot return the old grant", async () => {
+  const req = { user: { _id: "verified-fixture", role: "SUPER_ADMIN" }, authCacheGeneration: authCacheGeneration() };
+  const resolving = resolveRequestPermissions(req);
+  invalidateAuthCache();
+  await assert.rejects(resolving, error => error.statusCode === 503);
+  await assert.rejects(resolveRequestPermissions({ user: req.user, authCacheGeneration: req.authCacheGeneration }), error => error.statusCode === 503);
+});

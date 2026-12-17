@@ -43,7 +43,7 @@ test("user access changes publish permission invalidations without exposing upda
         updatedFields: ["permissionOverrides.page.revenue.view", "role"],
       },
     }),
-    ["users", "permissions", "memberships"],
+    ["users", "permissions", "staff", "memberships"],
   );
   assert.deepEqual(
     topicsFor({
@@ -70,6 +70,17 @@ test("membership and related profile changes invalidate membership reads without
     }
   }
   assert.deepEqual(topicsFor({ ns: { coll: "users" }, operationType: "update",
-    updateDescription: { updatedFields: { fullName: "private name" } } }), ["users", "memberships"]);
-  assert.deepEqual(topicsFor({ ns: { coll: "users" }, operationType: "delete" }), ["users", "permissions", "memberships"]);
+    updateDescription: { updatedFields: { fullName: "private name" } } }), ["users", "staff", "memberships"]);
+  assert.deepEqual(topicsFor({ ns: { coll: "users" }, operationType: "delete" }), ["users", "permissions", "staff", "memberships"]);
+});
+
+test("only directory changes retire report creator names; login and policy writes keep booking snapshots", () => {
+  for (const path of ["/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/reset-password",
+    "/api/v1/auth/roles/ADMIN/permissions", "/api/v1/auth/employees/123/permissions"]) {
+    assert.equal(topicsForWriteRequest(path).includes("staff"), false, path);
+  }
+  for (const path of ["/api/v1/auth/register", "/api/v1/auth/employees", "/api/v1/auth/employees/123",
+    "/api/v1/auth/employees/123/role", "/api/v1/auth/employees/123/status"]) {
+    assert.equal(topicsForWriteRequest(path).includes("staff"), true, path);
+  }
 });

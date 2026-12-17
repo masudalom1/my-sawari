@@ -25,6 +25,7 @@
 
 import mongoose from "mongoose";
 import { Server } from "socket.io";
+import { getRedisReadCache } from "./redisReadCache.js";
 import {
   DASHBOARD_ROOM,
   applyRooms,
@@ -37,6 +38,9 @@ import {
 
 // collection name -> topic sent to the browser
 const TOPIC_BY_COLLECTION = {
+  employees: "employees", employeeAttendance: "attendance", employeeAttendanceRevisions: "attendance",
+  employeeSalaryStructures: "compensation", employeeAdvances: "advances", employeeAdjustments: "payrollAdjustments",
+  employeePayrolls: "payroll", employeePayments: "employeePayments", employeePayrollSettings: "payrollSettings", employeeAuditLogs: "employeeAudit", employeeStatutoryAssessments: "payroll",
   bookings: "bookings",
   handovers: "handovers",
   vehicles: "vehicles",
@@ -63,6 +67,9 @@ const TOPIC_BY_COLLECTION = {
   wallets: "expenses",
   wallettransactions: "expenses",
 };
+const HR_COLLECTIONS = new Set(["employees", "employeeAttendance", "employeeAttendanceRevisions", "employeeSalaryStructures", "employeeAdvances", "employeeAdjustments", "employeePayrolls", "employeePayments", "employeePayrollSettings", "employeeAuditLogs", "employeeStatutoryAssessments"]);
+const HR_TOPICS = ["employees", "attendance", "compensation", "advances", "payrollAdjustments", "payroll", "employeePayments", "payrollSettings", "employeeAudit", "hrContext", "hr-employees:shared-v2"];
+const isHrWrite = url => /^\/api\/v1\/(?:employees|attendance|advances|employee-adjustments|payroll|payroll-settings)(?:[/?]|$)/.test(url);
 const ALL_TOPICS = [
   ...new Set(
     Object.entries(TOPIC_BY_COLLECTION)
@@ -71,9 +78,9 @@ const ALL_TOPICS = [
   ),
 ];
 // Expenses have no company field; scoped API writes signal their own topic.
-const RESYNC_TOPICS = [...new Set([...ALL_TOPICS, "expenses", "permissions"])];
+const RESYNC_TOPICS = [...new Set([...ALL_TOPICS, ...HR_TOPICS, "expenses", "permissions"])];
 const BROWSER_RESYNC_TOPICS = RESYNC_TOPICS.filter((topic) => topic !== "permissions");
-const SERVER_ONLY_TOPICS = new Set(["users"]);
+const SERVER_ONLY_TOPICS = new Set(["users", "hr-employees:shared-v2"]);
 const PERMISSION_USER_FIELDS = new Set([
   "accountStatus",
   "businessName",
@@ -197,6 +204,9 @@ function scheduleEmit(topics, companyId) {
 // (realtime/authCache.js) use it to keep unrelated entries.
 function invalidate(topics) {
   generation += 1;
+  if (!topics || topics.some(topic => HR_TOPICS.includes(topic) || ["users", "permissions"].includes(topic))) {
+    void getRedisReadCache()?.invalidate(["hr-employees:shared-v2"]).catch(() => {});
+  }
   for (const fn of invalidationListeners) {
     try {
       fn(topics);
@@ -219,6 +229,7 @@ export function markChanged(topics = ALL_TOPICS, companyId = null) {
 // writes also signal their authenticated room because they have no company field.
 // Failed requests (4xx/5xx) never produce an event.
 export function topicsForWriteRequest(originalUrl) {
+  if (isHrWrite(originalUrl)) return HR_TOPICS;
   // These guarded confirmations update only PaymentHistory. Do not refresh
   // every operational catalog/form after recording one collection.
   if (/^\/api\/v1\/dashboard\/payments-history\/(?:cash\/[^/?]+\/collect|upi\/[^/?]+\/verify)\/?(?:[?]|$)/.test(originalUrl)) return ["payments"];
@@ -246,8 +257,12 @@ export function topicsForWriteRequest(originalUrl) {
     /^\/api\/v1\/auth\/employees\/[^/?]+(?:\/(?:role|permissions|status))?(?:[/?]|$)/.test(
       originalUrl,
     );
+  // Login/token/password and permission-only changes do not change the names
+  // displayed in financial reports. Keep authentication invalidation, without
+  // evicting every booking snapshot during ordinary account activity.
+  const changesDirectory = /^\/api\/v1\/auth\/(?:register|employees(?:\/[^/?]+(?:\/(?:role|status))?)?)\/?(?:[?]|$)/.test(originalUrl);
   return isAccountWrite
-    ? ["users", "staff", ...(isPermissionWrite ? ["permissions"] : [])]
+    ? ["users", ...(changesDirectory ? ["staff"] : []), ...(isPermissionWrite ? ["permissions"] : [])]
     : ALL_TOPICS;
 }
 
@@ -262,6 +277,9 @@ export function trackWriteRequests(req, res, next) {
   invalidate(topics);
   res.on("finish", () => {
     if (res.statusCode >= 400) return;
+    // Shared HR invalidations contain topic names only. Every subsequent read
+    // authenticates and checks its own existing RBAC permissions.
+    if (isHrWrite(req.originalUrl)) { markChanged(HR_TOPICS); return; }
     // Expense ownership uses audited User relationships, not a document company
     // field, so its successful API writes signal the existing authenticated room
     // even while the stream watches other collections. No payout data is emitted.
@@ -276,9 +294,10 @@ export function trackWriteRequests(req, res, next) {
 const STRUCTURAL_EVENTS = ["drop", "rename", "dropDatabase", "invalidate"];
 
 export function topicsFor(change) {
+  if (HR_COLLECTIONS.has(change?.ns?.coll)) return HR_TOPICS;
   const topic = TOPIC_BY_COLLECTION[change?.ns?.coll];
   if (topic === "users") {
-    if (change.operationType !== "update") return ["users", "permissions", ...(change.operationType === "insert" ? [] : ["memberships"])];
+    if (change.operationType !== "update") return ["users", "permissions", "staff", ...(change.operationType === "insert" ? [] : ["memberships"])];
     const updatedFields = change.updateDescription?.updatedFields || {};
     const changedFields = [
       ...(Array.isArray(updatedFields)
@@ -415,6 +434,7 @@ async function runChangeStream() {
 
 async function publishChange(change) {
   if (stopped) return;
+  if (HR_COLLECTIONS.has(change?.ns?.coll)) { markChanged(HR_TOPICS); return; }
   if (change?.ns?.coll === "users") clearTenantResolutionCache();
   const topics = topicsFor(change);
   // Memberships and their customer/creator references are shared across apps.

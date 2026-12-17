@@ -30,6 +30,7 @@ const policies = new Map(); // businessName + role -> { value, gen, at }
 const pendingUsers = new Map();
 const pendingPolicies = new Map();
 let generation = 0;
+export const authCacheGeneration = () => generation;
 
 export function invalidateAuthCache() {
   generation += 1;

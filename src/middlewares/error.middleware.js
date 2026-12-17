@@ -1,7 +1,9 @@
 import mongoose from "mongoose";
 import multer from "multer";
 import ApiError from "../utils/ApiError.js";
-import { isMembershipRequest, isExpenseRequest, isReturnTrackingRequest, isHandoverTrackingRequest, safeRequestLogPath } from "../utils/requestLogging.js";
+import { hrErrorDiagnostic } from "../utils/hrDiagnostics.js";
+import { employeeSchemaErrorBody } from "../utils/employeeValidation.js";
+import { isMembershipRequest, isExpenseRequest, isHrRequest, isReturnTrackingRequest, isHandoverTrackingRequest, safeRequestLogPath } from "../utils/requestLogging.js";
 
 // Status for errors that don't carry one themselves.
 const resolveStatusCode = (err, res) => {
@@ -13,6 +15,7 @@ const resolveStatusCode = (err, res) => {
   if (
     err instanceof mongoose.Error.CastError ||
     err instanceof mongoose.Error.ValidationError ||
+    err instanceof mongoose.Error.StrictModeError ||
     err instanceof multer.MulterError
   ) {
     return 400;
@@ -28,10 +31,13 @@ const errorHandler = (err, req, res, next) => {
   const membershipRequest = isMembershipRequest(req);
   const expenseRequest = isExpenseRequest(req);
   const trackingRequest = isReturnTrackingRequest(req) || isHandoverTrackingRequest(req);
+  const hrRequest = isHrRequest(req);
+  const diagnostic = hrRequest && statusCode >= 500 ? hrErrorDiagnostic(req, err, statusCode) : null;
+  if (diagnostic) res.set("X-HR-Diagnostic-Id", diagnostic.diagnosticId);
 
   if (statusCode >= 500) {
     // Driver messages/stacks can include query values and connection URIs.
-    console.error(`${req.method} ${safeRequestLogPath(req)} failed`, { statusCode });
+    console.error(`${req.method} ${safeRequestLogPath(req)} failed`, diagnostic || { statusCode });
   }
 
   // Client errors that define their whole response (e.g. availability
@@ -40,18 +46,25 @@ const errorHandler = (err, req, res, next) => {
     return res.status(statusCode).json(err.responseBody);
   }
 
+  if (statusCode === 400 && /^\/api\/v1\/employees(?:\/|$)/i.test(req.originalUrl || req.url || "") &&
+      (err instanceof mongoose.Error.ValidationError || err instanceof mongoose.Error.CastError || err instanceof mongoose.Error.StrictModeError)) {
+    return res.status(400).json(employeeSchemaErrorBody(err));
+  }
+
   res.status(statusCode).json({
     success: false,
-    ...(!membershipRequest && !expenseRequest && !trackingRequest && err.balance && { balance: err.balance }),
+    ...(diagnostic && { diagnosticId: diagnostic.diagnosticId }),
+    ...(!membershipRequest && !expenseRequest && !trackingRequest && !hrRequest && err.balance && { balance: err.balance }),
     // Server-side failures can carry driver/internal details; keep those out of production responses.
     message:
-      (statusCode >= 500 && (isProduction || membershipRequest || expenseRequest || trackingRequest))
+      (statusCode >= 500 && (isProduction || membershipRequest || expenseRequest || trackingRequest || hrRequest))
         ? "Internal Server Error"
+        : hrRequest && !(err instanceof ApiError) ? "Invalid HR request."
         : trackingRequest && !(err instanceof ApiError) ? isHandoverTrackingRequest(req) ? "Invalid handover request." : "Invalid vehicle return request."
         : expenseRequest && !(err instanceof ApiError) ? "Invalid expense request."
         : membershipRequest && !(err instanceof ApiError) ? "Invalid membership request."
         : err.message || "Internal Server Error",
-    stack: isProduction || membershipRequest || expenseRequest || trackingRequest ? null : err.stack,
+    stack: isProduction || membershipRequest || expenseRequest || trackingRequest || hrRequest ? null : err.stack,
   });
 };
 

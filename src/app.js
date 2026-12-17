@@ -1,5 +1,7 @@
+// Import-time service configuration must see the same environment as server.js,
+// including DOTENV_CONFIG_PATH and host-provided production overrides.
+import "dotenv/config";
 import express from "express";
-import dotenv from "dotenv";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
@@ -31,8 +33,13 @@ import extendBookingRoutes from "./routes/extendBooking.routes.js";
 import serviceTaskRoutes from "./routes/serviceTask.routes.js";
 import qrRoutes from "../src/routes/qrRoutes.js"
 import apiActivityLogRoutes from "./routes/apiActivityLog.routes.js";
-
-dotenv.config();
+import hrRoutes from "./routes/hr.routes.js";
+import employeeRoutes from "./routes/employee.routes.js";
+import attendanceRoutes from "./routes/attendance.routes.js";
+import payrollSettingsRoutes from "./routes/payrollSettings.routes.js";
+import advanceRoutes from "./routes/advance.routes.js";
+import adjustmentRoutes from "./routes/adjustment.routes.js";
+import payrollRoutes from "./routes/payroll.routes.js";
 
 const app = express();
 
@@ -170,6 +177,16 @@ app.use((req, res, next) => {
 // add trackWriteRequests themselves.
 app.use("/api/v1/memberships", membershipRoutes);
 app.use("/api/v1/expenses", expenseRoutes);
+// Shared HR uses existing authentication/RBAC and private configuration reads.
+app.use("/api/v1/hr", hrRoutes);
+// Employee commands retain version fencing, audit receipts and financial
+// transactions. Shared HR sends data-free invalidations after successful writes.
+app.use("/api/v1/employees", employeeRoutes);
+app.use("/api/v1/attendance", attendanceRoutes);
+app.use("/api/v1/payroll-settings", payrollSettingsRoutes);
+app.use("/api/v1/advances", advanceRoutes);
+app.use("/api/v1/employee-adjustments", adjustmentRoutes);
+app.use("/api/v1/payroll", payrollRoutes);
 
 // Real-time dashboard updates + cache invalidation on writes
 app.use(trackWriteRequests);

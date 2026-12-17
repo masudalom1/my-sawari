@@ -1,0 +1,626 @@
+{
+  "schemaVersion": 2,
+  "capturedAt": "2026-12-17T11:50:47.865Z",
+  "mode": "read_only_metadata",
+  "scope": "all",
+  "database": "data",
+  "appliesIndexes": false,
+  "requiresOwnerReview": true,
+  "targetSha256": "2b91626ff9a6d0f34f39b71e6019e8d474b70bcb1e8a894253a73a63f7cec5cf",
+  "inventory": {
+    "hrOperations": {
+      "exists": false,
+      "indexes": []
+    },
+    "employeeAuditLogs": {
+      "exists": false,
+      "indexes": []
+    },
+    "employees": {
+      "exists": false,
+      "indexes": []
+    },
+    "employeeAttendance": {
+      "exists": false,
+      "indexes": []
+    },
+    "employeeAttendanceRevisions": {
+      "exists": false,
+      "indexes": []
+    },
+    "employeeSalaryStructures": {
+      "exists": false,
+      "indexes": []
+    },
+    "employeeAdvances": {
+      "exists": false,
+      "indexes": []
+    },
+    "employeeAdjustments": {
+      "exists": false,
+      "indexes": []
+    },
+    "employeePayrolls": {
+      "exists": false,
+      "indexes": []
+    },
+    "employeePayments": {
+      "exists": false,
+      "indexes": []
+    },
+    "employeePayrollSettings": {
+      "exists": false,
+      "indexes": []
+    },
+    "employeeStatutoryAssessments": {
+      "exists": false,
+      "indexes": []
+    }
+  },
+  "preservedCatalogSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "indexReview": [],
+  "plan": [
+    {
+      "collection": "hrOperations",
+      "name": "hr_shared_operation_idempotency",
+      "key": {
+        "actor": 1,
+        "commandNamespace": 1,
+        "idempotencyKey": 1
+      },
+      "unique": true,
+      "action": "create_after_review"
+    },
+    {
+      "collection": "hrOperations",
+      "name": "hr_shared_operation_actor_history",
+      "key": {
+        "actor": 1,
+        "createdAt": -1,
+        "_id": -1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeeAuditLogs",
+      "name": "hr_shared_audit_entity",
+      "key": {
+        "entityType": 1,
+        "entityId": 1,
+        "createdAt": -1,
+        "_id": -1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeeAuditLogs",
+      "name": "hr_shared_audit_actor",
+      "key": {
+        "actor": 1,
+        "createdAt": -1,
+        "_id": -1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employees",
+      "name": "hr_shared_employee_code_unique",
+      "key": {
+        "employeeCode": 1
+      },
+      "unique": true,
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employees",
+      "name": "hr_shared_employee_user_unique",
+      "key": {
+        "userId": 1
+      },
+      "unique": true,
+      "partialFilterExpression": {
+        "userId": {
+          "$type": "objectId"
+        }
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employees",
+      "name": "hr_shared_employee_directory",
+      "key": {
+        "employmentStatus": 1,
+        "fullName": 1,
+        "_id": 1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employees",
+      "name": "hr_shared_employee_manager",
+      "key": {
+        "reportingManager": 1,
+        "_id": 1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employees",
+      "name": "hr_shared_employee_department",
+      "key": {
+        "department": 1,
+        "employeeCode": 1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employees",
+      "name": "hr_shared_employee_role",
+      "key": {
+        "role": 1,
+        "employeeCode": 1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employees",
+      "name": "hr_shared_employee_status_code",
+      "key": {
+        "employmentStatus": 1,
+        "employeeCode": 1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employees",
+      "name": "hr_shared_employee_joining",
+      "key": {
+        "joiningDate": 1,
+        "employeeCode": 1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employees",
+      "name": "hr_shared_employee_search_name",
+      "key": {
+        "searchName": 1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employees",
+      "name": "hr_shared_employee_search_mobile",
+      "key": {
+        "mobileNumber": 1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employees",
+      "name": "hr_shared_employee_search_email",
+      "key": {
+        "email": 1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeeAttendance",
+      "name": "hr_shared_attendance_day_unique",
+      "key": {
+        "employeeId": 1,
+        "localDate": 1
+      },
+      "unique": true,
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeeAttendance",
+      "name": "hr_shared_attendance_calendar",
+      "key": {
+        "localDate": 1,
+        "status": 1,
+        "employeeId": 1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeeAttendanceRevisions",
+      "name": "hr_shared_attendance_revision_history",
+      "key": {
+        "attendanceId": 1,
+        "createdAt": -1,
+        "_id": -1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeeSalaryStructures",
+      "name": "hr_shared_salary_revision_unique",
+      "key": {
+        "employeeId": 1,
+        "revision": 1
+      },
+      "unique": true,
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeeSalaryStructures",
+      "name": "hr_shared_salary_effective_unique",
+      "key": {
+        "employeeId": 1,
+        "effectiveFrom": 1
+      },
+      "unique": true,
+      "partialFilterExpression": {
+        "status": "approved"
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeeAdvances",
+      "name": "hr_shared_advance_history",
+      "key": {
+        "employeeId": 1,
+        "createdAt": -1,
+        "_id": -1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeeAdvances",
+      "name": "hr_shared_advance_approval",
+      "key": {
+        "approvalStatus": 1,
+        "createdAt": -1,
+        "_id": -1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeeAdjustments",
+      "name": "hr_shared_adjustment_period",
+      "key": {
+        "employeeId": 1,
+        "payrollPeriod": 1,
+        "approvalStatus": 1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeePayrolls",
+      "name": "hr_shared_payroll_month_unique",
+      "key": {
+        "employeeId": 1,
+        "payrollPeriod": 1
+      },
+      "unique": true,
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeePayrolls",
+      "name": "hr_shared_payroll_processing",
+      "key": {
+        "payrollPeriod": 1,
+        "status": 1,
+        "_id": 1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeePayrolls",
+      "name": "hr_shared_payroll_due",
+      "key": {
+        "status": 1,
+        "dueDate": 1,
+        "_id": 1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeePayrolls",
+      "name": "hr_shared_payroll_advance_history",
+      "key": {
+        "employeeId": 1,
+        "recoveries.advanceId": 1,
+        "status": 1,
+        "postedAt": -1,
+        "_id": -1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeePayments",
+      "name": "hr_shared_payment_operation_unique",
+      "key": {
+        "operationId": 1
+      },
+      "unique": true,
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeePayments",
+      "name": "hr_shared_payment_employee_history",
+      "key": {
+        "employeeId": 1,
+        "paidAt": -1,
+        "_id": -1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeePayments",
+      "name": "hr_shared_payment_payroll_history",
+      "key": {
+        "payrollId": 1,
+        "paidAt": -1,
+        "_id": -1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeePayments",
+      "name": "hr_shared_payment_advance_history",
+      "key": {
+        "advanceId": 1,
+        "paidAt": -1,
+        "_id": -1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeePayments",
+      "name": "hr_shared_payment_reversal_unique",
+      "key": {
+        "reversesPaymentId": 1
+      },
+      "unique": true,
+      "partialFilterExpression": {
+        "reversesPaymentId": {
+          "$type": "objectId"
+        }
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeePayments",
+      "name": "hr_shared_payment_source_unique",
+      "key": {
+        "cashMovement.source": 1,
+        "cashMovement.reference": 1
+      },
+      "unique": true,
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeePayrollSettings",
+      "name": "hr_shared_settings_revision_unique",
+      "key": {
+        "revision": 1
+      },
+      "unique": true,
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeePayrollSettings",
+      "name": "hr_shared_settings_effective_unique",
+      "key": {
+        "effectiveFrom": 1
+      },
+      "unique": true,
+      "partialFilterExpression": {
+        "status": "approved"
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeeAdvances",
+      "name": "hr_shared_advance_all_history",
+      "key": {
+        "createdAt": -1,
+        "_id": -1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeePayments",
+      "name": "hr_shared_advance_disbursement_once",
+      "key": {
+        "advanceId": 1
+      },
+      "unique": true,
+      "partialFilterExpression": {
+        "kind": "advance_disbursement",
+        "contractVersion": 2,
+        "reversesPaymentId": null
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeeAdjustments",
+      "name": "hr_shared_adjustment_all_history",
+      "key": {
+        "createdAt": -1,
+        "_id": -1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeeAdjustments",
+      "name": "hr_shared_adjustment_all_period",
+      "key": {
+        "payrollPeriod": 1,
+        "approvalStatus": 1,
+        "createdAt": -1,
+        "_id": -1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeeAdjustments",
+      "name": "hr_shared_adjustment_reversal_once",
+      "key": {
+        "reversesAdjustmentId": 1
+      },
+      "unique": true,
+      "partialFilterExpression": {
+        "contractVersion": 2,
+        "entryType": "reversal",
+        "approvalStatus": "approved"
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeePayrolls",
+      "name": "hr_shared_payroll_adjustment_history",
+      "key": {
+        "employeeId": 1,
+        "adjustments.adjustmentId": 1,
+        "status": 1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeeStatutoryAssessments",
+      "name": "hr_shared_statutory_revision_unique",
+      "key": {
+        "employeeId": 1,
+        "payrollPeriod": 1,
+        "code": 1,
+        "revision": -1
+      },
+      "unique": true,
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeeStatutoryAssessments",
+      "name": "hr_shared_statutory_draft_unique",
+      "key": {
+        "employeeId": 1,
+        "payrollPeriod": 1,
+        "code": 1
+      },
+      "unique": true,
+      "partialFilterExpression": {
+        "status": "draft"
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeePayrolls",
+      "name": "hr_shared_payroll_engine_drafts",
+      "key": {
+        "calculationVersion": 1,
+        "status": 1,
+        "calculationInvalidation.reason": 1,
+        "payrollPeriod": 1
+      },
+      "action": "create_after_review"
+    },
+    {
+      "collection": "employeeAdjustments",
+      "name": "hr_shared_adjustment_payroll_correction",
+      "key": {
+        "correctsPayrollId": 1,
+        "createdAt": -1,
+        "_id": -1
+      },
+      "action": "create_after_review"
+    }
+  ],
+  "duplicatePreflight": [
+    {
+      "name": "hr_shared_operation_idempotency",
+      "conflictGroupsCapped": 0,
+      "capped": false
+    },
+    {
+      "name": "hr_shared_employee_code_unique",
+      "conflictGroupsCapped": 0,
+      "capped": false
+    },
+    {
+      "name": "hr_shared_employee_user_unique",
+      "conflictGroupsCapped": 0,
+      "capped": false
+    },
+    {
+      "name": "hr_shared_attendance_day_unique",
+      "conflictGroupsCapped": 0,
+      "capped": false
+    },
+    {
+      "name": "hr_shared_salary_revision_unique",
+      "conflictGroupsCapped": 0,
+      "capped": false
+    },
+    {
+      "name": "hr_shared_salary_effective_unique",
+      "conflictGroupsCapped": 0,
+      "capped": false
+    },
+    {
+      "name": "hr_shared_payroll_month_unique",
+      "conflictGroupsCapped": 0,
+      "capped": false
+    },
+    {
+      "name": "hr_shared_payment_operation_unique",
+      "conflictGroupsCapped": 0,
+      "capped": false
+    },
+    {
+      "name": "hr_shared_payment_reversal_unique",
+      "conflictGroupsCapped": 0,
+      "capped": false
+    },
+    {
+      "name": "hr_shared_payment_source_unique",
+      "conflictGroupsCapped": 0,
+      "capped": false
+    },
+    {
+      "name": "hr_shared_settings_revision_unique",
+      "conflictGroupsCapped": 0,
+      "capped": false
+    },
+    {
+      "name": "hr_shared_settings_effective_unique",
+      "conflictGroupsCapped": 0,
+      "capped": false
+    },
+    {
+      "name": "hr_shared_advance_disbursement_once",
+      "conflictGroupsCapped": 0,
+      "capped": false
+    },
+    {
+      "name": "hr_shared_adjustment_reversal_once",
+      "conflictGroupsCapped": 0,
+      "capped": false
+    },
+    {
+      "name": "hr_shared_statutory_revision_unique",
+      "conflictGroupsCapped": 0,
+      "capped": false
+    },
+    {
+      "name": "hr_shared_statutory_draft_unique",
+      "conflictGroupsCapped": 0,
+      "capped": false
+    }
+  ],
+  "futureNotApplied": [
+    {
+      "collection": "payrollRuns",
+      "key": {
+        "company": 1,
+        "month": 1
+      },
+      "unique": true,
+      "partialFilterExpression": {
+        "kind": "regular"
+      }
+    }
+  ]
+}

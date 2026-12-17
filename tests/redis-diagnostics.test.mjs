@@ -44,6 +44,8 @@ test("intentional disablement, missing configuration and invalid configuration h
 
 test("actual Redis errors classify DNS, TLS, auth, ACL, readiness and timeout separately", () => {
   for (const [error, expected] of [
+    [{ code: "ERR_MODULE_NOT_FOUND", message: privateUrl }, "client_dependency"],
+    [{ code: "MODULE_NOT_FOUND", message: privateUrl }, "client_dependency"],
     [{ code: "ENOTFOUND" }, "dns"], [{ code: "EAI_AGAIN" }, "dns"], [{ code: "ECONNREFUSED" }, "network"],
     [{ code: "ERR_TLS_CERT_ALTNAME_INVALID" }, "tls"], [{ code: "SELF_SIGNED_CERT_IN_CHAIN" }, "tls"],
     [{ code: "ERR_SSL_WRONG_VERSION_NUMBER" }, "tls"], [{ message: "WRONGPASS private-password" }, "authentication"],

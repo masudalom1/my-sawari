@@ -1,3 +1,5 @@
+import { HR_MODULE_DEFINITIONS, HR_ACTION_DEFINITIONS } from "./hrPermissions.mjs";
+
 export const PERMISSION_MODULES = Object.freeze([
   {
     key: "dashboard",
@@ -208,9 +210,11 @@ export const PERMISSION_MODULES = Object.freeze([
     navigation: true,
     actions: ["view", "create"],
   },
+  ...HR_MODULE_DEFINITIONS,
 ]);
 
 export const PERMISSION_ACTIONS = Object.freeze({
+  ...HR_ACTION_DEFINITIONS,
   view: { key: "view", label: "View", description: "Page and sidebar visibility" },
   create: { key: "create", label: "Create", description: "Create records or users" },
   edit: { key: "edit", label: "Edit", description: "Edit existing records" },

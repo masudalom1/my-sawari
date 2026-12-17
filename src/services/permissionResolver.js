@@ -7,11 +7,12 @@ import {
 } from "../config/rbacPermissions.js";
 import { USER_ROLES } from "../models/user.model.js";
 import ApiError from "../utils/ApiError.js";
-import { findRolePolicy } from "../realtime/authCache.js";
+import { authCacheGeneration, findRolePolicy } from "../realtime/authCache.js";
+import { isHrRequest } from "../utils/requestLogging.js";
 
 const requestResolutions = new WeakMap();
 
-export async function resolveUserPermissions(user) {
+export async function resolveUserPermissions(user, { fresh = false } = {}) {
   if (!user?._id || !user.role) {
     throw new ApiError(401, "Authenticated user identity is required");
   }
@@ -27,15 +28,16 @@ export async function resolveUserPermissions(user) {
 
   let policy = null;
   if (!isSuperAdmin) {
-    policy = await findRolePolicy(businessName, user.role, async () => {
+    const load = async () => {
       const found = await RolePermission.findOne({
         businessName,
         role: user.role,
       })
-        .select("permissions")
+        .select("permissions updatedAt")
         .lean();
-      return found ? { permissions: found.permissions ?? null } : null;
-    });
+      return found ? { permissions: found.permissions ?? null, revision: found.updatedAt?.getTime?.() || 0 } : null;
+    };
+    policy = fresh ? await load() : await findRolePolicy(businessName, user.role, load);
   }
 
   const rolePermissions = isSuperAdmin
@@ -53,6 +55,7 @@ export async function resolveUserPermissions(user) {
   ).length;
 
   return {
+    ...(fresh && { permissionRevision: policy?.revision || 0 }),
     role: user.role,
     rolePermissions,
     overrides,
@@ -80,12 +83,21 @@ export function resolveRequestPermissions(req) {
     );
   }
 
-  let resolution = requestResolutions.get(req);
-  if (!resolution) {
-    resolution = resolveUserPermissions(req.user);
-    requestResolutions.set(req, resolution);
+  const generation = authCacheGeneration();
+  let entry = requestResolutions.get(req);
+  const changed = () => new ApiError(503, "Access changed while authorizing; retry the request");
+  if ((req.authCacheGeneration !== undefined && req.authCacheGeneration !== generation) || (entry && entry.generation !== generation)) {
+    return Promise.reject(changed());
   }
-  return resolution;
+  if (!entry) {
+    const resolution = resolveUserPermissions(req.user, { fresh: isHrRequest(req) }).then(access => {
+      if (generation !== authCacheGeneration()) throw changed();
+      return access;
+    });
+    entry = { generation, resolution };
+    requestResolutions.set(req, entry);
+  }
+  return entry.resolution;
 }
 
 export default resolveUserPermissions;

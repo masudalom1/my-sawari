@@ -1,6 +1,7 @@
 // Only fixed labels and explicitly selected primitives reach diagnostic sinks.
 // Never spread config/errors: both can contain credentials, URLs and payloads.
 export function redisFailureReason(error) {
+  if (["ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND"].includes(error?.code)) return "client_dependency";
   if (error?.code === "REDIS_CIRCUIT_OPEN") return "circuit_open";
   if (error?.code === "REDIS_NOT_READY" || ["ClientOfflineError", "ClientClosedError"].includes(error?.name)) return "not_ready";
   if (["REDIS_TIMEOUT", "ETIMEDOUT"].includes(error?.code) ||
@@ -18,8 +19,9 @@ export function redisFailureReason(error) {
 }
 
 const phases = new Set(["client_init", "connect", "recovery_epoch", "ready", "socket", "command"]);
-const reasons = new Set(["timeout", "dns", "network", "tls", "authentication", "permission", "not_ready", "circuit_open", "unknown"]);
+const reasons = new Set(["client_dependency", "timeout", "dns", "network", "tls", "authentication", "permission", "not_ready", "circuit_open", "unknown"]);
 const labels = {
+  client_dependency: "Redis client dependency unavailable; restore backend dependencies",
   dns: "DNS resolution failure", network: "Network connection failure", tls: "TLS failure",
   authentication: "Authentication failure", permission: "Redis command permission failure",
   not_ready: "Redis not ready", circuit_open: "Circuit breaker open", unknown: "Unclassified Redis failure",

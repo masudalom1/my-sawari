@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import mongoose from "mongoose";
 import { cachedValue } from "../realtime/responseCache.js";
+import { createBackgroundSnapshot } from "../realtime/backgroundSnapshot.js";
 import { isChangeStreamActive, onInvalidate } from "../realtime/changeFeed.js";
 import { parallelFind, parallelFindIn, sortLikeMongo } from "../utils/parallelFind.js";
 import { packedFind } from "../utils/packedRead.js";
@@ -3744,7 +3745,6 @@ const summarizeLedgers = (ledgers) => {
 // IN-MEMORY ALL BOOKINGS SNAPSHOT (sub-ms reads while change stream is active)
 // ============================================================
 const BOOKING_PAYMENTS_TOPICS = ["bookings", "handovers", "returns", "payments", "staff"];
-const BOOKING_PAYMENTS_RAW_KEY = "booking-payments-raw-v1";
 const BOOKING_PAYMENTS_MAX_QUERY_CACHE = 64;
 const BOOKING_PAYMENTS_CACHE_MAX_AGE_MS = 10 * 60_000;
 const BOOKING_SHEET_FIELDS =
@@ -4133,10 +4133,10 @@ const summarizePaymentsSlice = (payments) => {
 async function buildBookingPaymentsRawSnapshot() {
   const t0 = performance.now();
   const [allPayments, allBookings, allHandovers, allReturns, allUsers] = await Promise.all([
-    PaymentHistory.find({}).select(BOOKING_SHEET_FIELDS).batchSize(1000).lean(),
-    Booking.find({}).select(BOOKING_LEDGER_SELECT).batchSize(1000).lean(),
-    Handover.find({ isDeleted: { $ne: true } }).select(HANDOVER_LEDGER_SELECT).batchSize(1000).lean(),
-    VehicleReturn.find({}).select(RETURN_LEDGER_SELECT).batchSize(1000).lean(),
+    packedFind(PaymentHistory, {}, { select: BOOKING_SHEET_FIELDS, batchSize: 1000 }),
+    packedFind(Booking, {}, { select: BOOKING_LEDGER_SELECT, batchSize: 1000 }),
+    packedFind(Handover, { isDeleted: { $ne: true } }, { select: HANDOVER_LEDGER_SELECT, batchSize: 1000 }),
+    packedFind(VehicleReturn, {}, { select: RETURN_LEDGER_SELECT, batchSize: 1000 }),
     User.find({}).select("_id name").lean(),
   ]);
 
@@ -4405,16 +4405,14 @@ function queryBookingPaymentsFromSnapshot(raw, params) {
   return payload;
 }
 
-let bookingPaymentsAutoRewarm = false;
-let bookingPaymentsRewarmTimer = null;
+const bookingPaymentsSnapshot = createBackgroundSnapshot({
+  build: buildBookingPaymentsRawSnapshot,
+  enabled: () => process.env.DASHBOARD_CACHE !== "off" && isChangeStreamActive(),
+  maxAgeMs: BOOKING_PAYMENTS_CACHE_MAX_AGE_MS,
+});
 onInvalidate((topics) => {
-  if (!bookingPaymentsAutoRewarm) return;
   if (topics && !topics.some((t) => BOOKING_PAYMENTS_TOPICS.includes(t))) return;
-  clearTimeout(bookingPaymentsRewarmTimer);
-  bookingPaymentsRewarmTimer = setTimeout(() => {
-    warmBookingPaymentsLedger().catch(() => {});
-  }, 250);
-  bookingPaymentsRewarmTimer.unref?.();
+  bookingPaymentsSnapshot.invalidate();
 });
 
 let fleetAutoRewarm = false;
@@ -4476,12 +4474,7 @@ export async function warmFleetDashboardCaches({ autoRewarm = false } = {}) {
 }
 
 export async function warmBookingPaymentsLedger({ autoRewarm = false } = {}) {
-  if (autoRewarm) bookingPaymentsAutoRewarm = true;
-  if (process.env.DASHBOARD_CACHE === "off" || !isChangeStreamActive()) return null;
-  return cachedValue(BOOKING_PAYMENTS_RAW_KEY, buildBookingPaymentsRawSnapshot, {
-    maxAgeMs: BOOKING_PAYMENTS_CACHE_MAX_AGE_MS,
-    topics: BOOKING_PAYMENTS_TOPICS,
-  });
+  return bookingPaymentsSnapshot.warm({ autoRewarm });
 }
 
 // ============================================================
@@ -4539,15 +4532,9 @@ export const getBookingPayments = async (req, res) => {
           .status(400)
           .json({ success: false, message: "month must be YYYY-MM" });
       }
-      const rawSnapshot = await cachedValue(
-        BOOKING_PAYMENTS_RAW_KEY,
-        buildBookingPaymentsRawSnapshot,
-        {
-          maxAgeMs: BOOKING_PAYMENTS_CACHE_MAX_AGE_MS,
-          topics: BOOKING_PAYMENTS_TOPICS,
-        },
-      );
-      return res.status(200).json(
+      const rawSnapshot = bookingPaymentsSnapshot.peek();
+      if (!rawSnapshot) void warmBookingPaymentsLedger().catch(() => {});
+      if (rawSnapshot) return res.status(200).json(
         queryBookingPaymentsFromSnapshot(rawSnapshot, {
           companyStr,
           month: month || "",

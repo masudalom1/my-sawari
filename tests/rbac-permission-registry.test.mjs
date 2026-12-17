@@ -9,6 +9,7 @@ import {
   RBAC_PERMISSION_KEYS,
   permissionKey,
 } from "../shared/rbacPermissionRegistry.mjs";
+import { HR_PERMISSION_KEYS } from "../shared/hrPermissions.mjs";
 
 const routeDirectory = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -42,6 +43,11 @@ test("central registry defines unique stable permission keys", () => {
     "page.trackExpenses.view",
     "page.expense.view",
     "page.expense.create",
+    "page.teamExpense.view",
+    "page.teamExpense.approve",
+    "page.teamExpense.reject",
+    "page.teamExpense.transfer",
+    "page.teamExpense.manageWallet",
     "page.appUsers.view",
     "page.vehicleManager.view",
     "page.vehicleReturns.view",
@@ -59,6 +65,7 @@ test("central registry defines unique stable permission keys", () => {
     "page.settings.manageAccess",
     "page.qrCodes.view",
     "page.qrCodes.create",
+    ...HR_PERMISSION_KEYS,
   ]);
   assert.equal(new Set(RBAC_PERMISSION_KEYS).size, RBAC_PERMISSION_KEYS.length);
   assert.deepEqual(
@@ -107,7 +114,7 @@ test("backend route guards reference only keys from the central registry", async
       `${filename} should not hardcode a permission key`,
     );
     assert.ok(
-      permissionRefs.length >= guardCalls,
+      permissionRefs.length + [...source.matchAll(/requirePermission\(HR_PERMISSION_KEYS\)/g)].length >= guardCalls,
       `${filename} has permission guards that do not reference the central registry`,
     );
   }

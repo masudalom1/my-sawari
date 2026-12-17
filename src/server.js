@@ -12,6 +12,7 @@ import { warmUpiLedger } from "./services/upiVerification.service.js";
 import { warmCashLedger } from "./controllers/paymentHistory.controller.js";
 import { warmBookingPaymentsLedger, warmFleetDashboardCaches } from "./controllers/dashboard.controller.js";
 import { warmRevenueReportCache } from "./services/revenueReport.service.js";
+import { reportHrConstraintReadiness } from "./services/hrConstraints.service.js";
 
 validateEnv();
 const rbacEnforcementMode = getRbacEnforcementMode();
@@ -21,20 +22,25 @@ const PORT = process.env.PORT || 5000;
 // Do not accept authenticated dashboard reads while Mongoose is still
 // connecting: buffered queries can time out and return 500 during startup.
 await connectDB();
+void reportHrConstraintReadiness();
 
-// Warm default 30-day customer intelligence report silently after startup so first dashboard visit is instant
-setTimeout(() => {
-  warmDefaultIntelligenceCache().catch(() => {});
-}, 2500).unref();
-
+// Stagger expensive report groups instead of launching every collection scan
+// together while cold authentication is competing for Atlas connections.
 if (process.env.NODE_ENV !== "test") {
-  setTimeout(() => {
-    warmFleetDashboardCaches({ autoRewarm: true }).catch(() => {});
-    warmRevenueReportCache({ autoRewarm: true }).catch(() => {});
-    warmUpiLedger({ autoRewarm: true }).catch(() => {});
-    warmCashLedger().catch(() => {});
-    warmBookingPaymentsLedger({ autoRewarm: true }).catch(() => {});
-  }, 1500).unref();
+  const warmups = [
+    () => warmFleetDashboardCaches({ autoRewarm: true }),
+    () => warmBookingPaymentsLedger({ autoRewarm: true }),
+    () => warmRevenueReportCache({ autoRewarm: true }),
+    () => warmUpiLedger({ autoRewarm: true }),
+    () => warmCashLedger(),
+    () => warmDefaultIntelligenceCache(),
+  ];
+  const nextWarmup = () => {
+    const run = warmups.shift();
+    if (!run) return;
+    setTimeout(() => { Promise.resolve().then(run).catch(() => {}).finally(nextWarmup); }, 2500).unref();
+  };
+  nextWarmup();
 }
 
 const server = app.listen(PORT, () => {

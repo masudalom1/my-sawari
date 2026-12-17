@@ -10,6 +10,10 @@ export function isExpenseRequest(req) {
   return /^\/api\/v1\/expenses(?:\/|$)/i.test(requestPath(req));
 }
 
+export function isHrRequest(req) {
+  return /^\/api\/v1\/(hr|employees|attendance|payroll|payroll-settings|advances|employee-adjustments)(?:\/|$)/i.test(requestPath(req));
+}
+
 export function isReturnTrackingRequest(req) {
   return req.query?.view === "tracking" && /^\/api\/v1\/vehicle-return\/(dashboard|details\/[^/]+)\/?$/i.test(requestPath(req));
 }
@@ -21,6 +25,9 @@ export function isHandoverTrackingRequest(req) {
 
 export function safeRequestLogPath(req) {
   const path = requestPath(req);
+  if (/^\/api\/v1\/employees(?:\/|$)/i.test(path)) return "/api/v1/employees/:resource";
+  if (/^\/api\/v1\/attendance(?:\/|$)/i.test(path)) return "/api/v1/attendance/:resource";
+  if (isHrRequest(req)) return /\/hr\/context\/?$/i.test(path) ? "/api/v1/hr/context" : "/api/v1/hr/:resource";
   if ((req.query?.module === "activeRentals" || req.query?.handoverId !== undefined) && /^\/api\/v1\/vehicles\/available\/?$/i.test(path)) return "/api/v1/vehicles/available";
   if (isHandoverTrackingRequest(req)) return /\/rentals\//i.test(path) ? "/api/v1/handover/rentals/:id" : /\/single\//i.test(path) ? "/api/v1/handover/single/:id" : "/api/v1/handover/list";
   if (isReturnTrackingRequest(req)) return /\/details\//i.test(path) ? "/api/v1/vehicle-return/details/:handoverId" : "/api/v1/vehicle-return/dashboard";
