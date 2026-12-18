@@ -25,6 +25,12 @@ test("permission writes are signaled in request-tracking fallback mode", () => {
   );
 });
 
+test("VehicleOwner writes invalidate only their own data topic", () => {
+  assert.deepEqual(topicsForWriteRequest("/api/v1/vehicle-owners"), ["vehicleOwners"]);
+  assert.deepEqual(topicsForWriteRequest("/api/v1/vehicle-owners/123"), ["vehicleOwners"]);
+  assert.deepEqual(topicsFor({ ns: { coll: "vehicleowners" }, operationType: "update" }), ["vehicleOwners"]);
+});
+
 test("role policy changes publish permission-profile invalidations", () => {
   for (const operationType of ["insert", "update", "replace", "delete"]) {
     assert.deepEqual(

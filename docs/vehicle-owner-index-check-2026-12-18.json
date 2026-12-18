@@ -1,0 +1,44 @@
+{
+  "mode": "read_only_inspection",
+  "database": "data",
+  "collection": "vehicleowners",
+  "collectionExists": true,
+  "plan": [
+    {
+      "name": "vehicle_owner_vehicle_period_unique",
+      "key": {
+        "vehicleId": 1,
+        "year": 1,
+        "month": 1
+      },
+      "unique": true,
+      "action": "covered",
+      "coveredBy": "vehicle_owner_vehicle_period_unique"
+    },
+    {
+      "name": "vehicle_owner_period_list",
+      "key": {
+        "year": -1,
+        "month": -1,
+        "updatedAt": -1,
+        "_id": -1
+      },
+      "action": "covered",
+      "coveredBy": "vehicle_owner_period_list"
+    },
+    {
+      "name": "vehicle_owner_company_period_list",
+      "key": {
+        "company": 1,
+        "year": -1,
+        "month": -1,
+        "updatedAt": -1,
+        "_id": -1
+      },
+      "action": "covered",
+      "coveredBy": "vehicle_owner_company_period_list"
+    }
+  ],
+  "duplicateConflictDetected": false,
+  "ready": true
+}

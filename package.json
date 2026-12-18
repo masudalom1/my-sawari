@@ -13,6 +13,9 @@
     "hr:indexes:check": "node scripts/migrate-hr-indexes.mjs --check --scope=all",
     "hr:indexes:plan": "node scripts/migrate-hr-indexes.mjs --dry-run --scope=all",
     "hr:indexes:apply": "node scripts/migrate-hr-indexes.mjs --apply --scope=all",
+    "vehicle-owner:indexes:plan": "node scripts/migrate-vehicle-owner-indexes.mjs",
+    "vehicle-owner:indexes:check": "node scripts/migrate-vehicle-owner-indexes.mjs --check",
+    "vehicle-owner:indexes:apply": "node scripts/migrate-vehicle-owner-indexes.mjs --apply",
     "test": "node --test --test-concurrency=1 \"tests/*.test.mjs\""
   },
   "keywords": [],

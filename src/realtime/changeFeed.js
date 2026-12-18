@@ -52,6 +52,7 @@ const TOPIC_BY_COLLECTION = {
   bookings: "bookings",
   handovers: "handovers",
   vehicles: "vehicles",
+  vehicleowners: "vehicleOwners",
   maintenances: "maintenances",
   paymenthistories: "payments",
   vehiclereturns: "returns",
@@ -301,6 +302,7 @@ export function topicsForWriteRequest(originalUrl) {
   )
     return ["payments"];
   if (/^\/api\/v1\/expenses(?:[/?]|$)/.test(originalUrl)) return ["expenses"];
+  if (/^\/api\/v1\/vehicle-owners(?:[/?]|$)/.test(originalUrl)) return ["vehicleOwners"];
   if (/^\/api\/v1\/vehicles(?:[/?]|$)/.test(originalUrl))
     return ["vehicles", "maintenances", "bookings", "handovers", "returns"];
   if (/^\/api\/v1\/dashboard\/maintenance(?:[/?]|$)/.test(originalUrl))
@@ -400,6 +402,7 @@ export function trackWriteRequests(req, res, next) {
   });
   res.on("finish", () => {
     if (res.statusCode >= 400) return;
+    const commitMeta = { source: "request", phase: "commit", originalUrl: req.originalUrl, method: req.method, startedAt };
     // Shared HR invalidations contain topic names only. Every subsequent read
     // authenticates and checks its own existing RBAC permissions.
     if (isHrWrite(req.originalUrl)) {

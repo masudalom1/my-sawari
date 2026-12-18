@@ -24,6 +24,7 @@ import availabilityMiddleware from "./middlewares/availability.middleware.js";
 import errorHandler from "./middlewares/error.middleware.js";
 import handoverRoutes from "./routes/handover.routes.js";
 import vehicleRoutes from "./routes/vehicle.routes.js";
+import vehicleOwnerRoutes from "./routes/vehicleOwner.routes.js";
 import vehicleReturnRoutes from "./routes/vehicleReturn.routes.js";
 import customerRoutes from "./routes/customer.routes.js";
 import leadRoutes from "./routes/lead.routes.js";
@@ -252,6 +253,7 @@ app.get("/test", (req, res) => {
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/handover", handoverRoutes);
 app.use("/api/v1/vehicles", vehicleRoutes);
+app.use("/api/v1/vehicle-owners", vehicleOwnerRoutes);
 app.use("/api/v1/vehicle-return", vehicleReturnRoutes);
 app.use("/api/v1/customers", customerRoutes);
 app.use("/api/v1/leads", leadRoutes);

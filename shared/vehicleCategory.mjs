@@ -50,6 +50,12 @@ const BIKE_KEYWORDS = [
   "bike",
 ];
 
+// Read-only inputs for database-side classification of legacy fleet rows.
+// Existing vehicle classification behavior below is unchanged.
+export const VEHICLE_CATEGORY_RULES = Object.freeze({
+  carBodyTypes: Object.freeze([...CAR_BODY_TYPES]), bikeKeywords: Object.freeze([...BIKE_KEYWORDS]),
+});
+
 // Single source of truth for resolving a fleet vehicle's car/bike category
 // across both backend booking feeds and the dashboard UI.
 export function normalizeVehicleCategory(vehicle, fallback = "car") {

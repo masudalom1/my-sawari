@@ -68,6 +68,11 @@ test("central registry defines unique stable permission keys", () => {
     "page.settings.manageAccess",
     "page.qrCodes.view",
     "page.qrCodes.create",
+    "page.vehicleOwners.view",
+    "page.vehicleOwners.create",
+    "page.vehicleOwners.edit",
+    "page.vehicleOwners.viewBank",
+    "page.vehicleOwners.editBank",
     ...HR_PERMISSION_KEYS,
   ]);
   assert.equal(new Set(RBAC_PERMISSION_KEYS).size, RBAC_PERMISSION_KEYS.length);
@@ -92,6 +97,15 @@ test("central registry defines unique stable permission keys", () => {
   assert.ok(RBAC_PERMISSION_KEYS.includes(PERMISSIONS.refundRequests.view));
 });
 
+test("Vehicles Owner exposes five independently assignable backend permissions", async () => {
+  const module = PERMISSION_MODULES.find(item => item.key === "vehicleOwners");
+  assert.deepEqual(module.actions, ["view", "create", "edit", "viewBank", "editBank"]);
+  assert.equal(module.href, "/administration/vehicles-owner"); assert.equal(module.navigation, true);
+  const frontend = await import("../../dashboard-my-sawari/app/shared/rbacPermissionRegistry.mjs");
+  assert.deepEqual(frontend.PERMISSIONS.vehicleOwners, PERMISSIONS.vehicleOwners);
+  assert.deepEqual(frontend.RBAC_PERMISSION_KEYS, RBAC_PERMISSION_KEYS);
+});
+
 test("backend route guards reference only keys from the central registry", async () => {
   const routeFiles = (await readdir(routeDirectory))
     .filter((name) => name.endsWith(".js"));
@@ -101,8 +115,9 @@ test("backend route guards reference only keys from the central registry", async
   for (const filename of routeFiles) {
     const source = await readFile(path.join(routeDirectory, filename), "utf8");
     const permissionRefs = [
-      ...source.matchAll(/PERMISSIONS\.([A-Za-z0-9]+)\.([A-Za-z0-9]+)/g),
+      ...source.matchAll(/\b(?:PERMISSIONS|P)\.([A-Za-z0-9]+)\.([A-Za-z0-9]+)/g),
     ];
+    if (/\bP\.[A-Za-z0-9]+\./.test(source)) assert.match(source, /PERMISSIONS\s+as\s+P\b/);
     const guardCalls = [...source.matchAll(/requirePermission\(/g)].length;
     guardedOperations += permissionRefs.length;
     for (const [, moduleKey, action] of permissionRefs) {

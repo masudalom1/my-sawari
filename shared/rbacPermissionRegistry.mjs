@@ -210,6 +210,14 @@ export const PERMISSION_MODULES = Object.freeze([
     navigation: true,
     actions: ["view", "create"],
   },
+  {
+    key: "vehicleOwners",
+    label: "Vehicles Owner",
+    href: "/administration/vehicles-owner",
+    group: "Administration",
+    navigation: true,
+    actions: ["view", "create", "edit", "viewBank", "editBank"],
+  },
   ...HR_MODULE_DEFINITIONS,
 ]);
 
@@ -218,6 +226,8 @@ export const PERMISSION_ACTIONS = Object.freeze({
   view: { key: "view", label: "View", description: "Page and sidebar visibility" },
   create: { key: "create", label: "Create", description: "Create records or users" },
   edit: { key: "edit", label: "Edit", description: "Edit existing records" },
+  viewBank: { key: "viewBank", label: "View bank details", description: "View authorized payment account information" },
+  editBank: { key: "editBank", label: "Edit bank details", description: "Change vehicle owner payment account information" },
   deactivate: {
     key: "deactivate",
     label: "Deactivate",

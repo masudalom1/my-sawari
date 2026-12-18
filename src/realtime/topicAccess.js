@@ -16,6 +16,7 @@ const reads = [
   [P.customers.view, R.customers.topics],
   [P.appUsers.view, ["memberships", "bookings", "handovers", "returns", "vehicles", "staff"]],
   [P.vehicleManager.view, R.fleet.topics], [P.maintenance.view, R.maintenance.topics],
+  [P.vehicleOwners.view, ["vehicleOwners", "vehicles", "staff"]],
   [P.vehicleHandovers.view, R.handovers.topics], [P.vehicleReturns.view, [...R.handovers.topics, "maintenances"]],
   [P.activeRentals.view, [...R.activeRentals.topics, "serviceTasks", "maintenances"]],
   [P.extensionRequests.view, ["extensions", "bookings", "handovers", "vehicles", "staff"]],
