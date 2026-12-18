@@ -4445,16 +4445,7 @@ const bookingPaymentsSnapshot = createBackgroundSnapshot({
 });
 onInvalidate((topics) => {
   if (topics && !topics.some((t) => BOOKING_PAYMENTS_TOPICS.includes(t))) return;
-<<<<<<< HEAD
   bookingPaymentsSnapshot.invalidate();
-=======
-  clearTimeout(bookingPaymentsRewarmTimer);
-  bookingPaymentsRewarmTimer = setTimeout(() => {
-    bookingPaymentsRewarmTimer = null;
-    enqueueWarmTask("booking-payments-ledger", () => warmBookingPaymentsLedger(), { delayMs: 25 });
-  }, 250);
-  bookingPaymentsRewarmTimer.unref?.();
->>>>>>> a2f0c64fd5a312dbb1fe949d9a67bcb658d71131
 });
 
 let fleetAutoRewarm = false;
