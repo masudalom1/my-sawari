@@ -317,6 +317,24 @@ const vehicleSchema = new mongoose.Schema(
       default: [],
     },
 
+    // Serialize owner assignment admission with monthly owner writes. This
+    // internal revision has no effect on vehicle state or financial values.
+    ownerAssignmentRevision: { type: Number, select: false, default: undefined },
+
+    // The existing VehicleOwner row remains the owner/rent template. Keeping
+    // one cursor on the vehicle prevents competing schedules for one vehicle.
+    // Excluded from ordinary fleet, booking and payment reads.
+    ownerRentSchedule: {
+      type: new mongoose.Schema({
+        enabled: { type: Boolean, required: true },
+        sourceRecordId: { type: mongoose.Schema.Types.ObjectId, ref: "VehicleOwner", required: true },
+        nextPeriod: { type: Number, required: true, min: 12, max: 120000 },
+        updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+      }, { _id: false }),
+      default: undefined,
+      select: false,
+    },
+
     isDeleted: {
       type: Boolean,
       default: false,

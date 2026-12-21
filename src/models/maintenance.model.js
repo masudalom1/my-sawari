@@ -23,6 +23,8 @@ const maintenanceSchema = new Schema(
       required: [true, "Maintenance end date is required"],
       index: true,
     },
+    // Opt-in owner-rent deduction; absence on existing records means false.
+    ownerRentDeductible: { type: Boolean, default: undefined },
 
     // Existing maintenance information
     // NOT required when creating simple MNT period

@@ -3,14 +3,14 @@ import { onInvalidate, isChangeStreamActive } from "./changeFeed.js";
 import { getRedisReadCache } from "./redisReadCache.js";
 
 export const VEHICLE_OWNER_SUMMARY_TTL_MS = 10_000;
-const dependencies = ["vehicleOwners", "vehicles", "users", "staff", "permissions"];
+const dependencies = ["vehicleOwners", "vehicles", "users", "staff", "permissions", "expenses", "maintenances"];
 const summaryFields = ["month", "year", "totalLinkedVehicles", "totalOwnerRecords", "totalCarRent", "totalPayable",
   "totalActualAmountPaid", "totalExpenses", "totalBalance", "totalExtraPayment", "totalExcessDeductionCredit",
   "paidRecords", "unpaidRecords", "partiallyPaidRecords", "overpaidRecords"];
 
 export function vehicleOwnerSummaryKey(req, filter, search, access) {
   const tokenHash = createHash("sha256").update(req.get?.("Authorization") || req.cookies?.accessToken || "").digest("hex");
-  return JSON.stringify(["vehicle-owner-summary-v1", String(req.user._id), req.user.role, req.user.businessName,
+  return JSON.stringify(["vehicle-owner-summary-v2", String(req.user._id), req.user.role, req.user.businessName,
     req.user.company?._id || req.user.company, req.user.permissionVersion || 0, access.permissionRevision || 0,
     tokenHash, Object.keys(access.effectivePermissions).filter(key => access.effectivePermissions[key] === true).sort(), filter, search]);
 }
@@ -18,7 +18,7 @@ export function validOwnerSummary(value) {
   try {
     const data = JSON.parse(value);
     return data && Object.keys(data).length === summaryFields.length && summaryFields.every(field =>
-      Object.hasOwn(data, field) && typeof data[field] === "number" && Number.isFinite(data[field]) && data[field] >= 0);
+      Object.hasOwn(data, field) && typeof data[field] === "number" && Number.isFinite(data[field]) && (field === "totalPayable" || data[field] >= 0));
   } catch { return false; }
 }
 
@@ -36,7 +36,7 @@ export async function readVehicleOwnerSummary(req, filter, search, access, compu
   if (!cache) return { data: JSON.parse(await source()), source: "bypass" };
   try {
     const result = await cache.readThrough(vehicleOwnerSummaryKey(req, filter, search, access), source, {
-      maxAgeMs: VEHICLE_OWNER_SUMMARY_TTL_MS, topics: ["vehicleOwners"], validate: validOwnerSummary,
+      maxAgeMs: VEHICLE_OWNER_SUMMARY_TTL_MS, topics: dependencies, validate: validOwnerSummary,
       isCurrent: () => overrides.enabled ?? isChangeStreamActive(),
     });
     if (validOwnerSummary(result.value)) return { data: JSON.parse(result.value), source: result.source };

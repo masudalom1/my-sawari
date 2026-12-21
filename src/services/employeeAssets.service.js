@@ -50,6 +50,10 @@ export async function removeEmployeeAsset(key) {
 }
 export async function readEmployeeAsset(key, employee, mimeType, digest = null) {
   assertEmployeeAssetKey(key, employee);
+  return readPrivateAsset(key, mimeType, digest);
+}
+// Callers must validate their own record-specific namespace before reading.
+export async function readPrivateAsset(key, mimeType, digest = null) {
   const url = cloudinary.url(key, { resource_type: "raw", type: "authenticated", secure: true, sign_url: true });
   const parsed = new URL(url);
   if (parsed.protocol !== "https:" || parsed.hostname !== "res.cloudinary.com") throw new ApiError(503, "Employee file storage is unavailable");

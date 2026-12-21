@@ -20,6 +20,7 @@ import {
   withVehicleAvailabilityLock,
 } from "../services/vehicleAvailability.js";
 import { currentIndiaDate } from "../utils/indiaDateRange.js";
+import { prepareVehicleOwnerInformation, createInitialVehicleOwner } from "./vehicleOwner.controller.js";
 
 const parseDate = (value) => {
   if (!value) return null;
@@ -173,6 +174,7 @@ export const createVehicle = async (req, res, next) => {
     // Same scope booking reads use: an employee's vehicles belong to the
     // owner who created them, otherwise New Booking can never select them.
     const companyId = req.user.company || req.user.createdBy || req.user._id;
+    const ownerInformation = await prepareVehicleOwnerInformation(req);
 
     const {
       vehicleName,
@@ -315,7 +317,7 @@ export const createVehicle = async (req, res, next) => {
       publicId: file.filename,
     }));
 
-    const vehicle = await Vehicle.create({
+    const vehicleInput = {
       company: companyId,
       createdBy: req.user._id,
       vehicleName,
@@ -341,7 +343,16 @@ export const createVehicle = async (req, res, next) => {
       notes,
       status: "available",
       images,
-    });
+    };
+    let vehicle;
+    if (ownerInformation) {
+      await Vehicle.db.transaction(async session => {
+        [vehicle] = await Vehicle.create([vehicleInput], { session });
+        await createInitialVehicleOwner(req, vehicle, ownerInformation, session);
+      });
+    } else {
+      vehicle = await Vehicle.create(vehicleInput);
+    }
     persisted = true;
 
     res.status(201).json({
@@ -350,6 +361,11 @@ export const createVehicle = async (req, res, next) => {
       data: vehicle,
     });
   } catch (error) {
+    if (error.responseBody) return res.status(error.statusCode || 400).json(error.responseBody);
+    if (error.message?.startsWith("VehicleOwner unique index is missing")) return res.status(503).json({
+      success: false, message: "Vehicle owner uniqueness protection is unavailable. Check the existing owner indexes before retrying.",
+      code: "VEHICLE_OWNER_INDEX_NOT_READY",
+    });
     if (sendVehicleSaveError(res, error)) return;
     return next(error);
   } finally {

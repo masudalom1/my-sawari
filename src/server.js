@@ -30,6 +30,7 @@ import {
 } from "./controllers/dashboard.controller.js";
 import { warmRevenueReportCache } from "./services/revenueReport.service.js";
 import { reportHrConstraintReadiness } from "./services/hrConstraints.service.js";
+import { startMonthlyOwnerRent } from "./services/vehicleOwnerRent.service.js";
 
 validateEnv();
 const rbacEnforcementMode = getRbacEnforcementMode();
@@ -72,6 +73,7 @@ const server = app.listen(PORT, () => {
 
 // Socket.IO on the same port: pushes "data changed" events to the dashboards
 startRealtime(server);
+const stopMonthlyOwnerRent = process.env.NODE_ENV !== "test" ? startMonthlyOwnerRent() : async () => {};
 
 if (process.env.NODE_ENV !== "test") {
   // Serialize background cache warmers after HTTP + Socket.IO are listening so
@@ -114,12 +116,13 @@ const shutdown = createGracefulShutdown({
   state: lifecycle,
   timeoutMs: shutdownTimeoutMs(),
   disconnectClients: () => {
+    void stopMonthlyOwnerRent();
     clearWarmQueue();
     disconnectRealtimeSockets();
   },
   stopRealtime,
   closeCache: closeRedisReadCache,
-  closeDatabase: () => mongoose.connection.close(false),
+  closeDatabase: async () => { await stopMonthlyOwnerRent(); await mongoose.connection.close(false); },
 });
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));

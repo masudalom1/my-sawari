@@ -34,10 +34,11 @@ test("only bounded aggregate numbers enter the existing Redis cache and warm rea
   const warm = await readVehicleOwnerSummary(req, filter, "", access, source, { enabled: true, cache });
   assert.deepEqual(first.data, data); assert.deepEqual(warm.data, data); assert.equal(warm.source, "redis"); assert.equal(reads, 1);
   assert.equal(policy.maxAgeMs, VEHICLE_OWNER_SUMMARY_TTL_MS); assert.equal(policy.maxAgeMs, 10000);
-  assert.deepEqual(policy.topics, ["vehicleOwners"]); assert.equal(policy.isCurrent(), true);
+  assert.deepEqual(policy.topics, ["vehicleOwners", "vehicles", "users", "staff", "permissions", "expenses", "maintenances"]); assert.equal(policy.isCurrent(), true);
   assert.doesNotMatch(stored, /account|Private Owner|001234567890/);
   assert.equal(validOwnerSummary(JSON.stringify({ ...data, ownerName: "Unexpected" })), false);
   assert.equal(validOwnerSummary(JSON.stringify({ ...data, totalBalance: -1 })), false);
+  assert.equal(validOwnerSummary(JSON.stringify({ ...data, totalPayable: -30 })), true, "owner-rent credits can make net payable negative");
 });
 
 test("unhealthy change streams bypass Redis and outages reuse the authoritative computation once", async () => {

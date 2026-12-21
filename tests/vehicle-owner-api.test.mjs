@@ -30,7 +30,7 @@ test("Vehicles Owner APIs use existing authentication, permissions and financial
   };
   const vehicle = async (number, overrides = {}) => Vehicle.create({ company: admin.user.id, createdBy: admin.user.id,
     vehicleName: `Owner Car ${number}`, vehicleNumber: `AS01VO${number}`, manufacturer: "Maruti", category: "car", vehicleType: "Hatchback",
-    fuelType: "Petrol", transmission: "Manual", seatingCapacity: 5, pricePerDay: 1000, ...overrides });
+    fuelType: "Petrol", transmission: "Manual", seatingCapacity: 5, pricePerDay: 1000, createdAt: new Date("2026-01-01T00:00:00+05:30"), ...overrides });
   const vehicles = await Promise.all([
     vehicle("1001", { displayName: "White Alto 800" }),
     vehicle("1002", { vehicleName: "Activa Bike", category: "bike", vehicleType: undefined, seatingCapacity: 2, pricePerDay: 300 }),
@@ -122,15 +122,15 @@ test("Vehicles Owner APIs use existing authentication, permissions and financial
     mongo.on("commandStarted", observe);
     try {
       await get("/vehicle-owners?month=11&year=2026&limit=2");
-      const owners = commands.find(command => command.find === "vehicleowners");
-      assert.equal(owners.limit, 2); assert.equal(owners.projection.accountNumberEnc, undefined);
+      const owners = commands.find(command => command.aggregate === "vehicleowners").pipeline.find(stage => stage.$facet).$facet.records;
+      assert.equal(owners.find(stage => stage.$limit).$limit, 2); assert.equal(owners.find(stage => stage.$project).$project.accountNumberEnc, undefined);
       const batches = commands.filter(command => command.find === "vehicles");
       assert.equal(batches.length, 1); assert.equal(batches[0].filter._id.$in.length, 2);
       assert.equal(batches[0].projection.images, undefined);
       commands.length = 0;
       await get("/vehicle-owners?month=11&year=2026&limit=2&search=White");
       const search = commands.find(command => command.aggregate === "vehicleowners").pipeline;
-      assert.ok(search[0].$match.year); assert.ok(search.some(stage => stage.$lookup));
+      assert.equal(search[0].$match.$or[0].year, 2026); assert.ok(search.some(stage => stage.$lookup));
       assert.equal(search.find(stage => stage.$facet).$facet.records.find(stage => stage.$limit).$limit, 2);
       assert.ok(commands.filter(command => command.find === "vehicles").every(command => command.filter._id.$in.length <= 2));
       commands.length = 0;
@@ -160,7 +160,7 @@ test("Vehicles Owner APIs use existing authentication, permissions and financial
     assert.equal((await get("/vehicle-owners?search=%5B.*")).total, 0, "search metacharacters are literal");
     const sensitiveList = await get("/vehicle-owners?month=11&year=2026&limit=100");
     const bankRow = sensitiveList.data.find(row => row._id === paid._id);
-    assert.equal(bankRow.accountNumber, "••••7890");
+    assert.equal(bankRow.accountNumber, undefined);
     for (const field of ["accountNumberEnc", "accountLast4", "accountHolderName", "bankName", "ifscCode", "upiId", "company"]) assert.equal(bankRow[field], undefined);
     const hidden = await get(`/vehicle-owners?vehicleId=${paid.vehicleId}`, viewApi);
     for (const row of hidden.data) assert.equal(row.accountNumber, undefined);
@@ -260,7 +260,7 @@ test("Vehicles Owner APIs use existing authentication, permissions and financial
       carRent: 100, extraPaidLastMonth: 90, newExpenseMade: 40, actualAmountPaid: 0, remarks: "Manual adjustment", applicableDays: 15, availableDays: 10 });
     assert.equal(linked.status, 200, JSON.stringify(linked.json)); assert.equal(linked.json.data.category, "bike");
     assert.equal(linked.json.data.ratePerDay, 300); assert.equal(linked.json.data.maxRevenue, 4500); assert.equal(linked.json.data.availableCarRevenue, 3000);
-    assert.equal(linked.json.data.excessDeductionCredit, 30); assert.equal(linked.json.data.extraPaymentMade, 0);
+    assert.equal(linked.json.data.excessDeductionCredit, 30); assert.equal(linked.json.data.extraPaymentMade, 30, "signed net rent preserves the authorized overpayment formula");
     const nextMonth = await create(vehicles[1], { month: 3 });
     assert.equal(nextMonth.extraPaidLastMonth, 0, "no automatic previous-month carry");
     await Vehicle.updateOne({ _id: vehicles[1]._id }, { $set: { displayName: "Renamed historical bike", isDeleted: true } });

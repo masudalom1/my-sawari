@@ -1,11 +1,13 @@
 // Explicit deployment manifest. Never called at startup; autoIndex remains off.
-// Each entry is measured in tests/database-query-performance.test.mjs.
+// Entries are measured in database-query-performance and owner backend tests.
 export const READ_PERFORMANCE_INDEXES = Object.freeze([
   { collection: "apiactivitylogs", name: "read_activity_created_id", key: { createdAt: -1, _id: -1 } },
   { collection: "customers", name: "read_customer_mobile", key: { mobileNumber: 1 } },
   { collection: "customers", name: "read_customer_created_id", key: { createdAt: -1, _id: -1 } },
   { collection: "users", name: "read_user_business", key: { businessName: 1 } },
   { collection: "rbacauditlogs", name: "read_audit_user_history", key: { targetType: 1, targetUser: 1 } },
+  { collection: "expenses", name: "read_owner_expense_record", key: { recordType: 1, "ownerExpense.ownerRecordId": 1, expenseAt: -1, _id: -1 } },
+  { collection: "expenses", name: "read_owner_expense_vehicle", key: { recordType: 1, "vehicle.id": 1, expenseAt: -1, _id: -1 } },
 ]);
 
 // Existing equivalent indexes (including differently named ones) need no build.

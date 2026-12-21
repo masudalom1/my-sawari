@@ -55,7 +55,8 @@ export function calculateVehicleOwnerAmounts(input) {
   money("rate"); // The agreed rate is independent of the editable carRent.
   const rent = money("carRent"), previous = money("extraPaidLastMonth"), expense = money("newExpenseMade");
   const paid = money("actualAmountPaid"), daily = money("ratePerDay");
-  const raw = rent - previous - expense;
+  const reimbursement = money("expenseReimbursement");
+  const raw = rent + reimbursement - previous - expense;
   const payable = Math.max(raw, 0), extra = Math.max(paid - payable, 0), balance = Math.max(payable - paid, 0);
   const paymentStatus = extra > 0 ? "OVERPAID" : balance === 0 ? "PAID" : paid === 0 ? "UNPAID" : "PARTIALLY_PAID";
   return {
@@ -67,5 +68,33 @@ export function calculateVehicleOwnerAmounts(input) {
     maxRevenue: vehicleOwnerRupees(daily * applicableDays, "maxRevenue"),
     availableCarRevenue: vehicleOwnerRupees(daily * availableDays, "availableCarRevenue"),
     paymentStatus,
+  };
+}
+
+// Read-only explanation of the same ledger calculation. The revenue day/rate
+// inputs above are deliberately not treated as an owner-rent pricing policy.
+export function vehicleOwnerRentBreakdown(input, { onboardingDate = null, maintenanceDays = 0 } = {}) {
+  const amounts = calculateVehicleOwnerAmounts(input), days = vehicleOwnerMonthDays(input.month, input.year);
+  const monthKey = `${String(input.year).padStart(4, "0")}-${String(input.month).padStart(2, "0")}`;
+  const beforeOnboarding = !onboardingDate ? null : onboardingDate < `${monthKey}-01` ? 0
+    : onboardingDate > `${monthKey}-${days}` ? days : Number(onboardingDate.slice(-2)) - 1;
+  const money = field => vehicleOwnerPaise(input[field] ?? 0, field);
+  const appliedExpenses = money("appliedExpenseDeductions"), expenseTotal = money("newExpenseMade");
+  if (appliedExpenses > expenseTotal) throw new RangeError("Applied expenses exceed the saved expense total");
+  return {
+    policy: "FIXED_MONTHLY_MANUAL_ADJUSTMENTS", dayBasedRentApplied: false,
+    monthlyContractualRent: vehicleOwnerRupees(money("rate")), totalCalendarDays: days, onboardingDate,
+    eligibleRentDays: beforeOnboarding === null ? null : days - beforeOnboarding,
+    nonEligibleDaysBeforeOnboarding: beforeOnboarding,
+    maintenanceDays: vehicleOwnerInteger(maintenanceDays, "maintenanceDays", 0, days),
+    deductibleMaintenanceDays: 0, finalPayableRentDays: null, dailyOwnerRent: null,
+    grossPayableRent: vehicleOwnerRupees(money("carRent")), maintenanceDayDeduction: 0,
+    recoverableOwnerExpenseAmount: vehicleOwnerRupees(appliedExpenses),
+    reimbursementAdjustments: vehicleOwnerRupees(money("expenseReimbursement")), otherApprovedAdjustments: null,
+    otherManualDeductions: vehicleOwnerRupees(expenseTotal - appliedExpenses),
+    priorExtraPaidCredit: vehicleOwnerRupees(money("extraPaidLastMonth")),
+    netPayableRent: amounts.payable, totalPaid: vehicleOwnerRupees(money("actualAmountPaid")),
+    remainingBalance: amounts.balance, overpaidAmount: amounts.extraPaymentMade,
+    excessDeductionCredit: amounts.excessDeductionCredit, paymentStatus: amounts.paymentStatus,
   };
 }

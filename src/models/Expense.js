@@ -28,6 +28,8 @@
 
 import mongoose from "mongoose";
 import crypto from "crypto";
+import vehicleOwnerExpenseSchema from "./vehicleOwnerExpense.schema.js";
+import { normalizeOwnerExpense } from "../utils/vehicleOwnerExpense.js";
 
 // ─────────────────────────────────────────────────────────────
 // CONSTANTS (shared with controller / frontend)
@@ -255,11 +257,16 @@ const receiptSchema = new mongoose.Schema(
 // ─────────────────────────────────────────────────────────────
 const expenseSchema = new mongoose.Schema(
   {
+    recordType: { type: String, enum: ["payment_request", "vehicle_owner"], default: undefined },
+    ownerExpense: { type: vehicleOwnerExpenseSchema, default: undefined },
     refNo: { type: String, unique: true, index: true },
     clientRequestId: { type: String, trim: true }, // idempotency – stops double submit
 
     requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
     requestedByName: { type: String, trim: true }, // snapshot for lists / reports
+    // Owner cost creator remains requestedBy; this actor changes only when an
+    // authorized manual adjustment is applied. Legacy requests are unaffected.
+    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: undefined },
 
     category: { type: String, required: true, index: true }, // predefined or reusable custom sub category key
     categoryLabel: { type: String, trim: true, maxlength: 60 },
@@ -271,7 +278,7 @@ const expenseSchema = new mongoose.Schema(
       maxlength: 40,
       required: [
         function () {
-          return DETAILS_REQUIRED_CATEGORIES.has(this.category);
+          return this.recordType !== "vehicle_owner" && DETAILS_REQUIRED_CATEGORIES.has(this.category);
         },
         "Sub category is required when category is Other",
       ],
@@ -281,10 +288,10 @@ const expenseSchema = new mongoose.Schema(
     expenseAt: { type: Date, index: true },
     amount: { type: Number, required: true, min: [1, "Amount must be at least ₹1"], max: [500000, "Amount too high"] },
     note: { type: String, trim: true, required: true, maxlength: 200 },
-    permissionFrom: { type: personSchema, required: true },
+    permissionFrom: { type: personSchema, required: function () { return this.recordType !== "vehicle_owner"; } },
     permissionFromCustom: { type: Boolean, default: false }, // true = typed name ("Other"), not from the list
 
-    payTo: { type: String, enum: PAY_TO, required: true, index: true },
+    payTo: { type: String, enum: PAY_TO, required: function () { return this.recordType !== "vehicle_owner"; }, index: true },
     payee: {
       type: payeeSchema,
       required: [
@@ -300,14 +307,14 @@ const expenseSchema = new mongoose.Schema(
       type: payoutSchema,
       required: [
         function () {
-          return !PREPAID_SOURCES.includes(this.source);
+          return this.recordType !== "vehicle_owner" && !PREPAID_SOURCES.includes(this.source);
         },
         "Payment details are required",
       ],
     },
     receipt: { type: receiptSchema, default: undefined }, // optional bill / receipt photo
 
-    status: { type: String, enum: STATUSES, default: "requested", index: true },
+    status: { type: String, enum: [...STATUSES, "recorded"], default: "requested", index: true },
 
     // approve
     approvedAmount: { type: Number, min: 0 },
@@ -345,6 +352,42 @@ expenseSchema.index(
 
 // Payout fields must match the chosen method
 expenseSchema.pre("validate", function () {
+  if (this.$locals.ownerExpenseRecord && !this.isNew) {
+    if (!this.isModified()) return;
+    if (this.$locals.ownerAdjustmentStatus !== "PENDING" || !this.$locals.applyOwnerAdjustment
+      || this.directModifiedPaths().some(path => !["ownerExpense.adjustment", "updatedBy", "updatedAt"].includes(path))) {
+      this.invalidate("ownerExpense", "Recorded owner expenses cannot be overwritten"); return;
+    }
+    const adjustment = this.ownerExpense.adjustment;
+    if (adjustment.status !== "APPLIED" || !adjustment.settlementId || !adjustment.appliedBy || !adjustment.appliedAt
+      || String(this.updatedBy) !== String(adjustment.appliedBy)) this.invalidate("ownerExpense.adjustment", "An applied adjustment requires its settlement, actor and time");
+    return;
+  }
+  if (this.recordType === "vehicle_owner") {
+    if (!this.ownerExpense || !this.vehicle?.id) { this.invalidate("ownerExpense", "Vehicle and owner expense details are required"); return; }
+    const value = this.ownerExpense;
+    try {
+      const validated = normalizeOwnerExpense({ vehicleId: String(this.vehicle.id), ownerVersion: value.ownerVersion,
+        clientRequestId: this.clientRequestId, expenseType: value.expenseType, expenseDate: value.expenseDate, amount: this.amount,
+        borneBy: value.borneBy, paidBy: value.paidBy, hasDowntime: value.hasDowntime, rentDeductible: value.rentDeductible, remarks: this.note,
+        ...(value.borneBy === "mix" && { companyShare: value.companySharePaise / 100, ownerShare: value.ownerSharePaise / 100 }),
+        ...(value.paidBy === "both" && { companyPaid: value.companyPaidPaise / 100, ownerPaid: value.ownerPaidPaise / 100 }),
+        ...(value.hasDowntime && { maintenanceStartDate: value.maintenanceStartDate, maintenanceEndDate: value.maintenanceEndDate }) });
+      for (const key of ["companySharePaise", "ownerSharePaise", "companyPaidPaise", "ownerPaidPaise", "recoverableFromOwnerPaise", "reimbursableToOwnerPaise", "maintenanceDays"]) value[key] = validated[key];
+      value.settlementHandling = "MANUAL_REVIEW";
+      if (this.isNew) value.rentDeductible = validated.rentDeductible;
+      const adjustmentAmount = validated.recoverableFromOwnerPaise || validated.reimbursableToOwnerPaise;
+      value.adjustment = { status: adjustmentAmount ? "PENDING" : "NOT_REQUIRED", amountPaise: adjustmentAmount,
+        ...(adjustmentAmount && { kind: validated.recoverableFromOwnerPaise ? "DEDUCTION" : "REIMBURSEMENT" }) };
+      this.status = "recorded";
+      if (this.isNew) this.updatedBy = this.requestedBy;
+      this.source = undefined; this.payTo = undefined; this.payee = undefined; this.payout = undefined; this.permissionFrom = undefined;
+      this.expenseAt = new Date(`${value.expenseDate}T00:00:00.000+05:30`);
+    } catch (error) { this.invalidate(error.field || "ownerExpense", error.message); }
+    if (!this.isNew && this.isModified()) this.invalidate("ownerExpense", "Recorded owner expenses cannot be overwritten");
+    return;
+  }
+  if (this.ownerExpense || this.status === "recorded") this.invalidate("recordType", "Owner allocations require an owner expense record");
   if (PREPAID_SOURCES.includes(this.source)) {
     this.payTo = "other"; // wallet / collected cash always went to a shop / person
     this.payout = undefined;
@@ -368,8 +411,29 @@ expenseSchema.pre("validate", function () {
   if (!this.expenseAt) this.expenseAt = this.createdAt ?? new Date();
 });
 
+// Existing employee requests, approvals, wallet operations and their reports
+// retain their original population. Owner cost records are explicitly queried
+// by the owner API, and cannot accidentally be approved/transferred a second time.
+expenseSchema.pre(["find", "findOne", "countDocuments", "distinct", "findOneAndUpdate", "updateOne", "updateMany", "deleteOne", "deleteMany", "findOneAndDelete", "replaceOne", "findOneAndReplace"], function () {
+  if (this.getFilter().recordType !== "vehicle_owner") this.where({ recordType: { $ne: "vehicle_owner" } });
+  else if (["findOneAndUpdate", "updateOne", "updateMany", "deleteOne", "deleteMany", "findOneAndDelete", "replaceOne", "findOneAndReplace"].includes(this.op)) throw new Error("Recorded owner expenses cannot be overwritten or deleted");
+});
+expenseSchema.pre("aggregate", function () {
+  if (this.pipeline()[0]?.$match?.recordType !== "vehicle_owner") this.pipeline().unshift({ $match: { recordType: { $ne: "vehicle_owner" } } });
+});
+function rememberOwnerExpense(doc) {
+  doc.$locals.ownerExpenseRecord = doc.recordType === "vehicle_owner";
+  doc.$locals.ownerAdjustmentStatus = doc.ownerExpense?.adjustment?.status;
+}
+expenseSchema.post("init", rememberOwnerExpense);
+expenseSchema.post("save", rememberOwnerExpense);
+expenseSchema.pre("deleteOne", { document: true, query: false }, function () {
+  if (this.$locals.ownerExpenseRecord || this.recordType === "vehicle_owner") throw new Error("Recorded owner expenses cannot be deleted");
+});
+
 // Auto ref no.
-expenseSchema.pre("save", async function () {
+expenseSchema.pre("save", async function (options) {
+  if ((this.$locals.ownerExpenseRecord || this.recordType === "vehicle_owner") && options?.validateBeforeSave === false) throw new Error("Owner expenses require backend validation");
   if (this.refNo) return;
   const c = await ExpenseCounter.findOneAndUpdate(
     { _id: "expense" },

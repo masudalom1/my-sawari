@@ -1,7 +1,7 @@
 // Default is read-only. Production apply requires separate operator approval.
 import "dotenv/config";
 import mongoose from "mongoose";
-import { planReadIndexes } from "../src/config/readPerformanceIndexes.js";
+import { READ_PERFORMANCE_INDEXES, planReadIndexes } from "../src/config/readPerformanceIndexes.js";
 
 const args = process.argv.slice(2), apply = args.includes("--apply");
 const expectedDatabase = args.find(arg => arg.startsWith("--database="))?.slice(11);
@@ -16,7 +16,7 @@ try {
   if (expectedDatabase && db.databaseName !== expectedDatabase) throw new Error("Connected database does not match the explicit target");
   const collections = await db.listCollections({}, { nameOnly: true }).toArray();
   const present = new Set(collections.map(row => row.name)), inventory = {};
-  for (const name of ["apiactivitylogs", "customers", "users", "rbacauditlogs"]) inventory[name] = present.has(name) ? await db.collection(name).indexes() : [];
+  for (const name of new Set(READ_PERFORMANCE_INDEXES.map(row => row.collection))) inventory[name] = present.has(name) ? await db.collection(name).indexes() : [];
   const plan = planReadIndexes(inventory).map(row => ({ ...row, action: present.has(row.collection) ? row.action : "missing_collection" }));
   console.log(JSON.stringify({ mode: apply ? "approved_build" : "read_only_plan", plan }, null, 2));
   if (apply) {
