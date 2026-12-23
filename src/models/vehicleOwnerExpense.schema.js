@@ -16,6 +16,7 @@ const settlementSnapshot = new mongoose.Schema(Object.fromEntries(["payable", "b
 // retain approved/unpaid obligations. Neither instructs a payout.
 export default new mongoose.Schema({
   origin: { type: String, enum: ["TEAM_APPROVAL"], default: undefined },
+  accountingVersion: { type: Number, enum: [2], default: undefined },
   // Team and owner views share this Expense document. Optional for existing
   // allocations; new approvals reference their own _id, never a copied cost.
   sourceExpenseId: ref("Expense", false),

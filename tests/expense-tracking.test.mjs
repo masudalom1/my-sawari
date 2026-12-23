@@ -76,11 +76,87 @@ test("mounted expense routes read the existing model collections and preserve bo
 });
 
 test("authentication and the dedicated view grant protect every expense read", async () => {
-  for (const route of ["/expenses", "/expenses/meta", "/expenses/summary", `/expenses/${requested._id}`]) {
+  for (const route of ["/expenses", "/expenses/meta", "/expenses/summary", "/expenses/report", `/expenses/${requested._id}`]) {
     assert.equal((await anon("GET", route)).status, 401);
     assert.equal((await denied("GET", route)).status, 403);
     assert.equal((await viewer("GET", route)).status, 200);
   }
+});
+
+test("Track financials and complete filtered reports count Team costs once without owner service", async () => {
+  const oid = () => new ctx.mongoose.Types.ObjectId(), token = "TRACK-SEPARATED-FINANCIALS";
+  const base = { requestedBy: owner._id, requestedByName: "Stored Requester", category: "bumper_repair", mainCategory: "maintenance", note: token,
+    expenseAt: new Date("2026-11-28T11:00:00Z"), createdAt: new Date("2026-11-28T11:00:00Z"), source: "request" };
+  const linkedId = oid();
+  const rows = [
+    { ...base, _id: linkedId, refNo: "EXP-REPORT-LINK", amount: 1, approvedAmount: 1, transferredAmount: 1, status: "transferred",
+      receipt: { url: "https://example.test/original.png", publicId: "private-original-report" },
+      ownerExpense: { origin: "TEAM_APPROVAL", accountingVersion: 2, sourceExpenseId: linkedId, partsPaise: 100, servicePaise: 6700, totalPaise: 6800,
+        ownerSharePaise: 6800, companySharePaise: 0, ownerRecordId: oid(), borneBy: "owner", adjustment: { status: "PENDING" },
+        receipt: { url: "https://example.test/private-owner.png", publicId: "private-owner-report" } } },
+    { ...base, _id: oid(), refNo: "EXP-REPORT-REDUCED", amount: 100, approvedAmount: 80, status: "approved" },
+    { ...base, _id: oid(), refNo: "EXP-REPORT-OTHER", category: "petrol_commercial", mainCategory: "fuel", amount: 150, approvedAmount: 120, transferredAmount: 120, status: "transferred", source: "wallet" },
+    { ...base, _id: oid(), refNo: "EXP-REPORT-MIX", amount: 100, approvedAmount: 100, transferredAmount: 100, status: "transferred",
+      ownerExpense: { origin: "TEAM_APPROVAL", accountingVersion: 2, partsPaise: 10000, servicePaise: 10000, totalPaise: 20000, ownerSharePaise: 15000, companySharePaise: 5000 } },
+    { ...base, _id: oid(), refNo: "EXP-REPORT-OWNER-ONLY", recordType: "vehicle_owner", amount: 68, approvedAmount: 68, transferredAmount: 68, status: "recorded" },
+  ];
+  await Expense.collection.insertMany(rows);
+  try {
+    const list = await viewer("GET", `/expenses?search=${token}&limit=1`);
+    assert.equal(list.status, 200); assert.equal(list.json.total, 4); assert.equal(list.json.data.length, 1);
+    const report = await viewer("GET", `/expenses/report?search=${token}&limit=1&sort=amountAsc`);
+    assert.equal(report.status, 200, JSON.stringify(report.json));
+    const result = report.json.data;
+    assert.equal(result.records.length, 4, "Reports must include every matching page");
+    assert.deepEqual(result.records.map(row => row.amount), [1, 100, 100, 150]);
+    assert.deepEqual(result.records[0].financials, { requestedAmount: 1, approvedAmount: 1, paidAmount: 1, pendingAmount: 0, difference: 0, needsReview: false });
+    assert.deepEqual(result.summary.financials, { requestedAmount: 351, approvedAmount: 301, paidAmount: 221, pendingAmount: 80, difference: 50,
+      needsReview: 0, missingApprovedAmount: 0, missingPaidAmount: 0, missingPendingAmount: 0 });
+    assert.deepEqual(list.json.summary.financials, result.summary.financials);
+    const overview = await viewer("GET", `/expenses/summary?search=${token}&status=approved`);
+    assert.deepEqual(overview.json.data.financials, result.summary.financials);
+    const detail = await viewer("GET", `/expenses/${linkedId}`);
+    assert.deepEqual(detail.json.data.financials, result.records[0].financials);
+    assert.equal(detail.json.data.maintenanceAllocation, undefined);
+    assert.equal((await viewer("GET", `/expenses/${rows.at(-1)._id}`)).status, 404);
+    const serialized = JSON.stringify(result);
+    for (const secret of ["ownerExpense", "maintenanceAllocation", "servicePaise", "private-owner", "private-original", "payout", "accountNumber"]) assert.ok(!serialized.includes(secret), secret);
+    const filtered = await viewer("GET", `/expenses/report?search=${token}&status=approved&mainCategory=maintenance&source=request&fromDate=2026-11-28&toDate=2026-11-28`);
+    assert.equal(filtered.json.data.records.length, 1);
+    assert.equal(filtered.json.data.summary.financials.pendingAmount, 80);
+    assert.equal(filtered.json.data.filters.status, "approved");
+    const noRows = await viewer("GET", `/expenses/report?search=${token}&toDate=2026-11-27`);
+    assert.equal(noRows.json.data.summary.total, 0); assert.deepEqual(noRows.json.data.records, []);
+    assert.equal((await viewer("GET", "/expenses/report?page=2")).status, 400);
+    assert.equal((await viewer("GET", "/expenses/report?recordType=vehicle_owner")).status, 400);
+    assert.equal((await viewer("GET", "/expenses/report?search=EXP-FOREIGN")).json.data.records.length, 0);
+  } finally { await Expense.collection.deleteMany({ _id: { $in: rows.map(row => row._id) } }); }
+});
+
+test("Track reports preserve genuine legacy mismatches, unknown payments, zeros and exact decimal totals", async () => {
+  const token = "TRACK-REPORT-HISTORICAL", oid = () => new ctx.mongoose.Types.ObjectId();
+  const base = { requestedBy: owner._id, category: "petrol_commercial", note: token, source: "request", createdAt: new Date("2026-11-28T11:00:00Z") };
+  const rows = [
+    { ...base, _id: oid(), refNo: "EXP-REPORT-OLD", amount: 1, approvedAmount: 68, status: "approved", ownerExpense: { origin: "TEAM_APPROVAL", servicePaise: 6700 } },
+    { ...base, _id: oid(), refNo: "EXP-REPORT-MISSING", amount: 50, approvedAmount: 45, status: "transferred" },
+    { ...base, _id: oid(), refNo: "EXP-REPORT-ZERO", amount: 50, approvedAmount: 0, transferredAmount: 0, status: "transferred" },
+    { ...base, _id: oid(), refNo: "EXP-REPORT-DECIMAL-A", amount: .1, status: "requested" },
+    { ...base, _id: oid(), refNo: "EXP-REPORT-DECIMAL-B", amount: .2, status: "requested" },
+  ];
+  await Expense.collection.insertMany(rows);
+  try {
+    const report = await viewer("GET", `/expenses/report?search=${token}`);
+    assert.equal(report.status, 200, JSON.stringify(report.json));
+    const { records, summary } = report.json.data, byRef = ref => records.find(row => row.refNo === ref).financials;
+    assert.deepEqual(byRef("EXP-REPORT-OLD"), { requestedAmount: 1, approvedAmount: 68, paidAmount: 0, pendingAmount: 68, difference: -67, needsReview: true });
+    assert.equal(byRef("EXP-REPORT-MISSING").paidAmount, null); assert.equal(byRef("EXP-REPORT-MISSING").pendingAmount, null);
+    assert.equal(byRef("EXP-REPORT-ZERO").paidAmount, 0); assert.equal(byRef("EXP-REPORT-ZERO").pendingAmount, 0);
+    assert.equal(summary.financials.requestedAmount, 101.3);
+    assert.equal(summary.financials.pendingAmount, 68.3); assert.equal(summary.financials.needsReview, 1);
+    assert.equal(summary.financials.missingPaidAmount, 1); assert.equal(summary.financials.missingPendingAmount, 1);
+    const stored = await Expense.collection.findOne({ _id: rows[0]._id });
+    assert.equal(stored.approvedAmount, 68); assert.equal(stored.ownerExpense.servicePaise, 6700);
+  } finally { await Expense.collection.deleteMany({ _id: { $in: rows.map(row => row._id) } }); }
 });
 
 test("list and overview use the entire authorized result, independently of page size", async () => {
@@ -529,13 +605,23 @@ test("list, overview and detail reads share their authorized record scope", asyn
 
 test("tracking rejects client-supplied scope, finance and account-reveal parameters", async () => {
   for (const query of ["revealAccount=true", "finance=true", "scope=team", "fields=+payout.accountNumberEnc", `requestedBy=${foreign.requestedBy}`, "businessName=Another%20Tenant"]) {
-    for (const route of ["/expenses", "/expenses/summary", `/expenses/${requested._id}`]) {
+    for (const route of ["/expenses", "/expenses/summary", "/expenses/report", `/expenses/${requested._id}`]) {
       const result = await viewer("GET", `${route}?${query}`);
       assert.equal(result.status, 400);
       assert.equal(result.json.data, undefined);
       assert.equal(result.json.stack, null);
     }
   }
+});
+
+test("Track report limit rejects oversized results without returning a partial export", async () => {
+  const original = Expense.aggregate;
+  Expense.aggregate = () => ({ option: async () => [{ data: Array(5001).fill({}), summary: [] }] });
+  try {
+    const result = await viewer("GET", "/expenses/report");
+    assert.equal(result.status, 400); assert.match(result.json.message, /5,000 records/);
+    assert.equal(result.json.data, undefined);
+  } finally { Expense.aggregate = original; }
 });
 
 test("tracking reads and rejected mutation attempts issue no database write commands", async () => {
@@ -548,7 +634,7 @@ test("tracking reads and rejected mutation attempts issue no database write comm
   };
   mongo.on("commandStarted", listener);
   try {
-    const routes = ["/expenses", "/expenses/meta", "/expenses/summary", `/expenses/${requested._id}`];
+    const routes = ["/expenses", "/expenses/meta", "/expenses/summary", "/expenses/report", `/expenses/${requested._id}`];
     for (const route of routes) {
       assert.equal((await viewer("GET", route)).status, 200);
       assert.equal((await viewer("HEAD", route)).status, 200);

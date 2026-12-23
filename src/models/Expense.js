@@ -426,13 +426,14 @@ expenseSchema.pre("validate", function () {
     catch (error) { this.invalidate("ownerExpense", error.message); return; }
     if (!this.$locals.teamOwnerAllocationWrite && (this.isNew || this.isModified("ownerExpense"))) this.invalidate("ownerExpense", "Team allocations require the maintenance approval workflow");
     if (!isMaintenanceExpense(this, mainOf(this.category)) || !this.vehicle?.id || !["approved", "transferred"].includes(this.status)
-      || !Number.isSafeInteger(value.totalPaise) || Math.round(this.approvedAmount * 100) !== value.totalPaise
+      || !Number.isSafeInteger(value.totalPaise) || Math.round(this.approvedAmount * 100) !== (value.accountingVersion === 2 ? value.partsPaise : value.totalPaise)
+      || value.accountingVersion === 2 && value.partsPaise !== Math.round(this.amount * 100)
       || value.partsPaise + value.servicePaise !== value.totalPaise || value.ownerSharePaise + value.companySharePaise !== value.totalPaise
       || !["owner", "mix"].includes(value.borneBy) || value.borneBy === "owner" && value.ownerSharePaise !== value.totalPaise
-      || value.ownerPaidPaise !== 0 || value.companyPaidPaise !== (paid ? value.totalPaise : prepaidService ? value.prepaidAmountPaise : 0)
+      || value.ownerPaidPaise !== 0 || value.companyPaidPaise !== (value.accountingVersion === 2 ? this.status === "transferred" || PREPAID_SOURCES.includes(this.source) ? value.partsPaise : 0 : paid ? value.totalPaise : prepaidService ? value.prepaidAmountPaise : 0)
       || value.paidBy !== (value.companyPaidPaise ? "company" : "pending")
       || value.recoverableFromOwnerPaise !== obligations.recoverableFromOwnerPaise || value.reimbursableToOwnerPaise !== obligations.reimbursableToOwnerPaise
-      || paid !== (this.status === "transferred") || paid && Math.round(this.transferredAmount * 100) !== value.totalPaise
+      || (value.accountingVersion === 2 ? paid !== (value.companyPaidPaise === value.totalPaise) || this.status === "transferred" && Math.round(this.transferredAmount * 100) !== value.partsPaise : paid !== (this.status === "transferred") || paid && Math.round(this.transferredAmount * 100) !== value.totalPaise)
       || value.hasDowntime || value.rentDeductible || value.maintenanceDays !== 0
       || value.settlementHandling !== "PAYMENT_CONFIRMED") this.invalidate("ownerExpense", "Invalid approved maintenance allocation or payment state");
     if (prepaidService && (!PREPAID_SOURCES.includes(this.source) || value.prepaidAmountPaise !== vehicleOwnerPaise(this.amount)
@@ -597,6 +598,7 @@ expenseSchema.methods.toClient = function ({ revealAccount = false } = {}) {
     receipt: e.receipt?.url ? { url: e.receipt.url } : null,
     ...(hasTeamOwnerAllocation(e) && { maintenanceAllocation: {
       ...teamOwnerSourceDto(e),
+      ...(e.ownerExpense.accountingVersion === 2 && { accountingVersion: 2, hasOwnerReceipt: Boolean(e.ownerExpense.receipt?.url || e.ownerExpense.requestReceipt?.url) }),
       borneBy: e.ownerExpense.borneBy, expenseAmount: e.ownerExpense.partsPaise / 100, serviceAmount: e.ownerExpense.servicePaise / 100,
       ownerShare: e.ownerExpense.ownerSharePaise / 100, companyShare: e.ownerExpense.companySharePaise / 100,
       paymentState: e.ownerExpense.paymentState, ownerName: e.ownerExpense.ownerName,
@@ -606,7 +608,6 @@ expenseSchema.methods.toClient = function ({ revealAccount = false } = {}) {
         servicePaymentAmount: (e.ownerExpense.servicePaymentPaise || 0) / 100 }),
       ownerRecordId: String(e.ownerExpense.ownerRecordId), ownerProfileId: String(e.ownerExpense.ownerProfileId || e.ownerExpense.ownerRecordId), ownerContactNumber: e.ownerExpense.ownerContactNumber,
       adjustmentStatus: e.ownerExpense.adjustment.status, settlementId: e.ownerExpense.adjustment.settlementId,
-      ...(e.ownerExpense.receipt?.url && { receipt: { url: `/expenses/${e._id}/attachments/owner-receipt` } }),
     } }),
     source: e.source ?? "request",
     status: e.status,

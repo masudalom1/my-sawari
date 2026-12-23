@@ -2,9 +2,11 @@
 
 Implemented in the existing frontend and backend repositories under `D:\Mysawari_Works\Mysawari`.
 
+Current policy, 23 December 2026: Team approval/payment excludes owner-only labour and the additional owner bill. This supersedes the combined-approval rules recorded in the older Phase 3–5 notes below. See [the separation audit and implementation](team-owner-expense-separation-audit.md) for the current financial boundaries, paid-only recovery and legacy-record handling.
+
 ## Result
 
-Maintenance approval offers Owner, Company and Mix in the existing approval modal, with no option selected initially. A selection is required. Company submits an explicit `{ "borneBy": "company" }` allocation and retains the original financial workflow. Owner and Mix show the original requested amount in a read-only Expense Amount field. Service Amount is additional: the read-only final Approve Amount is the original requested amount plus Service Amount. Mix retains its configurable owner share. A valid existing receipt is reused or a new bill is required when absent. The original requested amount is never replaced by the combined total.
+Maintenance approval offers Owner, Company and Mix in the existing approval modal, with no option selected initially. A selection is required. Company submits an explicit `{ "borneBy": "company" }` allocation and retains the original financial workflow. Owner and Mix show the original requested amount in read-only Expense Amount and Team Approve Amount fields. Service increases only the owner maintenance total. Mix retains its configurable owner share against that owner total. A valid existing receipt is reused or a new owner bill is required when absent. The original requested amount is never replaced by the combined owner total. Only confirmed company-paid obligations can reduce owner rent; unpaid labour remains pending.
 
 An Owner/Mix allocation is embedded on the **original Expense document**, retaining its original ID, requested amount, requester, source, category, approval and transfer lifecycle. It appears in the selected vehicle's expense and maintenance histories. It does not create a second Expense, an operational maintenance job, a collection or a payment.
 

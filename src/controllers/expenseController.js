@@ -22,6 +22,7 @@ import { hasTeamOwnerAllocation, isMaintenanceExpense } from "../utils/teamMaint
 import { isOwnerCommitUnknown } from "../utils/vehicleOwnerDatabaseErrors.js";
 import { markChanged } from "../realtime/changeFeed.js";
 import { approveExpenseRecord } from "../services/vehicleOwnerExpense.service.js";
+import { expenseReportAmounts, expenseReportGroupFields, expenseReportTotals } from "../utils/expenseReporting.js";
 
 const CATEGORY_LABELS = Object.fromEntries(CATEGORY_LIST.map(c => [c.key, c.label]));
 const MAIN_LABELS = Object.fromEntries(MAIN_CATEGORIES.map(c => [c.key, c.label]));
@@ -155,6 +156,7 @@ function listRecord(row, users) {
 const amount = { $ifNull: ["$amount", 0] };
 const summaryGroup = { $group: {
   _id: null, total: { $sum: 1 }, totalAmount: { $sum: amount },
+  ...expenseReportGroupFields,
   ...Object.fromEntries(STATUSES.flatMap(status => [
     [`${status}Count`, { $sum: { $cond: [{ $eq: ["$status", status] }, 1, 0] } }],
     [`${status}Amount`, { $sum: { $cond: [{ $eq: ["$status", status] }, status === "transferred" ? { $ifNull: ["$transferredAmount", 0] } : status === "approved" ? { $ifNull: ["$approvedAmount", 0] } : amount, 0] } }],
@@ -163,7 +165,7 @@ const summaryGroup = { $group: {
   missingTransferredAmount: { $sum: { $cond: [{ $and: [{ $eq: ["$status", "transferred"] }, { $eq: [{ $ifNull: ["$transferredAmount", null] }, null] }] }, 1, 0] } },
 } };
 function shapeSummary(row = {}, scope = "filtered") {
-  return { total: row.total || 0, totalAmount: row.totalAmount || 0, ...Object.fromEntries(STATUSES.map(status => [status, { count: row[`${status}Count`] || 0, amount: row[`${status}Amount`] || 0 }])), missingApprovedAmount: row.missingApprovedAmount || 0, missingTransferredAmount: row.missingTransferredAmount || 0, scope, generatedAt: new Date().toISOString() };
+  return { total: row.total || 0, totalAmount: row.totalAmount || 0, ...Object.fromEntries(STATUSES.map(status => [status, { count: row[`${status}Count`] || 0, amount: row[`${status}Amount`] || 0 }])), missingApprovedAmount: row.missingApprovedAmount || 0, missingTransferredAmount: row.missingTransferredAmount || 0, financials: expenseReportTotals(row), scope, generatedAt: new Date().toISOString() };
 }
 
 export const getExpenses = asyncHandler(async (req, res) => {
@@ -175,7 +177,27 @@ export const getExpenses = asyncHandler(async (req, res) => {
   const users = await User.find({ _id: { $in: facet.data.map(row => row.requestedBy).filter(id) } }).select("fullName role").lean();
   const byId = new Map(users.map(user => [String(user._id), user]));
   const summary = shapeSummary(facet.summary[0]);
-  res.json({ success: true, data: facet.data.map(row => listRecord(row, byId)), summary, page: query.page, limit: query.limit, total: summary.total, hasMore: query.page * query.limit < summary.total });
+  res.json({ success: true, data: facet.data.map(row => ({ ...listRecord(row, byId), financials: expenseReportAmounts(row) })), summary, page: query.page, limit: query.limit, total: summary.total, hasMore: query.page * query.limit < summary.total });
+});
+
+export const getExpenseReport = asyncHandler(async (req, res) => {
+  // Reuse every list filter and its existing RBAC/ownership scope. Reports
+  // include all matching pages, including the selected status, or fail clearly.
+  const query = await buildFilter(req.query, req.user);
+  if (query.page !== 1) throw new ApiError(400, "Expense reports include all pages; remove the page parameter");
+  const maximum = 5000;
+  const [facet = { data: [], summary: [] }] = await Expense.aggregate([
+    { $match: query.match }, { $sort: SORTS[query.sort] },
+    { $facet: { data: [{ $limit: maximum + 1 }, { $project: projection(LIST_FIELDS) }], summary: [summaryGroup] } },
+  ]).option({ maxTimeMS: 15000 });
+  if (facet.data.length > maximum) throw new ApiError(400, "Expense reports support up to 5,000 records. Narrow the filters and export again.");
+  const users = await User.find({ _id: { $in: facet.data.map(row => row.requestedBy).filter(id) } }).select("fullName role").lean();
+  const byId = new Map(users.map(user => [String(user._id), user]));
+  const { page, limit, ...filters } = req.query;
+  res.json({ success: true, data: { companyName: req.user.role === "SUPER_ADMIN" ? "My Sawari" : req.user.businessName?.trim() || "My Sawari", generatedAt: new Date().toISOString(), filters,
+    summary: shapeSummary(facet.summary[0]),
+    records: facet.data.map(row => ({ ...listRecord(row, byId), financials: expenseReportAmounts(row) })),
+  } });
 });
 
 export const getExpenseSummary = asyncHandler(async (req, res) => {
@@ -246,6 +268,7 @@ export const getExpenseById = asyncHandler(async (req, res) => {
   if (!row) throw new ApiError(404, "Expense not found");
   const users = id(row.requestedBy) ? await User.find({ _id: row.requestedBy }).select("fullName role").lean() : [];
   const data = row.toClient({ revealAccount: reveal });
+  if (tracking) delete data.maintenanceAllocation;
   const vehicle = row.vehicle;
   data.vehicle = vehicle && (id(vehicle.id) || string(vehicle.number) || string(vehicle.name))
     ? { id: id(vehicle.id), number: string(vehicle.number), name: string(vehicle.name) } : null;
@@ -259,6 +282,7 @@ export const getExpenseById = asyncHandler(async (req, res) => {
   }
   res.json({ success: true, data: {
     ...data,
+    ...(tracking && { financials: expenseReportAmounts(row) }),
     requester: requesterOf(row, new Map(users.map(user => [String(user._id), user]))),
     ...(finance && { payoutIdentifiersRevealed: Boolean(payoutAccess && (row.payout?.method !== "bank" || reveal && /^\d{6,32}$/.test(data.payout?.accountNumber || ""))) }),
     updatedAt: row.updatedAt ?? null,
@@ -276,12 +300,12 @@ export const getExpenseAttachment = asyncHandler(async (req, res) => {
   const matches = [];
   if (access[PERMISSIONS.expense.view]) matches.push({ requestedBy: req.user._id });
   if (companyRead) matches.push((await readScope(req.user)).match);
-  const row = await Expense.findOne({ $or: matches, _id: req.params.id }).select("requestedBy receipt ownerExpense.receipt ownerExpense.requestReceipt payout.qrUrl");
+  const row = await Expense.findOne({ $or: matches, _id: req.params.id }).select("requestedBy receipt ownerExpense.requestReceipt payout.qrUrl");
   if (!row) throw new ApiError(404, "Attachment not found");
+  if (req.params.kind === "owner-receipt") throw new ApiError(404, "Owner receipts are available through Vehicle Owner Management");
   const own = String(row.requestedBy) === String(req.user._id) && access[PERMISSIONS.expense.view];
   if (req.params.kind === "qr" && !own && !(access[PERMISSIONS.teamExpense.view] && access[PERMISSIONS.teamExpense.transfer])) throw new ApiError(403, "Payout review permission is required");
-  const asset = req.params.kind === "owner-receipt" ? await readExpenseAsset({ receipt: row.ownerExpense?.receipt }, "receipt")
-    : req.params.kind === "receipt" ? await readExpenseAsset({ receipt: row.ownerExpense?.requestReceipt || row.receipt }, "receipt") : await readExpenseAsset(row, req.params.kind);
+  const asset = req.params.kind === "receipt" ? await readExpenseAsset({ receipt: row.ownerExpense?.requestReceipt || row.receipt }, "receipt") : await readExpenseAsset(row, req.params.kind);
   res.set({ "Content-Type": asset.contentType, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store", "Content-Security-Policy": "default-src 'none'; sandbox", "Referrer-Policy": "no-referrer" });
   res.send(asset.bytes);
 });
@@ -1264,11 +1288,11 @@ export const approveExpense = asyncHandler(async (req, res) => {
     // Owner/Mix validates the original amount in integer paise. Passing the
     // rounded legacy approval value could hide extra decimal places.
     const ownerExpense = await prepareTeamOwnerAllocation({ doc, input: allocation, approvedAmount: approvedInput, actor: req.user, receipt: uploaded(req, "receipt"), session });
-    const approvedAmount = ownerExpense ? ownerExpense.totalPaise / 100 : implicitAmount ? doc.amount : teamAmount(approvedInput);
-    if (!ownerExpense && approvedAmount > doc.amount) throw new ApiError(400, "Cannot approve more than the requested amount");
+    const approvedAmount = implicitAmount ? doc.amount : teamAmount(approvedInput);
+    if (approvedAmount > doc.amount) throw new ApiError(400, "Cannot approve more than the requested amount");
     if (!ownerExpense && approvedAmount < doc.amount && note.length < 3) throw new ApiError(400, "Explain why less than the requested amount is approved");
     const prepaid = ["wallet", "cash"].includes(doc.source);
-    const settled = prepaid && !ownerExpense?.prepaidAmountPaise;
+    const settled = prepaid;
     const set = { status: settled ? "transferred" : "approved", approvedAmount, approveNote: note, approvedBy: financeActor(req), approvedAt: new Date(), ...(settled && { transferredAmount: approvedAmount, transferredBy: financeActor(req), transferredAt: new Date(), transferMethod: doc.source === "cash" ? "collected_cash" : "wallet" }) };
     const result = await approveExpenseRecord({ expense: doc, approval: set, allocation: ownerExpense, actor: req.user, session });
     if (!result) throw new ApiError(409, "This expense was updated by someone else");
@@ -1309,6 +1333,7 @@ export const transferExpense = asyncHandler(async (req, res) => {
   let ownerCompany;
   const data = await teamTransaction(async session => {
     const doc = await teamExpense(req, session);
+    if (hasTeamOwnerAllocation(doc) && doc.approvedAmount > doc.amount) throw new ApiError(409, "This legacy approval includes owner service. An authorized financial correction is required before recording a Team transfer.");
     const pendingService = hasTeamOwnerAllocation(doc) && doc.ownerExpense.prepaidAmountPaise > 0 && doc.ownerExpense.paymentState === "AWAITING_PAYMENT";
     if (doc.status !== "approved" || ["wallet", "cash"].includes(doc.source) && !pendingService) throw new ApiError(409, "Only an approved payment request or pending additional service charge can be marked transferred");
     if (!Number.isFinite(doc.approvedAmount) || doc.approvedAmount <= 0) throw new ApiError(409, "The recorded approved amount is unavailable");

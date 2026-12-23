@@ -7,10 +7,10 @@ import { currentIndiaDate } from "../src/utils/indiaDateRange.js";
 
 test("maintenance parts, labour and configurable responsibility are validated in integer paise", () => {
   const input = { borneBy: "mix", expenseAmount: "80.13", serviceAmount: "20.16", ownerShare: "60.29" };
-  assert.deepEqual(normalizeTeamMaintenanceAllocation(input, 80.13, 100.29), { borneBy: "mix", totalPaise: 10029, partsPaise: 8013, servicePaise: 2016, ownerSharePaise: 6029, companySharePaise: 4000 });
+  assert.deepEqual(normalizeTeamMaintenanceAllocation(input, 80.13, 80.13), { borneBy: "mix", totalPaise: 10029, partsPaise: 8013, servicePaise: 2016, ownerSharePaise: 6029, companySharePaise: 4000 });
   assert.equal(normalizeTeamMaintenanceAllocation({ borneBy: "company" }, 100), null);
-  for (const patch of [{ serviceAmount: 20.15 }, { expenseAmount: -1 }, { ownerShare: 100.30 }, { ownerShare: -1 }, { serviceAmount: "1e1" }, { expenseAmount: null }, { serviceAmount: "20.161" }, { ownerShare: undefined }, { payable: 1 }]) {
-    assert.throws(() => normalizeTeamMaintenanceAllocation({ ...input, ...patch }, 80.13, 100.29), undefined, JSON.stringify(patch));
+  for (const patch of [{ serviceAmount: 20.151 }, { expenseAmount: -1 }, { ownerShare: 100.30 }, { ownerShare: -1 }, { serviceAmount: "1e1" }, { expenseAmount: null }, { serviceAmount: "20.161" }, { ownerShare: undefined }, { payable: 1 }]) {
+    assert.throws(() => normalizeTeamMaintenanceAllocation({ ...input, ...patch }, 80.13, 80.13), undefined, JSON.stringify(patch));
   }
 });
 
@@ -21,7 +21,7 @@ test("maintenance allocation locks the original expense and adds zero or positiv
       const allocation = normalizeTeamMaintenanceAllocation({ ...input, expenseAmount, serviceAmount }, 350);
       assert.equal(allocation.partsPaise, 35000); assert.equal(allocation.partsPaise + allocation.servicePaise, allocation.totalPaise);
     }
-    for (const [expenseAmount, serviceAmount] of [["350", "100"], ["0", "0"], ["349.999", "0.001"], ["", "350"], ["350", ""], [-1, 351], [null, 350], [true, 349], [Infinity, 0], ["1e2", 250]]) {
+    for (const [expenseAmount, serviceAmount] of [["350", "100.001"], ["0", "0"], ["349.999", "0.001"], ["", "350"], ["350", ""], [-1, 351], [null, 350], [true, 349], [Infinity, 0], ["1e2", 250]]) {
       assert.throws(() => normalizeTeamMaintenanceAllocation({ ...input, expenseAmount, serviceAmount }, 350, 350), { statusCode: 400 });
     }
     for (const approvedAmount of [0, -1, 500000.01, 350.001, "", null, Infinity]) assert.throws(() => normalizeTeamMaintenanceAllocation({ ...input, expenseAmount: 0, serviceAmount: 0 }, approvedAmount), { statusCode: 400 });
@@ -68,7 +68,7 @@ for (const borneBy of ["owner", "mix"]) test(`${borneBy} approval automatically 
   const categoryLabel = borneBy === "mix" ? "Brake pads" : "Bumper Repair / Clip";
   if (borneBy === "mix") await Expense.updateOne({ _id: f.expense._id }, { $set: { category, categoryLabel } });
   const uploads = ctx.cloudinary.uploads;
-  const approval = await api("PATCH", `${f.path}/approve`, { approvedAmount: 350, note: "Verified invoice and service charges",
+  const approval = await api("PATCH", `${f.path}/approve`, { approvedAmount: 250, note: "Verified invoice and service charges",
     maintenanceAllocation: { borneBy, expenseAmount: 250, serviceAmount: 100, ...(borneBy === "mix" && { ownerShare: 123.45 }) } });
   assert.equal(approval.status, 200, JSON.stringify(approval.json)); assert.equal(ctx.cloudinary.uploads, uploads);
   const saved = await Expense.findById(f.expense._id);
@@ -93,7 +93,7 @@ for (const borneBy of ["owner", "mix"]) test(`${borneBy} approval automatically 
     assert.equal(row.sourceExpenseReference, saved.refNo); assert.equal(row.sourceExpenseId, String(saved._id));
     assert.equal(row.expenseDate, currentIndiaDate(saved.expenseAt)); assert.equal(row.expenseCategoryLabel, "Maintenance");
     assert.equal(row.expenseSubcategory, category); assert.equal(row.expenseSubcategoryLabel, categoryLabel);
-    assert.deepEqual([row.partsAmount, row.serviceAmount, row.approvedAmount, row.amount], [250, 100, 350, 350]);
+    assert.deepEqual([row.partsAmount, row.serviceAmount, row.approvedAmount, row.amount], [250, 100, 250, 350]);
     assert.equal(row.borneBy, borneBy); assert.equal(row.ownerShare, borneBy === "owner" ? 350 : 123.45);
     assert.equal(row.companyShare, borneBy === "owner" ? 0 : 226.55);
     assert.equal(row.remarks, f.expense.note); assert.equal(row.approvalNote, "Verified invoice and service charges");
@@ -186,10 +186,10 @@ test("approval computes company responsibility from validated owner paise and ig
   for (const forged of [{ companyShare: -1 }, { companyShare: 999 }, { totalMaintenanceCost: 999 }, { recoverableOwnerAmount: 350 },
     { ownerId: actor.user.id }, { vehicleId: new ctx.mongoose.Types.ObjectId().toString() }, { sourceExpenseId: new ctx.mongoose.Types.ObjectId().toString() },
     { companyPaidAmount: 350 }, { syncStatus: "synced" }]) {
-    const response = await api("PATCH", `${f.path}/approve`, { approvedAmount: 350, maintenanceAllocation: { ...maintenanceAllocation, ...forged } });
+    const response = await api("PATCH", `${f.path}/approve`, { approvedAmount: 300.01, maintenanceAllocation: { ...maintenanceAllocation, ...forged } });
     assert.equal(response.status, 400, JSON.stringify(response.json)); assert.deepEqual(await Expense.findById(f.expense._id).lean(), before);
   }
-  const approved = await api("PATCH", `${f.path}/approve`, { approvedAmount: 350, maintenanceAllocation,
+  const approved = await api("PATCH", `${f.path}/approve`, { approvedAmount: 300.01, maintenanceAllocation,
     source: "wallet", approvedBy: { user: employee.user.id, name: "Forged actor" }, ownerExpense: { ownerSharePaise: 35000 }, transferredAmount: 350 });
   assert.equal(approved.status, 200, JSON.stringify(approved.json));
   const saved = await Expense.findById(f.expense._id), value = saved.ownerExpense;
@@ -295,14 +295,14 @@ test("a failed owner ledger write rolls back original-funded approval, allocatio
 
 test("linked snapshots preserve approved paise, source identity and approval audit in both histories", async () => {
   const f = await fixture({ amount: 80.13 });
-  const approved = await api("PATCH", `${f.path}/approve`, { approvedAmount: 100.29,
+  const approved = await api("PATCH", `${f.path}/approve`, { approvedAmount: 80.13,
     maintenanceAllocation: { borneBy: "mix", expenseAmount: "80.13", serviceAmount: "20.16", ownerShare: "60.29" } });
   assert.equal(approved.status, 200, JSON.stringify(approved.json));
   const saved = await Expense.findById(f.expense._id), metadata = saved.ownerExpense;
   assert.equal(String(metadata.sourceExpenseId), String(saved._id));
   assert.equal(String(metadata.ownerRecordId), String(f.record._id)); assert.equal(String(metadata.ownerProfileId), String(f.record._id));
   assert.equal(String(metadata.allocatedBy), actor.user.id); assert.ok(metadata.allocatedAt instanceof Date);
-  assert.equal(saved.amount, 80.13); assert.equal(saved.approvedAmount, 100.29);
+  assert.equal(saved.amount, 80.13); assert.equal(saved.approvedAmount, 80.13);
   assert.deepEqual([metadata.totalPaise, metadata.partsPaise, metadata.servicePaise, metadata.ownerSharePaise, metadata.companySharePaise], [10029, 8013, 2016, 6029, 4000]);
   assert.deepEqual([metadata.companyPaidPaise, metadata.ownerPaidPaise, metadata.recoverableFromOwnerPaise, metadata.reimbursableToOwnerPaise], [0, 0, 0, 0]);
   const link = { sourceType: "team_expense", sourceExpenseId: String(saved._id), sourceExpenseReference: saved.refNo, ownerExpenseId: String(saved._id), syncStatus: "synced" };
@@ -320,9 +320,9 @@ test("linked snapshots preserve approved paise, source identity and approval aud
   assert.equal((await transfer(f.path)).status, 200);
   const confirmed = await Expense.findById(saved._id);
   assert.equal(String(confirmed.ownerExpense.sourceExpenseId), String(saved._id));
-  assert.equal(confirmed.ownerExpense.companyPaidPaise, 10029); assert.equal(confirmed.ownerExpense.recoverableFromOwnerPaise, 6029);
+  assert.equal(confirmed.ownerExpense.companyPaidPaise, 8013); assert.equal(confirmed.ownerExpense.recoverableFromOwnerPaise, 4013);
   assert.equal(String(confirmed.ownerExpense.paymentConfirmedBy), actor.user.id); assert.ok(confirmed.ownerExpense.paymentConfirmedAt instanceof Date);
-  assert.equal((await Owner.findById(f.record._id)).payable, 22939.71);
+  assert.equal((await Owner.findById(f.record._id)).payable, 22959.87);
   assert.equal(await Expense.countDocuments({ "vehicle.id": f.vehicle._id }), 1);
 });
 
@@ -373,7 +373,7 @@ test("new source snapshots reject missing audit, fractional paise and a changed 
 
 test("legacy Team allocations remain readable and payable without backfilling their source field", async () => {
   const f = await fixture(); assert.equal((await api("PATCH", `${f.path}/approve`, allocate())).status, 200);
-  await Expense.collection.updateOne({ _id: f.expense._id }, { $unset: { "ownerExpense.sourceExpenseId": "" }, $set: { "ownerExpense.partsPaise": 800000, "ownerExpense.servicePaise": 200000 } });
+  await Expense.collection.updateOne({ _id: f.expense._id }, { $unset: { "ownerExpense.sourceExpenseId": "", "ownerExpense.accountingVersion": "" }, $set: { "ownerExpense.partsPaise": 800000, "ownerExpense.servicePaise": 200000 } });
   const before = await Expense.collection.findOne({ _id: f.expense._id });
   const history = await api("GET", `/vehicle-owners/${f.record._id}/financial-history?view=vehicle&vehicleId=${f.vehicle._id}&tab=expenses`);
   assert.equal(history.status, 200, JSON.stringify(history.json));
@@ -432,7 +432,7 @@ test("explicit Company approvals preserve their existing lifecycle without owner
 
 test("Owner approval links the original expense and waits for confirmed payment; transfer deducts once", async () => {
   const f = await fixture({ amount: 6000 }), body = new FormData();
-  body.append("approvedAmount", "8000"); body.append("note", "Verified reduced bill");
+  body.append("approvedAmount", "6000"); body.append("note", "Verified reduced bill");
   body.append("maintenanceAllocation", JSON.stringify({ borneBy: "owner", expenseAmount: 6000, serviceAmount: 2000 })); body.append("receipt", jpegBlob(), "bill.jpg");
   const approved = await api("PATCH", `${f.path}/approve`, body);
   assert.equal(approved.status, 200, JSON.stringify(approved.json));
@@ -448,11 +448,11 @@ test("Owner approval links the original expense and waits for confirmed payment;
   assert.equal(premature.status, 409);
   const paid = await transfer(f.path); assert.equal(paid.status, 200, JSON.stringify(paid.json));
   const expense = await Expense.findById(f.expense._id), rent = await Owner.findById(f.record._id);
-  assert.equal(expense.amount, 6000); assert.equal(expense.approvedAmount, 8000); assert.equal(expense.transferredAmount, 8000);
-  assert.equal(expense.ownerExpense.adjustment.status, "APPLIED"); assert.equal(expense.ownerExpense.recoverableFromOwnerPaise, 800000);
+  assert.equal(expense.amount, 6000); assert.equal(expense.approvedAmount, 6000); assert.equal(expense.transferredAmount, 6000);
+  assert.equal(expense.ownerExpense.adjustment.status, "APPLIED"); assert.equal(expense.ownerExpense.recoverableFromOwnerPaise, 600000);
   assert.equal(String(expense.ownerExpense.adjustment.appliedBy), actor.user.id); assert.ok(expense.ownerExpense.adjustment.before);
-  assert.equal(rent.payable, 15000); assert.equal(rent.balance, 15000); assert.equal(rent.actualAmountPaid, 0); assert.equal(rent.appliedExpenseDeductions, 8000);
-  assert.equal((await transfer(f.path)).status, 409); assert.equal((await Owner.findById(f.record._id)).payable, 15000);
+  assert.equal(rent.payable, 17000); assert.equal(rent.balance, 17000); assert.equal(rent.actualAmountPaid, 0); assert.equal(rent.appliedExpenseDeductions, 6000);
+  assert.equal((await transfer(f.path)).status, 409); assert.equal((await Owner.findById(f.record._id)).payable, 17000);
   const again = await api("POST", `/vehicle-owners/${f.record._id}/expenses/${f.expense._id}/apply`, { settlementId: String(f.record._id), version: rent.__v });
   assert.equal(again.status, 200, JSON.stringify(again.json)); assert.equal(again.json.duplicate, true);
   history = await api("GET", `/vehicle-owners/${f.record._id}/financial-history?view=vehicle&vehicleId=${f.vehicle._id}&tab=maintenance`);
@@ -465,7 +465,7 @@ test("Owner approval links the original expense and waits for confirmed payment;
   try {
     const receipt = await api("GET", `/vehicle-owners/${f.record._id}/expenses/${f.expense._id}/receipt`);
     assert.equal(receipt.status, 200); assert.match(receipt.headers.get("content-type"), /image/);
-    assert.equal((await api("GET", `/expenses/${f.expense._id}/attachments/owner-receipt`)).status, 200);
+    assert.equal((await api("GET", `/expenses/${f.expense._id}/attachments/owner-receipt`)).status, 404);
   } finally { axios.get = previous; }
 });
 
@@ -484,7 +484,7 @@ test("Company wallet approval preserves the exact partial refund without creatin
 
 test("invalid allocations and missing ownership roll back approval; non-maintenance categories reject allocation", async () => {
   const f = await fixture();
-  for (const payload of [allocate("mix", { ownerShare: 10001 }), allocate("owner", { serviceAmount: 1999 }), allocate("owner", { serviceAmount: -1 })]) {
+  for (const payload of [allocate("mix", { ownerShare: 10001 }), allocate("owner", { serviceAmount: 1999.001 }), allocate("owner", { serviceAmount: -1 })]) {
     const result = await api("PATCH", `${f.path}/approve`, payload); assert.equal(result.status, 400, JSON.stringify(result.json));
     assert.equal((await Expense.findById(f.expense._id)).status, "requested");
   }
@@ -496,8 +496,8 @@ test("invalid allocations and missing ownership roll back approval; non-maintena
 for (const borneBy of ["owner", "mix"]) test(`${borneBy} approval rejects the ₹350 plus ₹100 mismatch without writes and pays only the valid ₹350 total`, async () => {
   const f = await fixture({ amount: 350 }), before = await Expense.findById(f.expense._id).lean(), rentBefore = await Owner.findById(f.record._id).lean();
   const allocation = { borneBy, ...(borneBy === "mix" && { ownerShare: 200.29 }) };
-  const rejected = await api("PATCH", `${f.path}/approve`, { approvedAmount: 350, maintenanceAllocation: { ...allocation, expenseAmount: 350, serviceAmount: 100 } });
-  assert.equal(rejected.status, 400, JSON.stringify(rejected.json)); assert.match(rejected.json.message, /Final Approve Amount/);
+  const rejected = await api("PATCH", `${f.path}/approve`, { approvedAmount: 450, maintenanceAllocation: { ...allocation, expenseAmount: 350, serviceAmount: 100 } });
+  assert.equal(rejected.status, 400, JSON.stringify(rejected.json)); assert.match(rejected.json.message, /Team Approve Amount/);
   assert.deepEqual(await Expense.findById(f.expense._id).lean(), before); assert.deepEqual(await Owner.findById(f.record._id).lean(), rentBefore);
   assert.equal(await Tx.countDocuments({ "expense.id": f.expense._id }), 0);
   for (const invalid of [{ expenseAmount: 349.999, serviceAmount: .001 }, { expenseAmount: 0, serviceAmount: 0 }, { expenseAmount: -1, serviceAmount: 351 }, { expenseAmount: "", serviceAmount: 350 }, { expenseAmount: 350, serviceAmount: null }]) {
@@ -531,7 +531,7 @@ test("a confirmed Mix recovery preserves reimbursements, signed manual adjustmen
   Object.assign(rent, { carRent: 23050, newExpenseMade: 100, expenseReimbursement: 75, extraPaidLastMonth: 25 });
   await rent.save();
   assert.equal(rent.payable, 23000); assert.equal(rent.balance, 22000);
-  assert.equal((await api("PATCH", `${f.path}/approve`, { approvedAmount: 350,
+  assert.equal((await api("PATCH", `${f.path}/approve`, { approvedAmount: 250,
     maintenanceAllocation: { borneBy: "mix", expenseAmount: 250, serviceAmount: 100, ownerShare: 200 } })).status, 200);
   assert.equal((await transfer(f.path)).status, 200);
   // The existing protection for paid ledgers defers automatic changes. An
@@ -540,13 +540,13 @@ test("a confirmed Mix recovery preserves reimbursements, signed manual adjustmen
   const result = await api("POST", `/vehicle-owners/${rent._id}/expenses/${f.expense._id}/apply`, { settlementId: String(rent._id), version: rent.__v });
   assert.equal(result.status, 200, JSON.stringify(result.json));
   const updated = await Owner.findById(rent._id);
-  assert.equal(updated.payable, 22800); assert.equal(updated.balance, 21800); assert.equal(updated.actualAmountPaid, 1000);
-  assert.equal(updated.newExpenseMade, 300); assert.equal(updated.appliedExpenseDeductions, 200);
+  assert.equal(updated.payable, 22900); assert.equal(updated.balance, 21900); assert.equal(updated.actualAmountPaid, 1000);
+  assert.equal(updated.newExpenseMade, 200); assert.equal(updated.appliedExpenseDeductions, 100);
   assert.equal(updated.expenseReimbursement, 75); assert.equal(updated.extraPaidLastMonth, 25); assert.equal(updated.carRent, 23050);
   const { calculateOwnerRentSettlement } = await import("../src/services/vehicleOwnerRentCalculation.service.js");
   const breakdown = calculateOwnerRentSettlement(updated).breakdown;
-  assert.equal(breakdown.recoverableOwnerExpenseAmount, 200); assert.equal(breakdown.reimbursementAdjustments, 75);
-  assert.equal(breakdown.signedManualAdjustments, -75); assert.equal(breakdown.totalPaid, 1000); assert.equal(breakdown.netPayableRent, 22800);
+  assert.equal(breakdown.recoverableOwnerExpenseAmount, 100); assert.equal(breakdown.reimbursementAdjustments, 75);
+  assert.equal(breakdown.signedManualAdjustments, -75); assert.equal(breakdown.totalPaid, 1000); assert.equal(breakdown.netPayableRent, 22900);
   const beforeRetry = await Owner.findById(rent._id).lean();
   assert.equal((await api("POST", `/vehicle-owners/${rent._id}/expenses/${f.expense._id}/apply`, { settlementId: String(rent._id), version: rent.__v })).json.duplicate, true);
   assert.deepEqual(await Owner.findById(rent._id).lean(), beforeRetry);
@@ -586,13 +586,13 @@ test("the shared ledger boundary rejects stale adjustment amounts and unsupporte
 
 test("confirmed recovery exceeding rent keeps the existing negative-net policy without recording an owner payment or creating carry-forward rows", async () => {
   const f = await fixture({ amount: 24000 });
-  assert.equal((await api("PATCH", `${f.path}/approve`, { approvedAmount: 25000,
+  assert.equal((await api("PATCH", `${f.path}/approve`, { approvedAmount: 24000,
     maintenanceAllocation: { borneBy: "owner", expenseAmount: 24000, serviceAmount: 1000 } })).status, 200);
   assert.equal((await transfer(f.path)).status, 200);
   const rent = await Owner.findById(f.record._id), cost = await Expense.findById(f.expense._id);
-  assert.equal(rent.payable, -2000); assert.equal(rent.balance, 0); assert.equal(rent.excessDeductionCredit, 2000); assert.equal(rent.extraPaymentMade, 2000);
+  assert.equal(rent.payable, -1000); assert.equal(rent.balance, 0); assert.equal(rent.excessDeductionCredit, 1000); assert.equal(rent.extraPaymentMade, 1000);
   assert.equal(rent.actualAmountPaid, 0); assert.equal((rent.ownerPaymentHistory || []).length, 0); assert.equal(rent.extraPaidLastMonth, 0);
-  assert.equal(await Owner.countDocuments({ vehicleId: f.vehicle._id }), 1); assert.equal(cost.ownerExpense.adjustment.amountPaise, 2500000);
+  assert.equal(await Owner.countDocuments({ vehicleId: f.vehicle._id }), 1); assert.equal(cost.ownerExpense.adjustment.amountPaise, 2400000);
   const before = await Owner.findById(rent._id).lean();
   const { reconcileCurrentOwnerRent } = await import("../src/services/vehicleOwnerRent.service.js"); await reconcileCurrentOwnerRent();
   assert.equal((await Owner.findById(rent._id)).appliedExpenseDeductions, before.appliedExpenseDeductions);
@@ -677,7 +677,7 @@ for (const borneBy of ["owner", "mix"]) test(`${borneBy} reuses the original rec
   assert.equal(saved.ownerExpense.receipt, undefined); assert.equal(await Expense.countDocuments({ "vehicle.id": f.vehicle._id }), 1);
   const detail = (await api("GET", `/expenses/team/${saved._id}`)).json.data;
   assert.equal(detail.receipt.fileName, f.expense.receipt.fileName); assert.equal(detail.receipt.reusable, true);
-  assert.equal(detail.maintenanceAllocation.requestReceipt.url, `${f.path}/attachments/receipt`); assert.equal(JSON.stringify(detail).includes("res.cloudinary.com"), false);
+  assert.equal(detail.maintenanceAllocation.requestReceipt, undefined); assert.equal(JSON.stringify(detail).includes("res.cloudinary.com"), false);
   const history = (await api("GET", `/vehicle-owners/${f.record._id}/financial-history?view=vehicle&vehicleId=${f.vehicle._id}&tab=expenses`)).json.data;
   const receipt = history.records[0].receipt; assert.equal(receipt.fileName, detail.receipt.fileName); assert.equal(JSON.stringify(history).includes("res.cloudinary.com"), false);
   const { default: axios } = await import("axios"), originalGet = axios.get, calls = [], bytes = Buffer.from([255,216,255,224,0,16]);
@@ -708,12 +708,12 @@ test("an additional approval receipt preserves the original reference and both p
   const detail = (await api("GET", `/expenses/team/${saved._id}`)).json.data;
   const history = (await api("GET", `/vehicle-owners/${f.record._id}/financial-history?view=vehicle&vehicleId=${f.vehicle._id}&tab=expenses`)).json.data;
   assert.equal(history.records[0].receipt.fileName, "additional-labour-bill.jpg"); assert.equal(history.records[0].requestReceipt.fileName, f.expense.receipt.fileName);
-  assert.equal(detail.maintenanceAllocation.receipt.fileName, "additional-labour-bill.jpg"); assert.equal(JSON.stringify({ detail, history }).includes("res.cloudinary.com"), false);
+  assert.equal(detail.maintenanceAllocation.receipt, undefined); assert.equal(JSON.stringify({ detail, history }).includes("res.cloudinary.com"), false);
   const { default: axios } = await import("axios"), originalGet = axios.get;
   const requestBytes = Buffer.from([255,216,255,224,0,16]), extraBytes = Buffer.from([255,216,255,224,0,17]);
   axios.get = async url => ({ data: url.includes("request-bill-") ? requestBytes : extraBytes, headers: { "content-type": "image/jpeg" } });
   try {
-    for (const [path, bytes] of [[detail.maintenanceAllocation.receipt.url, extraBytes], [history.records[0].receipt.url, extraBytes], [detail.maintenanceAllocation.requestReceipt.url, requestBytes], [history.records[0].requestReceipt.url, requestBytes]]) {
+    for (const [path, bytes] of [[history.records[0].receipt.url, extraBytes], [detail.receipt.url, requestBytes], [history.records[0].requestReceipt.url, requestBytes]]) {
       const response = await fetch(`${ctx.base}${path}`, { headers: { Authorization: `Bearer ${actor.token}` } }); assert.equal(response.status, 200);
       assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
     }

@@ -5,7 +5,7 @@ import { PERMISSIONS } from "../config/rbacPermissions.js";
 import { expenseUpload } from "../middlewares/upload.middleware.js";
 import { trackWriteRequests } from "../realtime/changeFeed.js";
 import {
-  getExpenses, getExpenseById, getExpenseAttachment, getMeta, getExpenseSummary,
+  getExpenses, getExpenseById, getExpenseAttachment, getMeta, getExpenseSummary, getExpenseReport,
   getMyExpenses, getMyLastPayout, createExpense, createExpenseCategory, getMyWallet, getMyWalletTransactions, getExpenseVehicles,
   getTeamExpenseMeta, getTeamExpenses, getTeamWallets, getUserWalletTransactions, getTeamWalletOperation, approveExpense, authorizeTeamApprovalUpload, rejectExpense, transferExpense, topUpWallet, deductWallet,
 } from "../controllers/expenseController.js";
@@ -44,6 +44,7 @@ router.patch("/:id/transfer", team, teamAction("transfer"), trackWriteRequests, 
 // Static paths first so /:id never captures them.
 router.get("/meta", trackingOrOwn, expenseReadCache, getMeta);
 router.get("/summary", tracking, expenseReadCache, getExpenseSummary);
+router.get("/report", tracking, getExpenseReport);
 router.get("/my", ownView, expenseReadCache, getMyExpenses);
 router.get("/my/payout", ownView, getMyLastPayout);
 router.get("/wallet/me", ownView, getMyWallet);

@@ -90,15 +90,14 @@ export async function prepareTeamOwnerAllocation({ doc, input, approvedAmount, a
   if (!originalReceipt && !receipt) throw new ApiError(400, "A valid bill / receipt is required for Owner or Mix maintenance allocation. Upload a receipt when the request has none.");
   const { owner, vehicle, expenseDate, summary } = await resolveTeamMaintenanceOwner({ doc, actor, session, lock: true });
   if (input.ownerRelationship && Object.entries(summary.proof).some(([key, value]) => input.ownerRelationship[key] !== value)) throw relationshipError("The vehicle owner relationship changed after this request was opened. Refresh before approval.");
-  const prepaid = ["wallet", "cash"].includes(doc.source), pendingService = prepaid && allocation.servicePaise > 0;
-  const paid = prepaid && !pendingService, now = new Date(), source = doc.toClient();
+  const prepaid = ["wallet", "cash"].includes(doc.source);
+  const paid = prepaid && allocation.servicePaise === 0, now = new Date(), source = doc.toClient();
   const payments = { companyPaidPaise: prepaid ? allocation.partsPaise : 0, ownerPaidPaise: 0 };
   const obligations = calculateOwnerExpenseObligations({ ...allocation, ...payments });
-  return { ...allocation, ...ownerExpenseSnapshot(owner, vehicle), origin: TEAM_OWNER_ORIGIN, sourceExpenseId: doc._id,
+  return { ...allocation, ...ownerExpenseSnapshot(owner, vehicle), accountingVersion: 2, origin: TEAM_OWNER_ORIGIN, sourceExpenseId: doc._id,
     sourceExpenseReference: doc.refNo, sourceCategoryLabel: source.mainCategoryLabel, sourceSubcategoryLabel: source.categoryLabel,
     ownerVersion: owner.__v || 0, expenseType: "maintenance", expenseDate,
     paymentState: paid ? "CONFIRMED" : "AWAITING_PAYMENT", paidBy: payments.companyPaidPaise ? "company" : "pending",
-    ...(pendingService && { prepaidAmountPaise: allocation.partsPaise, servicePaymentPaise: 0 }),
     ...payments, ...obligations,
     hasDowntime: false, rentDeductible: false, maintenanceDays: 0, settlementHandling: "PAYMENT_CONFIRMED",
     allocatedBy: actor._id, allocatedByName: actor.fullName, allocatedAt: now,
@@ -112,6 +111,19 @@ export async function prepareTeamOwnerAllocation({ doc, input, approvedAmount, a
 export async function confirmTeamOwnerPayment(doc, actor, session) {
   if (!hasTeamOwnerAllocation(doc)) return;
   const metadata = doc.ownerExpense;
+  if (metadata.accountingVersion === 2) {
+    const paid = vehicleOwnerPaise(doc.transferredAmount);
+    if (doc.status !== "transferred" || paid !== metadata.partsPaise || vehicleOwnerPaise(doc.approvedAmount) !== paid) throw new ApiError(409, "Team payment must match only the approved Team expense");
+    metadata.companyPaidPaise = paid; metadata.ownerPaidPaise = 0; metadata.paidBy = "company";
+    metadata.paymentState = paid === metadata.totalPaise ? "CONFIRMED" : "AWAITING_PAYMENT";
+    metadata.paymentConfirmedBy = actor._id; metadata.paymentConfirmedByName = actor.fullName; metadata.paymentConfirmedAt = doc.transferredAt;
+    Object.assign(metadata, calculateOwnerExpenseObligations({ totalPaise: metadata.totalPaise, companySharePaise: metadata.companySharePaise,
+      ownerSharePaise: metadata.ownerSharePaise, companyPaidPaise: paid, ownerPaidPaise: 0 }));
+    if (metadata.adjustment.status !== "APPLIED") metadata.adjustment = { status: metadata.recoverableFromOwnerPaise || metadata.ownerSharePaise && paid < metadata.totalPaise ? "PENDING" : "NOT_REQUIRED",
+      amountPaise: metadata.recoverableFromOwnerPaise, ...(metadata.ownerSharePaise && { kind: "DEDUCTION", pendingReason: metadata.recoverableFromOwnerPaise ? "NO_OPEN_UNPAID_SETTLEMENT" : "AWAITING_PAYMENT" }) };
+    doc.$locals.teamOwnerAllocationWrite = true; doc.updatedBy = actor._id; await doc.save({ session });
+    await applyConfirmedTeamExpense({ expense: doc, session }); return;
+  }
   let companyPaidPaise;
   try { companyPaidPaise = vehicleOwnerPaise(doc.transferredAmount); } catch { /* Reject missing or imprecise payment evidence below. */ }
   if (doc.status !== "transferred" || companyPaidPaise !== metadata.totalPaise) throw new ApiError(409, "The confirmed payment does not match the maintenance allocation");

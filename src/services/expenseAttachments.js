@@ -18,10 +18,10 @@ export const expenseReceiptDto = (receipt, url) => ({ ...receiptDto(receipt, url
 // Both website and native clients fetch these paths with their authentication.
 export function protectExpenseAttachments(data, row, { qr = false } = {}) {
   if (row.receipt?.url) data.receipt = expenseReceiptDto(row.receipt, expenseAttachmentPath(row._id, "receipt"));
-  if (data.maintenanceAllocation) {
+  if (data.maintenanceAllocation) delete data.maintenanceAllocation.receipt;
+  if (data.maintenanceAllocation && row.ownerExpense?.accountingVersion !== 2) {
     const original = row.ownerExpense?.requestReceipt || row.receipt;
     if (original?.url) data.maintenanceAllocation.requestReceipt = expenseReceiptDto(original, expenseAttachmentPath(row._id, "receipt"));
-    if (row.ownerExpense?.receipt?.url) data.maintenanceAllocation.receipt = expenseReceiptDto(row.ownerExpense.receipt, expenseAttachmentPath(row._id, "owner-receipt"));
   }
   if (data.payout) {
     delete data.payout.qrUrl;

@@ -49,16 +49,17 @@ export function normalizeTeamMaintenanceAllocation(value, requestedAmount, appro
   if (value.expenseAmount !== undefined && money(value.expenseAmount, "Expense Amount") !== partsPaise) throw new ApiError(400, "Expense Amount must equal the saved original requested amount");
   const totalPaise = partsPaise + servicePaise;
   if (totalPaise > 50_000_000) throw new ApiError(400, "Total Maintenance Cost cannot exceed INR 500,000");
-  if (approvedAmount !== undefined && money(approvedAmount, "Final Approve Amount") !== totalPaise) throw new ApiError(400, "Final Approve Amount must equal Original Requested Amount plus Service Amount");
-  if (value.borneBy === "owner" && value.ownerShare !== undefined) throw new ApiError(400, "Owner bears the complete approved amount");
+  if (approvedAmount !== undefined && money(approvedAmount, "Team Approve Amount") !== partsPaise) throw new ApiError(400, "Team Approve Amount must equal the original requested amount; service belongs only to the owner expense");
+  if (value.borneBy === "owner" && value.ownerShare !== undefined) throw new ApiError(400, "Owner bears the complete owner maintenance cost");
   const ownerSharePaise = value.borneBy === "owner" ? totalPaise : money(value.ownerShare, "Owner Share");
-  if (ownerSharePaise > totalPaise) throw new ApiError(400, "Owner Share cannot exceed Approve Amount");
+  if (ownerSharePaise > totalPaise) throw new ApiError(400, "Owner Share cannot exceed the owner maintenance total");
   return { borneBy: value.borneBy, totalPaise, partsPaise, servicePaise, ownerSharePaise, companySharePaise: totalPaise - ownerSharePaise };
 }
 
-// Recheck the prepared snapshot at the persistence boundary. The exception is
-// available only for a new Maintenance Owner/Mix approval, using saved cost.
+// Recheck both totals at persistence. Service is an owner cost and never an
+// exception to the Team requested-amount cap.
 export function validateTeamApprovalAmount(expense, approvedAmount, allocation, legacyMain) {
+  if (approvedAmount > expense.amount) throw new ApiError(400, "Cannot approve more than the requested amount");
   if (!allocation) {
     if (approvedAmount > expense.amount) throw new ApiError(400, "Cannot approve more than the requested amount");
     return;
@@ -67,6 +68,7 @@ export function validateTeamApprovalAmount(expense, approvedAmount, allocation, 
     throw new ApiError(400, "Additional service approval applies only to Owner or Mix Maintenance requests");
   }
   const fields = ["partsPaise", "servicePaise", "totalPaise", "ownerSharePaise", "companySharePaise"];
+  if (allocation.accountingVersion !== 2) throw new ApiError(400, "New owner allocations must separate Team and owner expense amounts");
   if (approvedAmount === undefined || fields.some(key => !Number.isSafeInteger(allocation[key]) || allocation[key] < 0 || allocation[key] > 50_000_000)) {
     throw new ApiError(400, "Invalid approved maintenance amounts");
   }

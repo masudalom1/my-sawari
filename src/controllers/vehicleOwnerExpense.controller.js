@@ -261,7 +261,7 @@ export const applyOwnerExpenseAdjustment = asyncHandler(async (req, res) => {
       return;
     }
     if (adjustment.status !== "PENDING") throw fail(409, "This expense has no pending adjustment.");
-    if (hasTeamOwnerAllocation(expense) && expense.ownerExpense.paymentState !== "CONFIRMED") throw fail(409, "Company payment must be confirmed before applying this deduction.");
+    if (hasTeamOwnerAllocation(expense) && (expense.ownerExpense.accountingVersion === 2 ? expense.status !== "transferred" : expense.ownerExpense.paymentState !== "CONFIRMED")) throw fail(409, "Company payment must be confirmed before applying this deduction.");
     const [year, month] = currentIndiaDate().split("-").map(Number);
     settlement = await VehicleOwner.findOne({ ...selected.scope.records, ...ledgerIdentity(selected.owner), _id: settlementId, year, month }).session(session);
     if (!settlement || settlement.finalizedAt) throw fail(409, "Select an open current-month settlement. Historical and finalized settlements are not changed by this action.");

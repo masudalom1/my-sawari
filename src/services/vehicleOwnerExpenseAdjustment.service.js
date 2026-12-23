@@ -20,7 +20,10 @@ export async function applyExpenseToOwnerSettlement({ expense, settlement, actor
   try {
     const team = hasTeamOwnerAllocation(expense);
     const totalPaise = team ? metadata.totalPaise : vehicleOwnerPaise(expense.amount);
-    if (team && (metadata.paymentState !== "CONFIRMED" || expense.status !== "transferred"
+    if (team && metadata.accountingVersion === 2) {
+      if (expense.status !== "transferred" || vehicleOwnerPaise(expense.approvedAmount) !== metadata.partsPaise
+        || vehicleOwnerPaise(expense.transferredAmount) !== metadata.partsPaise || metadata.companyPaidPaise !== metadata.partsPaise || metadata.ownerPaidPaise !== 0) throw new Error("Unconfirmed Team payment");
+    } else if (team && (metadata.paymentState !== "CONFIRMED" || expense.status !== "transferred"
       || vehicleOwnerPaise(expense.approvedAmount) !== totalPaise || vehicleOwnerPaise(expense.transferredAmount) !== metadata.companyPaidPaise
       || metadata.companyPaidPaise !== totalPaise || metadata.ownerPaidPaise !== 0)) throw new Error("Unconfirmed company payment");
     const obligations = calculateOwnerExpenseObligations({ totalPaise, companySharePaise: metadata.companySharePaise,
@@ -49,7 +52,8 @@ export async function applyExpenseToOwnerSettlement({ expense, settlement, actor
 }
 
 export async function applyConfirmedTeamExpense({ expense, session, settlement, now = new Date() }) {
-  if (!hasTeamOwnerAllocation(expense) || expense.ownerExpense.paymentState !== "CONFIRMED"
+  if (!(expense.ownerExpense?.adjustment?.amountPaise > 0)) return false;
+  if (!hasTeamOwnerAllocation(expense) || expense.ownerExpense.accountingVersion !== 2 && expense.ownerExpense.paymentState !== "CONFIRMED"
     || expense.status !== "transferred" || expense.ownerExpense.adjustment.status !== "PENDING") return false;
   const [year, month] = currentIndiaDate(now).split("-").map(Number), metadata = expense.ownerExpense;
   const target = settlement || await VehicleOwner.findOne({ vehicleId: expense.vehicle.id, year, month,
@@ -63,7 +67,7 @@ export async function applyConfirmedTeamExpense({ expense, session, settlement, 
 
 export async function applyPendingTeamExpensesForSettlement(settlement, session, now = new Date()) {
   const rows = await Expense.find({ "vehicle.id": settlement.vehicleId, "ownerExpense.origin": "TEAM_APPROVAL",
-    "ownerExpense.ownerProfileId": ownerExpenseIdentity(settlement), "ownerExpense.paymentState": "CONFIRMED", "ownerExpense.adjustment.status": "PENDING" })
+    "ownerExpense.ownerProfileId": ownerExpenseIdentity(settlement), $or: [{ "ownerExpense.paymentState": "CONFIRMED" }, { "ownerExpense.accountingVersion": 2, status: "transferred" }], "ownerExpense.adjustment.status": "PENDING" })
     .sort({ _id: 1 }).limit(100).session(session);
   let applied = 0;
   for (const expense of rows) if (await applyConfirmedTeamExpense({ expense, settlement, session, now })) applied++;
