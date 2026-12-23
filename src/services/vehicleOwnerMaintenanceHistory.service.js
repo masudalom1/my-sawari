@@ -11,6 +11,7 @@ import { currentOwnerRentPeriod, ownerRentMonth, ownerRentPeriod, vehicleOwnerOn
 import { ownerPaymentIdentity } from "./vehicleOwnerPayment.service.js";
 import { calculateOwnerRentSettlement } from "./vehicleOwnerRentCalculation.service.js";
 import { vehicleOwnerMonthDays } from "../utils/vehicleOwnerCalculations.js";
+import { ownerExpenseAmount } from "../utils/teamMaintenanceAllocation.js";
 
 const maxTimeMS = 15000, allocationLimit = 20;
 const periodOf = key => ownerRentPeriod(Number(key.slice(5, 7)), Number(key.slice(0, 4)));
@@ -29,7 +30,7 @@ export function ownerMaintenanceDto(row, vehicleId, from, to, anchorId) {
   const common = { source, maintenanceId: String(item._id), periodStartDate: full?.startDate || null, periodEndDate: full?.endDate || null,
     durationDays: full?.days || 0, historyStartDate: clipped?.startDate || null, historyEndDate: clipped?.endDate || null,
     historyDays: active ? clipped?.days || 0 : 0 };
-  if (source === "expense") return { ...vehicleOwnerExpenseDto(item), ...common, totalCost: item.amount,
+  if (source === "expense") return { ...vehicleOwnerExpenseDto(item), ...common, totalCost: ownerExpenseAmount(item),
     actualPayer: item.ownerExpense.paidBy, createdByName: item.requestedByName || "", attachments: [] };
   const path = kind => `/vehicle-owners/${anchorId}/maintenance/${item._id}/attachments/${kind}`;
   return { ...common, _id: String(item._id), vehicleId: String(vehicleId), title: item.title || "Maintenance job", status: item.status, maintenanceType: item.maintenanceType,

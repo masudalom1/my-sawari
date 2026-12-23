@@ -27,9 +27,12 @@
 //   + bank account number is stored ENCRYPTED (AES-256-GCM), only finance can read it
 
 import mongoose from "mongoose";
+import { calculateOwnerExpenseObligations } from "../utils/vehicleOwnerExpenseObligations.js";
+import { hasTeamOwnerAllocation, ownerExpenseReadMatch, isMaintenanceExpense, teamOwnerSourceDto, validateTeamApprovalAmount } from "../utils/teamMaintenanceAllocation.js";
 import crypto from "crypto";
 import vehicleOwnerExpenseSchema from "./vehicleOwnerExpense.schema.js";
 import { normalizeOwnerExpense } from "../utils/vehicleOwnerExpense.js";
+import { vehicleOwnerPaise } from "../utils/vehicleOwnerCalculations.js";
 
 // ─────────────────────────────────────────────────────────────
 // CONSTANTS (shared with controller / frontend)
@@ -248,6 +251,7 @@ const receiptSchema = new mongoose.Schema(
   {
     url: { type: String, trim: true }, // Cloudinary secure URL
     publicId: { type: String, trim: true }, // Cloudinary public_id (to delete / replace)
+    fileName: { type: String, maxlength: 255 }, mimeType: String, size: { type: Number, min: 0, max: 10 * 1024 * 1024 },
   },
   { _id: false },
 );
@@ -349,9 +353,30 @@ expenseSchema.index(
   { requestedBy: 1, clientRequestId: 1 },
   { unique: true, partialFilterExpression: { clientRequestId: { $type: "string" } } },
 );
+// Additive, opt-in uniqueness: legacy/manual/company records have no source
+// reference. autoIndex remains off; declaring this never changes a live DB.
+expenseSchema.index(
+  { "ownerExpense.sourceExpenseId": 1 },
+  { name: "owner_expense_team_source_unique", unique: true,
+    partialFilterExpression: { "ownerExpense.sourceExpenseId": { $type: "objectId" } } },
+);
 
 // Payout fields must match the chosen method
 expenseSchema.pre("validate", function () {
+  if (this.$locals.teamRequestedAmount !== undefined && this.amount !== this.$locals.teamRequestedAmount) {
+    this.invalidate("amount", "The original requested amount cannot be changed"); return;
+  }
+  const sourceId = this.ownerExpense?.sourceExpenseId;
+  if (sourceId && (!hasTeamOwnerAllocation(this) || this.recordType === "vehicle_owner" || String(sourceId) !== String(this._id))
+    || this.$locals.teamOwnerSourceId && String(sourceId) !== this.$locals.teamOwnerSourceId
+    || this.isNew && hasTeamOwnerAllocation(this) && !sourceId) {
+    this.invalidate("ownerExpense.sourceExpenseId", "A Team owner allocation must retain its original expense ID"); return;
+  }
+  if (this.$locals.teamExpenseReference && this.refNo !== this.$locals.teamExpenseReference
+    || this.$locals.teamSourceReference && this.ownerExpense?.sourceExpenseReference !== this.$locals.teamSourceReference
+    || hasTeamOwnerAllocation(this) && this.ownerExpense.sourceExpenseReference && this.ownerExpense.sourceExpenseReference !== this.refNo) {
+    this.invalidate("refNo", "The original Team Expense reference cannot be changed"); return;
+  }
   if (this.$locals.ownerExpenseRecord && !this.isNew) {
     if (!this.isModified()) return;
     if (this.$locals.ownerAdjustmentStatus !== "PENDING" || !this.$locals.applyOwnerAdjustment
@@ -387,7 +412,41 @@ expenseSchema.pre("validate", function () {
     if (!this.isNew && this.isModified()) this.invalidate("ownerExpense", "Recorded owner expenses cannot be overwritten");
     return;
   }
-  if (this.ownerExpense || this.status === "recorded") this.invalidate("recordType", "Owner allocations require an owner expense record");
+  if (hasTeamOwnerAllocation(this)) {
+    // Historical component allocations keep their recorded values. Apply the
+    // additional-service rule when the linked approval is first recorded.
+    if (this.isNew || this.$locals.teamRequestedAmount === undefined) {
+      try { validateTeamApprovalAmount(this, this.approvedAmount, this.ownerExpense, mainOf(this.category)); }
+      catch (error) { this.invalidate("approvedAmount", error.message); return; }
+    }
+    const value = this.ownerExpense, paid = value.paymentState === "CONFIRMED", prepaidService = value.prepaidAmountPaise > 0;
+    let obligations;
+    try { obligations = calculateOwnerExpenseObligations({ totalPaise: value.totalPaise, companySharePaise: value.companySharePaise,
+      ownerSharePaise: value.ownerSharePaise, companyPaidPaise: value.companyPaidPaise, ownerPaidPaise: value.ownerPaidPaise }); }
+    catch (error) { this.invalidate("ownerExpense", error.message); return; }
+    if (!this.$locals.teamOwnerAllocationWrite && (this.isNew || this.isModified("ownerExpense"))) this.invalidate("ownerExpense", "Team allocations require the maintenance approval workflow");
+    if (!isMaintenanceExpense(this, mainOf(this.category)) || !this.vehicle?.id || !["approved", "transferred"].includes(this.status)
+      || !Number.isSafeInteger(value.totalPaise) || Math.round(this.approvedAmount * 100) !== value.totalPaise
+      || value.partsPaise + value.servicePaise !== value.totalPaise || value.ownerSharePaise + value.companySharePaise !== value.totalPaise
+      || !["owner", "mix"].includes(value.borneBy) || value.borneBy === "owner" && value.ownerSharePaise !== value.totalPaise
+      || value.ownerPaidPaise !== 0 || value.companyPaidPaise !== (paid ? value.totalPaise : prepaidService ? value.prepaidAmountPaise : 0)
+      || value.paidBy !== (value.companyPaidPaise ? "company" : "pending")
+      || value.recoverableFromOwnerPaise !== obligations.recoverableFromOwnerPaise || value.reimbursableToOwnerPaise !== obligations.reimbursableToOwnerPaise
+      || paid !== (this.status === "transferred") || paid && Math.round(this.transferredAmount * 100) !== value.totalPaise
+      || value.hasDowntime || value.rentDeductible || value.maintenanceDays !== 0
+      || value.settlementHandling !== "PAYMENT_CONFIRMED") this.invalidate("ownerExpense", "Invalid approved maintenance allocation or payment state");
+    if (prepaidService && (!PREPAID_SOURCES.includes(this.source) || value.prepaidAmountPaise !== vehicleOwnerPaise(this.amount)
+      || value.prepaidAmountPaise !== value.partsPaise || !(value.servicePaise > 0) || value.servicePaymentPaise !== (paid ? value.servicePaise : 0))) {
+      this.invalidate("ownerExpense", "Additional service payment must preserve the original funding and confirm only the remaining charge");
+    }
+    const adjustment = value.adjustment, amount = obligations.recoverableFromOwnerPaise;
+    if (!adjustment || adjustment.amountPaise !== amount
+      || (amount ? !["PENDING", "APPLIED"].includes(adjustment.status) : adjustment.status !== (!paid && value.ownerSharePaise ? "PENDING" : "NOT_REQUIRED"))
+      || (amount || !paid && value.ownerSharePaise) && adjustment.kind !== "DEDUCTION"
+      || adjustment.status === "APPLIED" && (!adjustment.settlementId || !adjustment.appliedBy || !adjustment.appliedAt || !adjustment.before || !adjustment.after)) {
+      this.invalidate("ownerExpense.adjustment", "The rent adjustment must match confirmed payments and retain its application audit");
+    }
+  } else if (this.ownerExpense || this.status === "recorded") this.invalidate("recordType", "Owner allocations require an owner expense record");
   if (PREPAID_SOURCES.includes(this.source)) {
     this.payTo = "other"; // wallet / collected cash always went to a shop / person
     this.payout = undefined;
@@ -414,26 +473,62 @@ expenseSchema.pre("validate", function () {
 // Existing employee requests, approvals, wallet operations and their reports
 // retain their original population. Owner cost records are explicitly queried
 // by the owner API, and cannot accidentally be approved/transferred a second time.
-expenseSchema.pre(["find", "findOne", "countDocuments", "distinct", "findOneAndUpdate", "updateOne", "updateMany", "deleteOne", "deleteMany", "findOneAndDelete", "replaceOne", "findOneAndReplace"], function () {
-  if (this.getFilter().recordType !== "vehicle_owner") this.where({ recordType: { $ne: "vehicle_owner" } });
-  else if (["findOneAndUpdate", "updateOne", "updateMany", "deleteOne", "deleteMany", "findOneAndDelete", "replaceOne", "findOneAndReplace"].includes(this.op)) throw new Error("Recorded owner expenses cannot be overwritten or deleted");
+expenseSchema.pre(["find", "findOne", "countDocuments", "distinct", "findOneAndUpdate", "updateOne", "updateMany", "deleteOne", "deleteMany", "findOneAndDelete", "replaceOne", "findOneAndReplace"], async function () {
+  const write = ["findOneAndUpdate", "updateOne", "updateMany", "deleteOne", "deleteMany", "findOneAndDelete", "replaceOne", "findOneAndReplace"].includes(this.op);
+  if (this.getFilter().recordType === "vehicle_owner") {
+    if (write) throw new Error("Recorded owner expenses cannot be overwritten or deleted");
+    this.setQuery(ownerExpenseReadMatch(this.getFilter()));
+  } else this.where({ recordType: { $ne: "vehicle_owner" } });
+  if (write && Object.keys(this.getUpdate()?.$set || {}).some(key => key === "ownerExpense" || key.startsWith("ownerExpense.")) && !this.getOptions().teamOwnerAllocationWrite) throw new Error("Owner allocations require the approval workflow");
+  if (write && Object.values(this.getUpdate() || {}).some(fields => fields && typeof fields === "object"
+    && ["ownerExpense.sourceExpenseId", "ownerExpense.sourceExpenseReference"].some(path => Object.hasOwn(fields, path) || Object.values(fields).includes(path)))) {
+    throw new Error("The Team expense source is assigned only with its approval allocation");
+  }
+  const changesReference = Object.values(this.getUpdate() || {}).some(fields => fields && typeof fields === "object"
+    && (Object.hasOwn(fields, "refNo") || Object.values(fields).includes("refNo")));
+  const changesAmount = Array.isArray(this.getUpdate()) || Object.hasOwn(this.getUpdate() || {}, "amount") || Object.values(this.getUpdate() || {}).some(fields => fields && typeof fields === "object"
+    && (Object.hasOwn(fields, "amount") || Object.values(fields).includes("amount")));
+  if (write && changesAmount && await this.model.exists({ ...this.getFilter(), "ownerExpense.origin": "TEAM_APPROVAL" }).session(this.getOptions().session || null)) {
+    throw new Error("The original requested amount cannot be changed");
+  }
+  if (write && (changesReference || ["deleteOne", "deleteMany", "findOneAndDelete", "replaceOne", "findOneAndReplace"].includes(this.op))) {
+    const linked = await this.model.findOne({ ...this.getFilter(), "ownerExpense.origin": "TEAM_APPROVAL" })
+      .select("_id").session(this.getOptions().session || null).lean();
+    if (linked) throw new Error("The original Team Expense reference and linked record cannot be changed or deleted");
+  }
+  const allocation = this.getUpdate()?.$set?.ownerExpense;
+  if (write && allocation?.origin === "TEAM_APPROVAL" && (!mongoose.isObjectIdOrHexString(this.getFilter()._id)
+    || !mongoose.isObjectIdOrHexString(allocation.sourceExpenseId) || String(allocation.sourceExpenseId) !== String(this.getFilter()._id))) {
+    throw new Error("A Team owner allocation must reference the original expense ID");
+  }
+  if (write && allocation?.origin === "TEAM_APPROVAL") {
+    const original = await this.model.findOne(this.getFilter()).select("amount category mainCategory ownerExpense.origin")
+      .session(this.getOptions().session || null).lean();
+    if (original && !hasTeamOwnerAllocation(original)) validateTeamApprovalAmount(original, this.getUpdate().$set.approvedAmount, allocation, mainOf(original.category));
+  }
+  delete this.getOptions().teamOwnerAllocationWrite;
 });
 expenseSchema.pre("aggregate", function () {
-  if (this.pipeline()[0]?.$match?.recordType !== "vehicle_owner") this.pipeline().unshift({ $match: { recordType: { $ne: "vehicle_owner" } } });
+  if (this.pipeline()[0]?.$match?.recordType === "vehicle_owner") this.pipeline()[0].$match = ownerExpenseReadMatch(this.pipeline()[0].$match);
+  else this.pipeline().unshift({ $match: { recordType: { $ne: "vehicle_owner" } } });
 });
 function rememberOwnerExpense(doc) {
   doc.$locals.ownerExpenseRecord = doc.recordType === "vehicle_owner";
   doc.$locals.ownerAdjustmentStatus = doc.ownerExpense?.adjustment?.status;
+  doc.$locals.teamOwnerSourceId = doc.ownerExpense?.sourceExpenseId && String(doc.ownerExpense.sourceExpenseId);
+  doc.$locals.teamExpenseReference = hasTeamOwnerAllocation(doc) && doc.refNo;
+  doc.$locals.teamSourceReference = doc.ownerExpense?.sourceExpenseReference;
+  doc.$locals.teamRequestedAmount = hasTeamOwnerAllocation(doc) ? doc.amount : undefined;
 }
 expenseSchema.post("init", rememberOwnerExpense);
 expenseSchema.post("save", rememberOwnerExpense);
 expenseSchema.pre("deleteOne", { document: true, query: false }, function () {
-  if (this.$locals.ownerExpenseRecord || this.recordType === "vehicle_owner") throw new Error("Recorded owner expenses cannot be deleted");
+  if (this.$locals.ownerExpenseRecord || this.recordType === "vehicle_owner" || hasTeamOwnerAllocation(this)) throw new Error("Recorded owner expenses cannot be deleted");
 });
 
 // Auto ref no.
 expenseSchema.pre("save", async function (options) {
-  if ((this.$locals.ownerExpenseRecord || this.recordType === "vehicle_owner") && options?.validateBeforeSave === false) throw new Error("Owner expenses require backend validation");
+  if ((this.$locals.ownerExpenseRecord || this.recordType === "vehicle_owner" || hasTeamOwnerAllocation(this)) && options?.validateBeforeSave === false) throw new Error("Owner expenses require backend validation");
   if (this.refNo) return;
   const c = await ExpenseCounter.findOneAndUpdate(
     { _id: "expense" },
@@ -500,6 +595,19 @@ expenseSchema.methods.toClient = function ({ revealAccount = false } = {}) {
     payee: e.payee,
     payout: p.method ? payout : null, // null for wallet / collected-cash spending (already paid)
     receipt: e.receipt?.url ? { url: e.receipt.url } : null,
+    ...(hasTeamOwnerAllocation(e) && { maintenanceAllocation: {
+      ...teamOwnerSourceDto(e),
+      borneBy: e.ownerExpense.borneBy, expenseAmount: e.ownerExpense.partsPaise / 100, serviceAmount: e.ownerExpense.servicePaise / 100,
+      ownerShare: e.ownerExpense.ownerSharePaise / 100, companyShare: e.ownerExpense.companySharePaise / 100,
+      paymentState: e.ownerExpense.paymentState, ownerName: e.ownerExpense.ownerName,
+      companyPaid: e.ownerExpense.companyPaidPaise / 100,
+      ...(e.ownerExpense.prepaidAmountPaise > 0 && { prepaidAmount: e.ownerExpense.prepaidAmountPaise / 100,
+        pendingServiceAmount: e.ownerExpense.paymentState === "CONFIRMED" ? 0 : e.ownerExpense.servicePaise / 100,
+        servicePaymentAmount: (e.ownerExpense.servicePaymentPaise || 0) / 100 }),
+      ownerRecordId: String(e.ownerExpense.ownerRecordId), ownerProfileId: String(e.ownerExpense.ownerProfileId || e.ownerExpense.ownerRecordId), ownerContactNumber: e.ownerExpense.ownerContactNumber,
+      adjustmentStatus: e.ownerExpense.adjustment.status, settlementId: e.ownerExpense.adjustment.settlementId,
+      ...(e.ownerExpense.receipt?.url && { receipt: { url: `/expenses/${e._id}/attachments/owner-receipt` } }),
+    } }),
     source: e.source ?? "request",
     status: e.status,
     requestedAt: e.createdAt,

@@ -7,7 +7,7 @@ import cloudinary from "../config/cloudinary.js";
 import { fleetReadScope } from "../services/fleetReadScope.js";
 import { readExpenseAsset } from "../services/expenseAttachments.js";
 import { markChanged } from "../realtime/changeFeed.js";
-import { normalizeOwnerExpense, OWNER_EXPENSE_TYPES, vehicleOwnerExpenseDto as dto } from "../utils/vehicleOwnerExpense.js";
+import { normalizeOwnerExpense, vehicleOwnerExpenseDto as dto } from "../utils/vehicleOwnerExpense.js";
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { currentIndiaDate } from "../utils/indiaDateRange.js";
@@ -24,6 +24,9 @@ import { OWNER_HISTORY_FILTER_KEYS, parseOwnerHistoryFilters } from "../utils/ve
 import { ownerHistoryExportTotals } from "../utils/vehicleOwnerHistoryExport.js";
 import User from "../models/user.model.js";
 import { ownerAgreementDto } from "../services/vehicleOwnerAgreement.service.js";
+import { applyExpenseToOwnerSettlement, ownerExpenseSettlementSnapshot } from "../services/vehicleOwnerExpenseAdjustment.service.js";
+import { hasTeamOwnerAllocation } from "../utils/teamMaintenanceAllocation.js";
+import { recordOwnerExpense } from "../services/vehicleOwnerExpense.service.js";
 
 const fail = (status, message, field) => {
   const error = new ApiError(status, message);
@@ -102,18 +105,7 @@ export const createOwnerExpense = asyncHandler(async (req, res) => {
       // manual; only explicitly approved rent-day changes may refresh an open
       // current-month calculation in this same transaction.
       const receipt = req.files?.receipt?.[0];
-      const vehicleName = vehicle.displayName || vehicle.vehicleName;
-      const metadata = { ...input, ownerRecordId: owner._id, ownerProfileId: owner.ownerProfileId || owner.generatedFrom || owner._id,
-        ownerMonth: owner.month, ownerYear: owner.year,
-        company: owner.company, ownerName: owner.ownerName, ownerContactNumber: owner.ownerContactNumber,
-        vehicleName, settlementHandling: "MANUAL_REVIEW" };
-      for (const key of ["vehicleId", "clientRequestId", "totalPaise", "remarks"]) delete metadata[key];
-      saved = new Expense({ recordType: "vehicle_owner", requestedBy: req.user._id, requestedByName: req.user.fullName,
-        clientRequestId: input.clientRequestId, category: input.expenseType, categoryLabel: OWNER_EXPENSE_TYPES[input.expenseType],
-        mainCategory: "others", vehicle: { id: owner.vehicleId, number: vehicle.vehicleNumber, name: vehicleName.slice(0, 80) },
-        amount: input.totalPaise / 100, note: input.remarks, status: "recorded", ownerExpense: metadata,
-        ...(receipt && { receipt: { url: receipt.path, publicId: receipt.filename } }) });
-      await saved.save({ session });
+      saved = await recordOwnerExpense({ owner, vehicle, input, actor: req.user, receipt, session });
       if (input.rentDeductible) {
         const { year, month } = currentOwnerRentPeriod();
         const target = await VehicleOwner.findOne({ ...scope.records, ...ledgerIdentity(owner), year, month }).session(session);
@@ -145,15 +137,16 @@ export const listOwnerExpenses = asyncHandler(async (req, res) => {
   res.json({ success: true, data: rows.slice(0, limit).map(dto), page, limit, hasMore: rows.length > limit });
 });
 export const getOwnerExpenseReceipt = asyncHandler(async (req, res) => {
-  if (Object.keys(req.query).length) throw fail(400, "Receipt reads do not accept query parameters.");
+  if (Object.keys(req.query).some(key => key !== "source") || req.query.source !== undefined && req.query.source !== "request") throw fail(400, "Invalid receipt source.");
   // Authorize the immutable cost snapshot. The original ledger row can move
   // into a different scope, while its historical receipt must remain with the
   // business that recorded the cost.
   const scope = await fleetReadScope(req.user, "Vehicles Owner");
   const row = await Expense.findOne({ recordType: "vehicle_owner", _id: id(req.params.expenseId), "ownerExpense.ownerRecordId": id(req.params.id), ...expenseScope(scope) }).maxTimeMS(15000);
   if (!row) throw fail(404, "Expense receipt not found.");
-  const asset = await readExpenseAsset(row, "receipt");
-  res.set({ "Content-Type": asset.contentType, "X-Content-Type-Options": "nosniff" }).send(asset.bytes);
+  const original = row.ownerExpense?.requestReceipt || row.receipt;
+  const asset = await readExpenseAsset({ receipt: req.query.source === "request" ? original : row.ownerExpense?.receipt || original }, "receipt");
+  res.set({ "Content-Type": asset.contentType, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store", "Content-Security-Policy": "default-src 'none'; sandbox", "Referrer-Policy": "no-referrer" }).send(asset.bytes);
 });
 
 const identity = owner => String(owner.ownerProfileId || owner.generatedFrom || owner._id);
@@ -268,23 +261,14 @@ export const applyOwnerExpenseAdjustment = asyncHandler(async (req, res) => {
       return;
     }
     if (adjustment.status !== "PENDING") throw fail(409, "This expense has no pending adjustment.");
+    if (hasTeamOwnerAllocation(expense) && expense.ownerExpense.paymentState !== "CONFIRMED") throw fail(409, "Company payment must be confirmed before applying this deduction.");
     const [year, month] = currentIndiaDate().split("-").map(Number);
     settlement = await VehicleOwner.findOne({ ...selected.scope.records, ...ledgerIdentity(selected.owner), _id: settlementId, year, month }).session(session);
     if (!settlement || settlement.finalizedAt) throw fail(409, "Select an open current-month settlement. Historical and finalized settlements are not changed by this action.");
     if (settlement.__v !== req.body.version) throw fail(409, "The settlement changed. Refresh it before applying this adjustment.");
-    const snapshot = () => Object.fromEntries(["payable", "balance", "newExpenseMade", "expenseReimbursement"].map(field => [field, settlement[field] || 0]));
-    const before = snapshot(), field = adjustment.kind === "DEDUCTION" ? "newExpenseMade" : "expenseReimbursement";
+    const beforeSnapshot = ownerExpenseSettlementSnapshot(settlement);
     await refreshOwnerRentTerms(settlement, selected.vehicle, req.user._id, { session, explicit: true });
-    settlement[field] = vehicleOwnerRupees(vehicleOwnerPaise(settlement[field] || 0, field) + adjustment.amountPaise, field);
-    if (adjustment.kind === "DEDUCTION") settlement.appliedExpenseDeductions = vehicleOwnerRupees(vehicleOwnerPaise(settlement.appliedExpenseDeductions || 0) + adjustment.amountPaise);
-    settlement.updatedBy = req.user._id;
-    await settlement.save({ session });
-    expense.$locals.applyOwnerAdjustment = true;
-    expense.updatedBy = req.user._id;
-    expense.ownerExpense.adjustment = { status: "APPLIED", kind: adjustment.kind, amountPaise: adjustment.amountPaise,
-      settlementId: settlement._id, appliedBy: req.user._id, appliedByName: req.user.fullName, appliedAt: new Date(),
-      period: `${year}-${String(month).padStart(2, "0")}`, before, after: snapshot() };
-    await expense.save({ session });
+    await applyExpenseToOwnerSettlement({ expense, settlement, actor: req.user._id, actorName: req.user.fullName, session, beforeSnapshot });
   });
   markChanged(["expenses", "vehicleOwners"], expense.ownerExpense.company);
   res.json({ success: true, duplicate, data: { expense: dto(expense), settlement: settlement ? recordDto(settlement, vehicle) : null } });

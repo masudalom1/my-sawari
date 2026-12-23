@@ -54,7 +54,8 @@ export function calculateVehicleOwnerAmounts(input) {
   const money = name => vehicleOwnerPaise(input[name] === undefined ? 0 : input[name], name);
   money("rate"); // The agreed rate is independent of the editable carRent.
   const rent = money("carRent"), previous = money("extraPaidLastMonth"), expense = money("newExpenseMade");
-  const paid = money("actualAmountPaid"), daily = money("ratePerDay");
+  const paid = money("actualAmountPaid");
+  money("ratePerDay");
   const reimbursement = money("expenseReimbursement");
   const raw = rent + reimbursement - previous - expense;
   const payable = Math.max(raw, 0), extra = Math.max(paid - payable, 0), balance = Math.max(payable - paid, 0);
@@ -65,8 +66,6 @@ export function calculateVehicleOwnerAmounts(input) {
     excessDeductionCredit: vehicleOwnerRupees(Math.max(-raw, 0), "excessDeductionCredit"),
     payable: vehicleOwnerRupees(payable), extraPaymentMade: vehicleOwnerRupees(extra),
     expensePlusPaid: vehicleOwnerRupees(expense + paid), balance: vehicleOwnerRupees(balance),
-    maxRevenue: vehicleOwnerRupees(daily * applicableDays, "maxRevenue"),
-    availableCarRevenue: vehicleOwnerRupees(daily * availableDays, "availableCarRevenue"),
     paymentStatus,
   };
 }

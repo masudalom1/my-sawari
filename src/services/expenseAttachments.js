@@ -1,13 +1,28 @@
 import axios from "axios";
 import cloudinary from "../config/cloudinary.js";
 import ApiError from "../utils/ApiError.js";
+import { expenseReceiptDto as receiptDto } from "../utils/expenseAttachments.js";
+export { expenseReceiptFileName, expenseReceiptUpload } from "../utils/expenseAttachments.js";
 
 export const expenseAttachmentPath = (id, kind) => `/expenses/${id}/attachments/${kind}`;
+export function reusableExpenseReceipt(receipt) {
+  try {
+    expenseAsset({ receipt }, "receipt");
+    return (receipt.size === undefined || Number.isSafeInteger(receipt.size) && receipt.size > 0 && receipt.size <= 10 * 1024 * 1024)
+      && (!receipt.mimeType || ["image/jpeg", "image/jpg", "image/png", "image/webp"].includes(receipt.mimeType));
+  } catch { return false; }
+}
+export const expenseReceiptDto = (receipt, url) => ({ ...receiptDto(receipt, url), reusable: reusableExpenseReceipt(receipt) });
 
 // Preserve the wire fields, but never send a public storage URL or public_id.
 // Both website and native clients fetch these paths with their authentication.
 export function protectExpenseAttachments(data, row, { qr = false } = {}) {
-  if (row.receipt?.url) data.receipt = { url: expenseAttachmentPath(row._id, "receipt") };
+  if (row.receipt?.url) data.receipt = expenseReceiptDto(row.receipt, expenseAttachmentPath(row._id, "receipt"));
+  if (data.maintenanceAllocation) {
+    const original = row.ownerExpense?.requestReceipt || row.receipt;
+    if (original?.url) data.maintenanceAllocation.requestReceipt = expenseReceiptDto(original, expenseAttachmentPath(row._id, "receipt"));
+    if (row.ownerExpense?.receipt?.url) data.maintenanceAllocation.receipt = expenseReceiptDto(row.ownerExpense.receipt, expenseAttachmentPath(row._id, "owner-receipt"));
+  }
   if (data.payout) {
     delete data.payout.qrUrl;
     data.payout.qrUri = qr && row.payout?.qrUrl ? expenseAttachmentPath(row._id, "qr") : null;

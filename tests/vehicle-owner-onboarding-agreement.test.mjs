@@ -86,7 +86,7 @@ test("owner monthly rent and editable onboarding reuse the scheduler without rew
     const date = `${monthKey(current)}-15`;
     ok(await api("PATCH", `/vehicle-owners/${legacy._id}`, { version: detail.version, rate: 23000.50, onboardingDate: date, rentAgreementId: detail.rentAgreement._id, rentAgreementVersion: detail.rentAgreement.version }));
     const after = await Owner.findById(legacy._id).lean();
-    for (const field of ["rate", "carRent", "payable", "actualAmountPaid", "balance", "ownerRentTerms", "ownerPaymentHistory", "ratePerDay", "maxRevenue"]) assert.deepEqual(after[field], before[field], field);
+    for (const field of ["rate", "carRent", "payable", "actualAmountPaid", "balance", "ownerRentTerms", "ownerPaymentHistory", "ratePerDay"]) assert.deepEqual(after[field], before[field], field);
     const source = await Owner.findOne({ vehicleId: legacyCar._id, recordKind: "PROFILE" });
     assert.equal(String(source.ownerProfileId), legacy._id);
     const generated = await Owner.findOne({ vehicleId: legacyCar._id, ...{ month: current.month, year: current.year } });

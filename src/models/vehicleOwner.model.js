@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { discardRemovedOwnerFields } from "../utils/vehicleOwnerRemovedFields.js";
 import Vehicle from "./vehicle.model.js";
 import { normalizeVehicleCategory } from "../../shared/vehicleCategory.mjs";
 import { VEHICLE_OWNER_COLLECTION, VEHICLE_OWNER_INDEXES, assertVehicleOwnerUniqueIndex } from "../config/vehicleOwnerIndexes.js";
@@ -48,7 +49,7 @@ function safeObject(_document, value) {
   delete value.documentAudit;
   delete value.creationRequestId;
   delete value.creationFingerprint;
-  return value;
+  return discardRemovedOwnerFields(value);
 }
 
 const vehicleOwnerSchema = new mongoose.Schema({
@@ -87,7 +88,6 @@ const vehicleOwnerSchema = new mongoose.Schema({
   payable: signedMoney(), actualAmountPaid: money(), extraPaymentMade: money(), expensePlusPaid: money(), balance: money(),
   excessDeductionCredit: money(), remarks: optionalText(2000),
   ratePerDay: money(), applicableDays: integer(0, 31, false), availableDays: integer(0, 31, false),
-  maxRevenue: money(), availableCarRevenue: money(),
   paymentStatus: { type: String, enum: VEHICLE_OWNER_PAYMENT_STATUSES, required: settlementRequired },
   createdBy: ref("User"), updatedBy: ref("User"),
   generationSource: { type: String, enum: ["MANUAL", "AUTOMATIC_MONTHLY_RENT"], default: "MANUAL" },
@@ -194,7 +194,7 @@ vehicleOwnerSchema.pre("validate", async function () {
   // all caller-supplied totals through the same authoritative calculator.
   if (!this.isNew && !["vehicleId", "month", "year", "rate", "carRent", "extraPaidLastMonth", "newExpenseMade",
     "actualAmountPaid", "expenseReimbursement", "appliedExpenseDeductions", "ownerRentTerms", "ownerPaymentHistory",
-    "ratePerDay", "applicableDays", "availableDays", "maxRevenue", "availableCarRevenue", "payable", "balance",
+    "ratePerDay", "applicableDays", "availableDays", "payable", "balance",
     "extraPaymentMade", "expensePlusPaid", "excessDeductionCredit", "paymentStatus"].some(field => this.isModified(field))) return;
   try {
     // Derived values supplied by callers are always replaced before validation.

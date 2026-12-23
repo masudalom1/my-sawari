@@ -70,7 +70,7 @@ test("vehicle owner expenses reuse the Expense collection with atomic, scoped an
   };
   const totals = async () => {
     const row = await VehicleOwner.findById(owner._id).lean();
-    return Object.fromEntries(["rate", "carRent", "newExpenseMade", "actualAmountPaid", "payable", "balance", "availableDays", "applicableDays", "maxRevenue", "availableCarRevenue", "paymentStatus"].map(key => [key, row[key]]));
+    return Object.fromEntries(["rate", "carRent", "newExpenseMade", "actualAmountPaid", "payable", "balance", "ratePerDay", "availableDays", "applicableDays", "paymentStatus"].map(key => [key, row[key]]));
   };
   const originalTotals = await totals(); let savedId;
   await t.test("authentication, existing grants and fleet scope are checked before uploads", async () => {

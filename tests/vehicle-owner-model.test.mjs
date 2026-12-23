@@ -44,8 +44,10 @@ test("authoritative vehicle snapshots, trusted calculations and encrypted masked
   assert.equal(document.vehicleName, "White Swift"); assert.equal(document.registrationNumber, vehicle.vehicleNumber);
   assert.equal(String(document.company), String(actor)); assert.equal(document.rate, 15000); assert.equal(document.carRent, 11000);
   assert.equal(document.payable, 7950); assert.equal(document.balance, 0); assert.equal(document.paymentStatus, "PAID");
-  assert.equal(document.maxRevenue, 30000); assert.equal(document.availableDays, 30);
+  assert.equal(document.maxRevenue, undefined); assert.equal(document.availableDays, 30);
+  assert.equal(VehicleOwner.schema.path("maxRevenue"), undefined); assert.equal(VehicleOwner.schema.path("availableCarRevenue"), undefined);
   const stored = await VehicleOwner.collection.findOne({ _id: document._id });
+  assert.equal(Object.hasOwn(stored, "maxRevenue"), false); assert.equal(Object.hasOwn(stored, "availableCarRevenue"), false);
   assert.equal(stored.accountNumber, undefined); assert.equal(stored.accountLast4, "7890");
   assert.ok(stored.accountNumberEnc); assert.equal(JSON.stringify(stored).includes("001234567890"), false);
   const selected = await VehicleOwner.findById(document._id);
@@ -55,6 +57,20 @@ test("authoritative vehicle snapshots, trusted calculations and encrypted masked
   assert.equal(sensitive.toObject().accountNumber, "••••7890");
   assert.doesNotMatch(JSON.stringify(sensitive), /001234567890|accountNumberEnc|accountLast4/);
   assert.deepEqual(await Vehicle.findById(vehicle._id).lean(), originalVehicle, "owner writes never modify the vehicle");
+});
+
+test("existing legacy revenue data survives metadata saves without repricing finalized settlements", async () => {
+  const record = await VehicleOwner.create(fields({ month: 9, rate: 15000, carRent: 12000, actualAmountPaid: 500, ratePerDay: 1000, finalizedAt: new Date() }));
+  const original = await VehicleOwner.collection.findOne({ _id: record._id });
+  await VehicleOwner.collection.updateOne({ _id: record._id }, { $set: { maxRevenue: 0, availableCarRevenue: null,
+    legacySettlement: { maxRevenue: 99, savedPayable: 12000 } } });
+  const loaded = await VehicleOwner.findById(record._id);
+  assert.doesNotMatch(JSON.stringify(loaded.toClient()), /maxRevenue|availableCarRevenue/);
+  loaded.remarks = "Metadata only"; await loaded.save();
+  const saved = await VehicleOwner.collection.findOne({ _id: record._id });
+  assert.equal(saved.maxRevenue, 0); assert.equal(saved.availableCarRevenue, null);
+  assert.deepEqual(saved.legacySettlement, { maxRevenue: 99, savedPayable: 12000 });
+  for (const field of ["rate", "carRent", "payable", "actualAmountPaid", "balance", "ratePerDay", "finalizedAt"]) assert.deepEqual(saved[field], original[field], field);
 });
 
 test("existing rows recalculate on edit while snapshots and historical links survive vehicle changes", async () => {

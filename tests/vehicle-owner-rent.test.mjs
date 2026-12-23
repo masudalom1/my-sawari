@@ -113,7 +113,7 @@ test("vehicle owner integration and monthly rent are atomic, authorized and reco
     assert.equal(december.carRent, 12345.67); assert.equal(december.balance, prorated(12345.67, 2026, 12, vehicle.createdAt));
     assert.equal(december.paymentStatus, "UNPAID"); assert.equal(december.generationSource, "AUTOMATIC_MONTHLY_RENT");
     assert.equal(december.generatedFrom.toString(), source._id); assert.equal(december.applicableDays, 31);
-    assert.equal(december.maxRevenue, 46500); assert.equal(december.actualAmountPaid, 0);
+    assert.equal(december.maxRevenue, undefined); assert.equal(december.ratePerDay, 1500); assert.equal(december.actualAmountPaid, 0);
     assert.equal(await Owner.countDocuments({ vehicleId: vehicle._id }), 2);
     assert.equal((await generate({ vehicleId: vehicle._id, now: new Date("2026-12-15T00:00:00Z") })).created, 0);
   });

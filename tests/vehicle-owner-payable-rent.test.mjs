@@ -44,7 +44,7 @@ test("negative net rent and overpayment follow the authorized formula, with reve
     ratePerDay: 999, applicableDays: 15, availableDays: 10 });
   const result = calculate(input), legacy = calculateVehicleOwnerAmounts(input);
   assert.equal(result.amounts.payable, -1000); assert.equal(result.amounts.balance, 0); assert.equal(result.amounts.extraPaymentMade, 1000);
-  for (const field of ["maxRevenue", "availableCarRevenue", "ratePerDay", "applicableDays", "availableDays", "expensePlusPaid"]) assert.equal(result.amounts[field], legacy[field]);
+  for (const field of ["applicableDays", "availableDays", "expensePlusPaid"]) assert.equal(result.amounts[field], legacy[field]);
   const saved = { ...input, ownerRentTerms: undefined, actualAmountPaid: 500 };
   assert.deepEqual(calculate(saved).amounts, calculateVehicleOwnerAmounts(saved));
 });
@@ -102,7 +102,7 @@ test("current-month drawer, deductions, generation and reconciliation share auth
     const { body, response } = await cost("16", "17"); assert.equal(response.status, 201, JSON.stringify(response.json));
     const after = await Owner.findById(ownerId).lean(); assert.equal(after.payable, expected(calendarDays - 17)); assert.equal(after.newExpenseMade, 0);
     assert.equal(after.actualAmountPaid, 0); assert.equal(response.json.data.recoverableFromOwner, 0);
-    assert.equal(after.maxRevenue, 999 * calendarDays); assert.equal(after.availableCarRevenue, 999 * calendarDays);
+    assert.equal(after.maxRevenue, undefined); assert.equal(after.availableCarRevenue, undefined); assert.equal(after.ratePerDay, 999);
     const duplicate = await api("POST", `${ownerPath}/expenses`, body); assert.equal(duplicate.status, 200); assert.equal(duplicate.json.duplicate, true);
     assert.deepEqual(await Owner.findById(ownerId).lean(), after);
     await Maintenance.create({ vehicle: car._id, startDate: new Date(`${key}-19T00:00:00+05:30`), endDate: new Date(`${key}-20T00:00:00+05:30`), status: "Completed", createdBy: actor.user.id });
@@ -148,7 +148,7 @@ test("current-month drawer, deductions, generation and reconciliation share auth
     assert.equal((await generateMonthlyOwnerRent({ now: nextDate })).failed, 0);
     const full = await Owner.findOne({ vehicleId: scheduledCar._id, ...nextMonth }); assert.equal(full.payable, 31000);
     assert.equal(await Owner.countDocuments({ vehicleId: scheduledCar._id, ...nextMonth }), 1);
-    assert.equal(full.maxRevenue, full.ratePerDay * full.applicableDays);
+    assert.equal(full.maxRevenue, undefined); assert.ok(full.ratePerDay >= 0);
   });
   await t.test("negative net values persist safely and finalized snapshots reject later financial edits", async () => {
     const creditedCar = await vehicle();

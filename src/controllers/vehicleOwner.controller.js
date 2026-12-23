@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { discardRemovedOwnerFields } from "../utils/vehicleOwnerRemovedFields.js";
 import VehicleOwner from "../models/vehicleOwner.model.js";
 import Vehicle from "../models/vehicle.model.js";
 import ApiError from "../utils/ApiError.js";
@@ -29,7 +30,7 @@ const BANK_FIELDS = ["accountHolderName", "bankName", "accountNumber", "ifscCode
 const RECORD_FIELDS = ["recordKind", "vehicleId", "vehicleName", "registrationNumber", "category", "ownerName", "ownerContactNumber",
   "alternateContactNumber", "ownerAddress", "ownerEmail", "ownerPinCode", "ownerProfileId", "month", "year", "rate", "carRent", "extraPaidLastMonth", "newExpenseMade",
   "payable", "actualAmountPaid", "extraPaymentMade", "expensePlusPaid", "balance", "excessDeductionCredit", "expenseReimbursement", "appliedExpenseDeductions", "finalizedAt", "remarks",
-  "ratePerDay", "applicableDays", "availableDays", "maxRevenue", "availableCarRevenue", "paymentStatus", "createdBy",
+  "ratePerDay", "applicableDays", "availableDays", "paymentStatus", "createdBy",
   "updatedBy", "createdAt", "updatedAt", "generationSource", "generatedFrom", "__v"];
 const VEHICLE_FIELDS = "_id vehicleName displayName vehicleNumber category vehicleType type name pricePerDay status isDeleted createdAt onboardingDate";
 const QUERY_FIELDS = ["search", "month", "year", "paymentStatus", "vehicleType", "category", "vehicleId", "page", "limit", "sortBy", "sortOrder"];
@@ -45,6 +46,7 @@ function failure(status, message, code, fieldErrors) {
   return error;
 }
 function onlyKeys(value, fields) {
+  discardRemovedOwnerFields(value);
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !fields.includes(key))) {
     throw failure(400, "Request contains unsupported fields.", "INVALID_INPUT");
   }
@@ -145,7 +147,7 @@ export function recordDto(record, vehicle, { viewBank = false, list = false, rev
       if (revealBank) data.accountNumber = record.toClient({ revealAccount: true }).accountNumber;
     }
   }
-  return data;
+  return discardRemovedOwnerFields(data);
 }
 async function currentVehicle(vehicleId, scope, res) {
   return Vehicle.findOne({ _id: vehicleId, ...scope.records }).select(`${VEHICLE_FIELDS} +ownerRentSchedule`).setOptions(readOptions(res)).lean();

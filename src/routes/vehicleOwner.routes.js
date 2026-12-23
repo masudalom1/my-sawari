@@ -8,10 +8,12 @@ import { recordOwnerRentPayment, getOwnerPaymentReceipt } from "../controllers/v
 import { listVehicleOwners, getVehicleOwnerSummary, getVehicleOwner, createVehicleOwner, updateVehicleOwner,
   getVehicleOwnerOptions, getOwnerProfileOptions, generateVehicleOwnerRent, previewVehicleOwnerRent, vehicleOwnerErrorHandler, authorizeOwnerProfileWrite, getOwnerDocument } from "../controllers/vehicleOwner.controller.js";
 import ownerDocumentUpload from "../middlewares/vehicleOwnerDocumentUpload.js";
+import { discardRemovedOwnerFields } from "../utils/vehicleOwnerRemovedFields.js";
 
 const router = express.Router();
 router.use((_req, res, next) => { res.set("Cache-Control", "private, no-store"); next(); });
-router.use(protect);
+const discardOwnerInput = (req, _res, next) => { discardRemovedOwnerFields(req.body); next(); };
+router.use(protect, discardOwnerInput);
 
 // Static routes must precede /:id. No Redis dependency or financial side effects.
 router.get("/summary", requirePermission(PERMISSIONS.vehicleOwners.view), getVehicleOwnerSummary);
@@ -26,12 +28,12 @@ router.get("/:id/maintenance/:maintenanceId/attachments/:kind", requirePermissio
 router.get("/:id/payments/:paymentId/receipt", requirePermission(PERMISSIONS.vehicleOwners.view), getOwnerPaymentReceipt);
 router.post("/:id/payments", requireAllPermissions(PERMISSIONS.vehicleOwners.view, PERMISSIONS.vehicleOwners.edit), authorizeOwnerExpense,
   (req, res, next) => expenseUpload(req, res, error => error
-    ? res.status(400).json({ success: false, message: "Payment receipt upload failed. Use a JPG, PNG or WebP image up to 10 MB.", fieldErrors: { receipt: "Check the receipt format and size." } }) : next()), recordOwnerRentPayment);
+    ? res.status(400).json({ success: false, message: "Payment receipt upload failed. Use a JPG, PNG or WebP image up to 10 MB.", fieldErrors: { receipt: "Check the receipt format and size." } }) : next()), discardOwnerInput, recordOwnerRentPayment);
 router.post("/:id/expenses/:expenseId/apply", requireAllPermissions(PERMISSIONS.vehicleOwners.view, PERMISSIONS.vehicleOwners.edit), applyOwnerExpenseAdjustment);
 router.get("/:id/expenses/:expenseId/receipt", requirePermission(PERMISSIONS.vehicleOwners.view), getOwnerExpenseReceipt);
 router.post("/:id/expenses", requireAllPermissions(PERMISSIONS.vehicleOwners.view, PERMISSIONS.expense.create), authorizeOwnerExpense,
   (req, res, next) => expenseUpload(req, res, error => error
-    ? res.status(400).json({ success: false, message: "Bill/receipt upload failed. Use a JPG, PNG or WebP image up to 10 MB and retry.", fieldErrors: { receipt: "Check the receipt format and size, then retry." } }) : next()), createOwnerExpense);
+    ? res.status(400).json({ success: false, message: "Bill/receipt upload failed. Use a JPG, PNG or WebP image up to 10 MB and retry.", fieldErrors: { receipt: "Check the receipt format and size, then retry." } }) : next()), discardOwnerInput, createOwnerExpense);
 router.get("/:id", requirePermission(PERMISSIONS.vehicleOwners.view), getVehicleOwner);
 router.get("/:id/documents/:documentId", requirePermission(PERMISSIONS.vehicleOwners.view), getOwnerDocument);
 router.post("/", requireAllPermissions(PERMISSIONS.vehicleOwners.view, PERMISSIONS.vehicleOwners.create), ownerDocumentUpload, createVehicleOwner);

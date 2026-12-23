@@ -133,7 +133,7 @@ test("simplified owner profiles and private documents preserve the existing ledg
     const before = await Owner.collection.findOne({_id:new ctx.mongoose.Types.ObjectId(profile._id)});
     must(await api("PATCH",`/vehicle-owners/${profile._id}`,{version:configured.version,ownerAddress:"  Updated address  "}));
     const after = await Owner.collection.findOne({_id:before._id});
-    for(const field of ["rate","carRent","payable","actualAmountPaid","balance","newExpenseMade","ownerRentTerms","ratePerDay","maxRevenue"]) assert.deepEqual(after[field],before[field],field);
+    for(const field of ["rate","carRent","payable","actualAmountPaid","balance","newExpenseMade","ownerRentTerms","ratePerDay"]) assert.deepEqual(after[field],before[field],field);
     assert.equal(after.ownerAddress,"Updated address"); assert.equal(after.ownerProfileId.toString(),profile._id);
   });
   await t.test("monthly rent management reuses the same owner identity and encrypted bank snapshot", async () => {

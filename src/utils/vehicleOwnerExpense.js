@@ -1,22 +1,39 @@
 import { currentIndiaDate, parseIndiaDate } from "./indiaDateRange.js";
 import { vehicleOwnerPaise } from "./vehicleOwnerCalculations.js";
+import { ownerExpenseAmount, hasTeamOwnerAllocation, teamOwnerSourceDto } from "./teamMaintenanceAllocation.js";
+import { expenseReceiptDto } from "./expenseAttachments.js";
+import { calculateOwnerExpenseObligations } from "./vehicleOwnerExpenseObligations.js";
 
 export const OWNER_EXPENSE_TYPES = Object.freeze({ maintenance: "Maintenance", repair: "Repair", servicing: "Servicing", insurance: "Insurance",
   road_tax: "Road Tax", fitness: "Fitness", puc: "PUC", tyre_replacement: "Tyre Replacement", battery_replacement: "Battery Replacement", spare_parts: "Spare Parts", other: "Other" });
 export function vehicleOwnerExpenseDto(row) {
   const metadata = row.ownerExpense.toObject ? row.ownerExpense.toObject() : row.ownerExpense;
-  return { _id: String(row._id), refNo: row.refNo, vehicleId: String(row.vehicle.id), registrationNumber: row.vehicle.number,
+  const requestReceipt = metadata.requestReceipt || row.receipt, receipt = metadata.receipt || requestReceipt;
+  const receiptPath = `/vehicle-owners/${metadata.ownerRecordId}/expenses/${row._id}/receipt`;
+  return { _id: String(row._id), refNo: row.refNo, vehicleId: String(row.vehicle.id), registrationNumber: metadata.registrationNumber || row.vehicle.number,
     ownerId: String(metadata.ownerRecordId), ownerProfileId: metadata.ownerProfileId && String(metadata.ownerProfileId),
     ownerPeriod: metadata.ownerMonth && metadata.ownerYear ? { month: metadata.ownerMonth, year: metadata.ownerYear } : null,
     expenseType: metadata.expenseType, expenseDate: metadata.expenseDate,
     vehicleName: metadata.vehicleName, ownerName: metadata.ownerName, ownerContactNumber: metadata.ownerContactNumber,
-    amount: row.amount, remarks: row.note, borneBy: metadata.borneBy, paidBy: metadata.paidBy,
+    amount: ownerExpenseAmount(row), remarks: row.note, borneBy: metadata.borneBy, paidBy: metadata.paidBy,
+    ...(hasTeamOwnerAllocation(row) && { ...teamOwnerSourceDto(row), origin: metadata.origin, requestedAmount: row.amount, approvedAmount: metadata.totalPaise / 100,
+      expenseCategory: row.mainCategory, expenseSubcategory: row.category, approvalStatus: "approved",
+      expenseCategoryLabel: metadata.sourceCategoryLabel || row.mainCategoryLabel || OWNER_EXPENSE_TYPES[metadata.expenseType],
+      expenseSubcategoryLabel: metadata.sourceSubcategoryLabel || row.categoryLabel || row.subCategory || row.category,
+      approvalNote: row.approveNote || "", requestedBy: String(row.requestedBy), requestedByName: row.requestedByName,
+      approvedBy: row.approvedBy?.user && String(row.approvedBy.user), approvedByName: row.approvedBy?.name, approvedAt: row.approvedAt,
+      partsAmount: metadata.partsPaise / 100, serviceAmount: metadata.servicePaise / 100, paymentState: metadata.paymentState,
+      ...(metadata.prepaidAmountPaise > 0 && { prepaidAmount: metadata.prepaidAmountPaise / 100,
+        pendingServiceAmount: metadata.paymentState === "CONFIRMED" ? 0 : metadata.servicePaise / 100, servicePaymentAmount: (metadata.servicePaymentPaise || 0) / 100 }),
+      allocatedBy: String(metadata.allocatedBy), allocatedByName: metadata.allocatedByName, allocatedAt: metadata.allocatedAt,
+      paymentConfirmedAt: metadata.paymentConfirmedAt, paymentConfirmedByName: metadata.paymentConfirmedByName }),
     ...Object.fromEntries(["companySharePaise", "ownerSharePaise", "companyPaidPaise", "ownerPaidPaise", "recoverableFromOwnerPaise", "reimbursableToOwnerPaise"].map(field => [field.replace(/Paise$/, ""), metadata[field] / 100])),
     hasDowntime: metadata.hasDowntime, rentDeductible: metadata.rentDeductible === true, maintenanceStartDate: metadata.maintenanceStartDate, maintenanceEndDate: metadata.maintenanceEndDate,
     maintenanceDays: metadata.maintenanceDays, settlementHandling: metadata.settlementHandling, createdAt: row.createdAt, updatedAt: row.updatedAt,
     createdBy: String(row.requestedBy), updatedBy: String(row.updatedBy || metadata.adjustment.appliedBy || row.requestedBy),
     recordedByName: row.requestedByName, adjustment: metadata.adjustment,
-    ...(row.receipt?.url && { receipt: { url: `/vehicle-owners/${metadata.ownerRecordId}/expenses/${row._id}/receipt` } }) };
+    ...(receipt?.url && { receipt: expenseReceiptDto(receipt, receiptPath) }),
+    ...(metadata.receipt?.url && requestReceipt?.url && { requestReceipt: expenseReceiptDto(requestReceipt, `${receiptPath}?source=request`) }) };
 }
 const allowedFields = new Set(["vehicleId", "ownerVersion", "clientRequestId", "expenseType", "expenseDate", "amount", "borneBy", "paidBy",
   "companyShare", "ownerShare", "companyPaid", "ownerPaid", "hasDowntime", "rentDeductible", "maintenanceStartDate", "maintenanceEndDate", "remarks"]);
@@ -68,8 +85,7 @@ export function normalizeOwnerExpense(body, now = new Date()) {
   return { vehicleId: body.vehicleId.toLowerCase(), ownerVersion: Number(body.ownerVersion), clientRequestId: body.clientRequestId,
     expenseType: body.expenseType, expenseDate: body.expenseDate, totalPaise, borneBy: body.borneBy, paidBy: body.paidBy,
     companySharePaise, ownerSharePaise, companyPaidPaise, ownerPaidPaise,
-    recoverableFromOwnerPaise: Math.max(companyPaidPaise - companySharePaise, 0),
-    reimbursableToOwnerPaise: Math.max(companySharePaise - companyPaidPaise, 0),
+    ...calculateOwnerExpenseObligations({ totalPaise, companySharePaise, ownerSharePaise, companyPaidPaise, ownerPaidPaise }),
     hasDowntime, rentDeductible, maintenanceDays, ...(hasDowntime && { maintenanceStartDate: body.maintenanceStartDate, maintenanceEndDate: body.maintenanceEndDate }),
     remarks: body.remarks.trim() };
 }

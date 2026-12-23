@@ -1,7 +1,7 @@
 import { calculateVehicleOwnerAmounts, vehicleOwnerMonthDays, vehicleOwnerPaise, vehicleOwnerRupees, vehicleOwnerRentBreakdown } from "../utils/vehicleOwnerCalculations.js";
 
-// Owner rent only. Vehicle rate/day, available days and revenue continue through
-// the existing calculator. Price a rational fraction once, in integer paise;
+// Owner rent only. Vehicle rate/day and available-day inputs are preserved.
+// Price a rational fraction once, in integer paise;
 // rounding the displayed daily rate first would lose money in a full month.
 const prorate = (paise, units, divisor) => Number((BigInt(paise) * BigInt(units) + BigInt(Math.floor(divisor / 2))) / BigInt(divisor));
 const uniqueDays = (values, eligible) => [...new Set(values || [])].filter(value => eligible.has(value));

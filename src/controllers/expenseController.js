@@ -16,14 +16,19 @@ import { resolveRequestPermissions } from "../services/permissionResolver.js";
 import { rentalTransactionCapability } from "../services/rentalTransactions.js";
 import { expenseReadScope, expenseOwners, expenseWalletOwners, ownedMoneyMatch, verifiableWallet } from "../services/expenseOwnership.js";
 import { expenseEncryptionAvailable } from "../models/Expense.js";
-import { protectExpenseAttachments, readExpenseAsset } from "../services/expenseAttachments.js";
+import { protectExpenseAttachments, readExpenseAsset, expenseReceiptUpload } from "../services/expenseAttachments.js";
+import { prepareTeamOwnerAllocation, confirmTeamOwnerPayment, teamMaintenanceOwnerPreview } from "../services/teamMaintenanceOwner.service.js";
+import { hasTeamOwnerAllocation, isMaintenanceExpense } from "../utils/teamMaintenanceAllocation.js";
+import { isOwnerCommitUnknown } from "../utils/vehicleOwnerDatabaseErrors.js";
+import { markChanged } from "../realtime/changeFeed.js";
+import { approveExpenseRecord } from "../services/vehicleOwnerExpense.service.js";
 
 const CATEGORY_LABELS = Object.fromEntries(CATEGORY_LIST.map(c => [c.key, c.label]));
 const MAIN_LABELS = Object.fromEntries(MAIN_CATEGORIES.map(c => [c.key, c.label]));
 const SORTS = { newest: { expenseAt: -1, createdAt: -1, _id: -1 }, oldest: { expenseAt: 1, createdAt: 1, _id: 1 }, amountDesc: { amount: -1, _id: -1 }, amountAsc: { amount: 1, _id: 1 }, requestedNewest: { createdAt: -1, _id: -1 } };
 const QUERY_KEYS = new Set(["page", "limit", "search", "status", "mainCategory", "category", "source", "payTo", "fromDate", "toDate", "sort"]);
 const LIST_FIELDS = "_id refNo requestedBy requestedByName category categoryLabel mainCategory mainCategoryLabel subCategory vehicle.id vehicle.number vehicle.name expenseAt amount note permissionFrom.user permissionFrom.name payTo payee.name payee.type source status approvedAmount transferredAmount transferMethod createdAt updatedAt";
-const DETAIL_FIELDS = `${LIST_FIELDS} permissionFromCustom payout.method payout.holderName payout.qrUrl payout.mobile payout.accountLast4 payout.ifsc payout.bankName receipt.url approveNote approvedBy approvedAt rejectReason rejectedBy rejectedAt transferRef transferNote transferredBy transferredAt`;
+const DETAIL_FIELDS = `${LIST_FIELDS} ownerExpense permissionFromCustom payout.method payout.holderName payout.qrUrl payout.mobile payout.accountLast4 payout.ifsc payout.bankName receipt approveNote approvedBy approvedAt rejectReason rejectedBy rejectedAt transferRef transferNote transferredBy transferredAt`;
 const projection = fields => Object.fromEntries(fields.split(" ").map(key => [key, 1]));
 const string = value => typeof value === "string" && value.trim() ? value.trim() : null;
 const id = value => mongoose.isObjectIdOrHexString(value) ? String(value) : null;
@@ -249,6 +254,9 @@ export const getExpenseById = asyncHandler(async (req, res) => {
   if (!finance) maskPayout(data.payout);
   else if (!access.effectivePermissions[PERMISSIONS.teamExpense.transfer]) maskPayout(data.payout);
   protectExpenseAttachments(data, row, { qr: payoutAccess || !tracking && !finance });
+  if (req.expenseTeam && row.status === "requested" && access?.effectivePermissions[PERMISSIONS.teamExpense.approve] && isMaintenanceExpense(row, mainOf(row.category))) {
+    data.maintenanceOwner = await teamMaintenanceOwnerPreview(row, req.user);
+  }
   res.json({ success: true, data: {
     ...data,
     requester: requesterOf(row, new Map(users.map(user => [String(user._id), user]))),
@@ -262,17 +270,18 @@ export const getExpenseById = asyncHandler(async (req, res) => {
 
 export const getExpenseAttachment = asyncHandler(async (req, res) => {
   onlyQuery(req.query, new Set());
-  if (!id(req.params.id) || !["receipt", "qr"].includes(req.params.kind)) throw new ApiError(404, "Attachment not found");
+  if (!id(req.params.id) || !["receipt", "qr", "owner-receipt"].includes(req.params.kind)) throw new ApiError(404, "Attachment not found");
   const access = (await resolveRequestPermissions(req)).effectivePermissions;
   const companyRead = access[PERMISSIONS.teamExpense.view] || access[PERMISSIONS.trackExpenses.view];
   const matches = [];
   if (access[PERMISSIONS.expense.view]) matches.push({ requestedBy: req.user._id });
   if (companyRead) matches.push((await readScope(req.user)).match);
-  const row = await Expense.findOne({ $or: matches, _id: req.params.id }).select("requestedBy receipt payout.qrUrl");
+  const row = await Expense.findOne({ $or: matches, _id: req.params.id }).select("requestedBy receipt ownerExpense.receipt ownerExpense.requestReceipt payout.qrUrl");
   if (!row) throw new ApiError(404, "Attachment not found");
   const own = String(row.requestedBy) === String(req.user._id) && access[PERMISSIONS.expense.view];
   if (req.params.kind === "qr" && !own && !(access[PERMISSIONS.teamExpense.view] && access[PERMISSIONS.teamExpense.transfer])) throw new ApiError(403, "Payout review permission is required");
-  const asset = await readExpenseAsset(row, req.params.kind);
+  const asset = req.params.kind === "owner-receipt" ? await readExpenseAsset({ receipt: row.ownerExpense?.receipt }, "receipt")
+    : req.params.kind === "receipt" ? await readExpenseAsset({ receipt: row.ownerExpense?.requestReceipt || row.receipt }, "receipt") : await readExpenseAsset(row, req.params.kind);
   res.set({ "Content-Type": asset.contentType, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store", "Content-Security-Policy": "default-src 'none'; sandbox", "Referrer-Policy": "no-referrer" });
   res.send(asset.bytes);
 });
@@ -313,6 +322,9 @@ function fieldError(errors, message = "Please fix the highlighted fields", statu
 
 /** Model validation / cast failures → the same field-wise 400 the app expects. */
 function clientError(error) {
+  if (error?.code === 11000 && error.keyPattern?.["ownerExpense.sourceExpenseId"] === 1) {
+    return new ApiError(409, "This expense already has a synchronized owner allocation. Refresh and review the existing expense.");
+  }
   if (error instanceof mongoose.Error.ValidationError) {
     return fieldError(Object.fromEntries(Object.entries(error.errors).map(([key, value]) => [key, value.message])));
   }
@@ -606,7 +618,7 @@ export const createExpense = withUploads(async (req, res) => {
       ifsc: method === "bank" ? ifsc : undefined,
       bankName: method === "bank" ? str(payout.bankName) || undefined : undefined,
     },
-    receipt: receiptFile ? { url: receiptFile.path, publicId: receiptFile.filename } : undefined,
+    receipt: receiptFile ? expenseReceiptUpload(receiptFile) : undefined,
   });
   if (method === "bank") doc.setAccountNumber(accountNumber);
   if (method !== "upi_qr") removeUploadedFiles(req, ["qr"]); // a QR sent with another method is not needed
@@ -812,13 +824,17 @@ async function myFilter(query, userId) {
 
 // Exact totals for every matching record, computed in the database: no row
 // cap, and no rows loaded into memory. One bucket per (payTo, status).
+const pendingServiceFunding = { $cond: [{ $and: [{ $eq: ["$status", "approved"] }, { $eq: ["$ownerExpense.origin", "TEAM_APPROVAL"] },
+  { $gt: ["$ownerExpense.prepaidAmountPaise", 0] }] }, { $divide: ["$ownerExpense.prepaidAmountPaise", 100] }, 0] };
 const totalsGroup = { $group: {
   _id: { payTo: "$payTo", status: "$status" },
   count: { $sum: 1 },
   amount: { $sum: { $ifNull: ["$amount", 0] } },
   approvedAmount: { $sum: { $ifNull: ["$approvedAmount", 0] } },
   transferredAmount: { $sum: { $ifNull: ["$transferredAmount", 0] } },
-  cut: { $sum: { $subtract: [{ $ifNull: ["$amount", 0] }, { $ifNull: ["$approvedAmount", { $ifNull: ["$amount", 0] }] }] } },
+  pendingServiceFunding: { $sum: pendingServiceFunding },
+  cut: { $sum: { $cond: [{ $eq: ["$ownerExpense.origin", "TEAM_APPROVAL"] }, { $max: [0, { $subtract: ["$amount", "$approvedAmount"] }] },
+    { $subtract: [{ $ifNull: ["$amount", 0] }, { $ifNull: ["$approvedAmount", { $ifNull: ["$amount", 0] }] }] }] } },
 } };
 
 /** totalsOf() for grouped buckets: the same numbers as the app summary cards. */
@@ -835,7 +851,10 @@ function totalsOfGroups(groups) {
       add(t.approved, g.approvedAmount, g.count);
       t.cut = round2(t.cut + g.cut);
     }
-    if (status === "approved") add(t.toTransfer, g.approvedAmount, g.count);
+    if (status === "approved") {
+      add(t.toTransfer, g.approvedAmount - (g.pendingServiceFunding || 0), g.count);
+      add(t.transferred, g.pendingServiceFunding || 0, 0);
+    }
     if (status === "transferred") add(t.transferred, g.transferredAmount, g.count);
   }
   return t;
@@ -1040,6 +1059,12 @@ async function teamExpense(req, session) {
   if (!allowTeamSelf() && String(doc.requestedBy) === String(req.user._id)) throw new ApiError(403, "You cannot process your own expense request");
   return doc;
 }
+function requirePendingTeamApproval(doc) {
+  if (doc.status !== "requested") throw new ApiError(409, `Already ${doc.status}. Refresh this request.`);
+  // A repaired/legacy status must not let approval overwrite an allocation
+  // that was already committed with this source expense.
+  if (doc.ownerExpense) throw new ApiError(409, "This expense is already synchronized with owner expenses. Refresh and review the existing allocation.");
+}
 const checkedText = (value, name, maximum = 200) => {
   if (value !== undefined && typeof value !== "string") throw new ApiError(400, `Invalid ${name}`);
   const text = (value || "").trim();
@@ -1114,9 +1139,12 @@ async function teamFilter(query, user) {
   if (minimum !== undefined || maximum !== undefined) clauses.push({ amount: { ...(minimum !== undefined && { $gte: minimum }), ...(maximum !== undefined && { $lte: maximum }) } });
   return { ...base, match: { $and: clauses } };
 }
-const TEAM_LIST_FIELDS = `${LIST_FIELDS} payout.method receipt.url`;
+const TEAM_LIST_FIELDS = `${LIST_FIELDS} payout.method receipt.url ownerExpense.origin ownerExpense.prepaidAmountPaise ownerExpense.servicePaise ownerExpense.paymentState`;
 function teamListRecord(row, users) {
-  return protectExpenseAttachments(listRecord(row, users), row, { qr: false });
+  const record = listRecord(row, users);
+  if (row.ownerExpense?.prepaidAmountPaise > 0) record.maintenanceAllocation = { prepaidAmount: row.ownerExpense.prepaidAmountPaise / 100,
+    pendingServiceAmount: row.ownerExpense.paymentState === "CONFIRMED" ? 0 : row.ownerExpense.servicePaise / 100, paymentState: row.ownerExpense.paymentState };
+  return protectExpenseAttachments(record, row, { qr: false });
 }
 function teamMemberPages(value) {
   if (value === undefined) return {};
@@ -1211,23 +1239,53 @@ export const getTeamExpenses = asyncHandler(async (req, res) => {
   res.json({ success: true, summary, counts, members, summaryScope: "before_search_and_status", countsScope: "search_matching_all_statuses", groupTotalsScope: "before_search_and_status", pagination: { page: base.page, limit: base.limit, total, totalPages: Math.max(1, Math.ceil(total / base.limit)), hasMore: base.page * base.limit < total } });
 });
 
+export const authorizeTeamApprovalUpload = asyncHandler(async (req, _res, next) => {
+  if (req.is("multipart/form-data")) {
+    const doc = await teamExpense(req, null);
+    requirePendingTeamApproval(doc);
+    if (!isMaintenanceExpense(doc, mainOf(doc.category))) throw new ApiError(400, "Approval uploads apply only to Maintenance requests");
+  }
+  next();
+});
 export const approveExpense = asyncHandler(async (req, res) => {
+  let committed = false, ownerCompany;
+  try {
   const note = checkedText(req.body?.note, "note");
+  if (req.files?.qr) throw new ApiError(400, "Only an optional bill / receipt can be uploaded during approval");
+  const allocation = parseJson(req.body?.maintenanceAllocation, "maintenanceAllocation");
+  if (Object.hasOwn(req.body || {}, "maintenanceAllocation") && allocation === undefined) throw fieldError({ maintenanceAllocation: "maintenanceAllocation must be an object" });
   await requireTeamTransactions();
   const data = await teamTransaction(async session => {
     const doc = await teamExpense(req, session);
-    if (doc.status !== "requested") throw new ApiError(409, `Already ${doc.status}. Refresh this request.`);
-    const approvedAmount = req.body?.approvedAmount === undefined || req.body.approvedAmount === "" ? doc.amount : teamAmount(req.body.approvedAmount);
-    if (approvedAmount > doc.amount) throw new ApiError(400, "Cannot approve more than the requested amount");
-    if (approvedAmount < doc.amount && note.length < 3) throw new ApiError(400, "Explain why less than the requested amount is approved");
+    requirePendingTeamApproval(doc);
+    const implicitAmount = req.body?.approvedAmount === undefined || req.body.approvedAmount === "";
+    const approvedInput = implicitAmount ? undefined : req.body.approvedAmount;
+    if (allocation !== undefined && !isMaintenanceExpense(doc, mainOf(doc.category))) throw new ApiError(400, "Owner allocation applies only to Maintenance requests");
+    // Owner/Mix validates the original amount in integer paise. Passing the
+    // rounded legacy approval value could hide extra decimal places.
+    const ownerExpense = await prepareTeamOwnerAllocation({ doc, input: allocation, approvedAmount: approvedInput, actor: req.user, receipt: uploaded(req, "receipt"), session });
+    const approvedAmount = ownerExpense ? ownerExpense.totalPaise / 100 : implicitAmount ? doc.amount : teamAmount(approvedInput);
+    if (!ownerExpense && approvedAmount > doc.amount) throw new ApiError(400, "Cannot approve more than the requested amount");
+    if (!ownerExpense && approvedAmount < doc.amount && note.length < 3) throw new ApiError(400, "Explain why less than the requested amount is approved");
     const prepaid = ["wallet", "cash"].includes(doc.source);
-    const set = { status: prepaid ? "transferred" : "approved", approvedAmount, approveNote: note, approvedBy: financeActor(req), approvedAt: new Date(), ...(prepaid && { transferredAmount: approvedAmount, transferredBy: financeActor(req), transferredAt: new Date(), transferMethod: doc.source === "cash" ? "collected_cash" : "wallet" }) };
-    const result = await Expense.findOneAndUpdate({ _id: doc._id, status: "requested" }, { $set: set }, { session, returnDocument: "after", runValidators: true });
+    const settled = prepaid && !ownerExpense?.prepaidAmountPaise;
+    const set = { status: settled ? "transferred" : "approved", approvedAmount, approveNote: note, approvedBy: financeActor(req), approvedAt: new Date(), ...(settled && { transferredAmount: approvedAmount, transferredBy: financeActor(req), transferredAt: new Date(), transferMethod: doc.source === "cash" ? "collected_cash" : "wallet" }) };
+    const result = await approveExpenseRecord({ expense: doc, approval: set, allocation: ownerExpense, actor: req.user, session });
     if (!result) throw new ApiError(409, "This expense was updated by someone else");
     if (prepaid) await returnTeamPrepaid(req, doc, round2(doc.amount - approvedAmount), note || "Partial approval", session);
+    if (ownerExpense) {
+      ownerCompany = ownerExpense.company;
+      if (settled) await confirmTeamOwnerPayment(result, req.user, session);
+    }
     return teamDecisionClient(result);
   });
+  committed = true; req.files = undefined;
+  if (ownerCompany) markChanged(["vehicleOwners"], ownerCompany);
   res.json({ success: true, data, message: "Expense approved" });
+  } catch (error) {
+    if (!committed && !isOwnerCommitUnknown(error)) removeUploadedFiles(req);
+    throw clientError(error);
+  }
 });
 export const rejectExpense = asyncHandler(async (req, res) => {
   const reason = checkedText(req.body?.reason, "reason");
@@ -1248,15 +1306,22 @@ export const transferExpense = asyncHandler(async (req, res) => {
   const ref = checkedText(req.body?.ref, "reference", 60), note = checkedText(req.body?.note, "note");
   if (!TRANSFER_METHODS.includes(method) || req.body?.confirmed !== true || method !== "cash" && ref.length < 4) throw new ApiError(400, "Choose a method, enter the UPI/UTR reference and confirm that the payment has been made");
   await requireTeamTransactions();
+  let ownerCompany;
   const data = await teamTransaction(async session => {
     const doc = await teamExpense(req, session);
-    if (doc.status !== "approved" || ["wallet", "cash"].includes(doc.source)) throw new ApiError(409, "Only an approved payment request can be marked transferred");
+    const pendingService = hasTeamOwnerAllocation(doc) && doc.ownerExpense.prepaidAmountPaise > 0 && doc.ownerExpense.paymentState === "AWAITING_PAYMENT";
+    if (doc.status !== "approved" || ["wallet", "cash"].includes(doc.source) && !pendingService) throw new ApiError(409, "Only an approved payment request or pending additional service charge can be marked transferred");
     if (!Number.isFinite(doc.approvedAmount) || doc.approvedAmount <= 0) throw new ApiError(409, "The recorded approved amount is unavailable");
     if (doc.payout?.method === "bank" && (!bankPayoutAvailable() || !/^\d{6,32}$/.test(doc.toClient({ revealAccount: true }).payout?.accountNumber || ""))) throw new ApiError(503, "The shared bank-account encryption key must be configured and decrypt this account before recording the payout");
     const result = await Expense.findOneAndUpdate({ _id: doc._id, status: "approved" }, { $set: { status: "transferred", transferredAmount: doc.approvedAmount, transferMethod: method, transferRef: ref, transferNote: note, transferredBy: financeActor(req), transferredAt: new Date() } }, { session, returnDocument: "after", runValidators: true });
     if (!result) throw new ApiError(409, "This expense was updated by someone else");
+    if (hasTeamOwnerAllocation(result)) {
+      await confirmTeamOwnerPayment(result, req.user, session);
+      ownerCompany = result.ownerExpense.company;
+    }
     return teamDecisionClient(result);
   });
+  if (ownerCompany) markChanged(["vehicleOwners"], ownerCompany);
   res.json({ success: true, data, message: "Transfer recorded" });
 });
 

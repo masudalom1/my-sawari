@@ -63,7 +63,7 @@ test("Vehicles Owner APIs use existing authentication, permissions and financial
     await grant(adminApi, "OPERATIONS", { [permissions.view]: true, [permissions.create]: true, [permissions.edit]: true });
     await grant(adminApi, "BOOKING_EXECUTIVE", { [permissions.viewBank]: true, [permissions.editBank]: true });
     await grant(client(ctx.base, foreignAdmin.token), "FINANCE_EXECUTIVE", allPermissions);
-    const roleList = await get("/auth/roles/permissions", adminApi);
+  const roleList = await get("/auth/roles/permissions", adminApi);
     const policy = roleList.data.roles.find(role => role.role === "FINANCE_EXECUTIVE");
     for (const key of Object.values(permissions)) assert.equal(policy.permissions[key], true);
     assert.equal((await api("GET", "/vehicles/all")).status, 403, "no unrelated dashboard permission is granted");
@@ -99,7 +99,7 @@ test("Vehicles Owner APIs use existing authentication, permissions and financial
     assert.equal(paid.vehicleName, "White Alto 800"); assert.equal(paid.registrationNumber, vehicles[0].vehicleNumber);
     assert.equal(paid.vehicle.vehicleName, original.vehicleName); assert.equal(paid.vehicleId, String(vehicles[0]._id));
     assert.equal(paid.rate, 12000); assert.equal(paid.carRent, 11000); assert.equal(paid.payable, 7950); assert.equal(paid.balance, 0);
-    assert.equal(paid.expensePlusPaid, 11000); assert.equal(paid.maxRevenue, 30000); assert.equal(paid.paymentStatus, "PAID");
+    assert.equal(paid.expensePlusPaid, 11000); assert.equal(Object.hasOwn(paid, "maxRevenue"), false); assert.equal(paid.paymentStatus, "PAID");
     assert.equal(paid.accountNumber, "••••7890"); assert.equal(paid.createdBy, finance.user.id); assert.equal(paid.updatedBy, finance.user.id); assert.equal(paid.version, 0);
     const stored = await VehicleOwner.collection.findOne({ _id: new mongoose.Types.ObjectId(paid._id) });
     assert.ok(stored.accountNumberEnc); assert.equal(stored.accountNumber, undefined); assert.equal(stored.company.toString(), admin.user.id);
@@ -259,7 +259,7 @@ test("Vehicles Owner APIs use existing authentication, permissions and financial
       ownerName: "Updated Owner", ownerContactNumber: "+919876543210", alternateContactNumber: "9876543211", ownerAddress: "Guwahati",
       carRent: 100, extraPaidLastMonth: 90, newExpenseMade: 40, actualAmountPaid: 0, remarks: "Manual adjustment", applicableDays: 15, availableDays: 10 });
     assert.equal(linked.status, 200, JSON.stringify(linked.json)); assert.equal(linked.json.data.category, "bike");
-    assert.equal(linked.json.data.ratePerDay, 300); assert.equal(linked.json.data.maxRevenue, 4500); assert.equal(linked.json.data.availableCarRevenue, 3000);
+    assert.equal(linked.json.data.ratePerDay, 300); assert.equal(Object.hasOwn(linked.json.data, "maxRevenue"), false); assert.equal(Object.hasOwn(linked.json.data, "availableCarRevenue"), false);
     assert.equal(linked.json.data.excessDeductionCredit, 30); assert.equal(linked.json.data.extraPaymentMade, 30, "signed net rent preserves the authorized overpayment formula");
     const nextMonth = await create(vehicles[1], { month: 3 });
     assert.equal(nextMonth.extraPaidLastMonth, 0, "no automatic previous-month carry");
@@ -290,5 +290,18 @@ test("Vehicles Owner APIs use existing authentication, permissions and financial
     const after = await Promise.all(unchangedFinanceCollections.map(name => ctx.mongoose.connection.db.collection(name).countDocuments()));
     assert.deepEqual(after, beforeFinance);
     const response = await api("GET", "/vehicle-owners"); assert.equal(response.headers.get("cache-control"), "private, no-store");
+  });
+  await t.test("legacy revenue inputs are discarded and never returned or persisted on create/edit", async () => {
+    const obsolete = { maxRevenue: "invalid old value", availableCarRevenue: 999, maximumRevenue: 888, availableRevenue: 777, max_revenue: 666, available_car_revenue: 555 };
+    const result = await adminApi("POST", "/vehicle-owners", body(vehicles[0], { month: 1, year: 2030, rate: 1000, carRent: 1000, ...obsolete }));
+    assert.equal(result.status, 201, JSON.stringify(result.json));
+    assert.equal(result.json.data.ratePerDay, 1000);
+    const edited = await adminApi("PATCH", `/vehicle-owners/${result.json.data._id}`, { version: result.json.data.version, remarks: "Legacy client", ...obsolete });
+    assert.equal(edited.status, 200, JSON.stringify(edited.json));
+    const raw = await VehicleOwner.collection.findOne({ _id: new mongoose.Types.ObjectId(result.json.data._id) });
+    for (const key of Object.keys(obsolete)) {
+      assert.equal(Object.hasOwn(result.json.data, key), false, key); assert.equal(Object.hasOwn(edited.json.data, key), false, key); assert.equal(Object.hasOwn(raw, key), false, key);
+    }
+    assert.equal(raw.ratePerDay, 1000); assert.equal(raw.carRent, 1000); assert.equal(raw.actualAmountPaid, 0);
   });
 });

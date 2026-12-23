@@ -9,6 +9,7 @@ import { assertVehicleOwnerUniqueIndex } from "../config/vehicleOwnerIndexes.js"
 import { markChanged } from "../realtime/changeFeed.js";
 import { calculateOwnerRentSettlement } from "./vehicleOwnerRentCalculation.service.js";
 import { ownerMaintenanceRange } from "../utils/vehicleOwnerMaintenance.js";
+import { applyPendingTeamExpensesForSettlement } from "./vehicleOwnerExpenseAdjustment.service.js";
 
 // Monotonic month keys, including a sentinel immediately after December 9999.
 export const ownerRentPeriod = (month, year) => year * 12 + month - 1;
@@ -176,6 +177,7 @@ async function generateNext(vehicleId, throughPeriod) {
       }
     }
     const exists = await VehicleOwner.exists({ vehicleId: vehicle._id, ...period }).session(session);
+    let appliedTeamExpenses = 0;
     if (!exists) {
       const record = new VehicleOwner({ vehicleId: vehicle._id, ...period,
         ...Object.fromEntries(profileFields.map(field => [field, source[field]])),
@@ -187,8 +189,9 @@ async function generateNext(vehicleId, throughPeriod) {
       });
       await refreshOwnerRentTerms(record, vehicle, schedule.updatedBy, { session, automatic: true, onboardingDate: startDate });
       await record.save({ session });
+      appliedTeamExpenses = await applyPendingTeamExpensesForSettlement(record, session);
     }
-    outcome = { created: !exists, company: vehicle.company, nextPeriod: schedule.nextPeriod + 1 };
+    outcome = { created: !exists, company: vehicle.company, nextPeriod: schedule.nextPeriod + 1, appliedTeamExpenses };
   });
   // A manual creator may win the unique vehicle-period race. Retry the whole
   // transaction so the existing row is preserved and only the cursor advances.
@@ -224,7 +227,7 @@ export async function generateMonthlyOwnerRent({ now = new Date(), scope = {}, v
       if (outcome) {
         result.processed += 1;
         result[outcome.created ? "created" : "preserved"] += 1;
-        if (outcome.created) markChanged(["vehicleOwners"], outcome.company);
+        if (outcome.created) markChanged(["vehicleOwners", ...(outcome.appliedTeamExpenses ? ["expenses"] : [])], outcome.company);
         if (outcome.nextPeriod <= throughPeriod) queue.push({ _id: candidate._id, nextPeriod: outcome.nextPeriod });
       }
     } catch {
@@ -253,15 +256,17 @@ export async function reconcileCurrentOwnerRent({ now = new Date(), scope = {}, 
   await assertVehicleOwnerUniqueIndex(VehicleOwner.db.db);
   for (const row of queue.slice(0, maxRecords)) {
     try {
-      let company;
+      let company, appliedTeamExpenses = 0;
       await VehicleOwner.db.transaction(async session => {
         const record = await VehicleOwner.findOne({ ...filter, _id: row._id }).session(session);
         if (!record) return;
         const vehicle = await Vehicle.findOne({ _id: record.vehicleId, isDeleted: { $ne: true } }).select("createdAt company").session(session);
         if (!vehicle || !await refreshOwnerRentTerms(record, vehicle, record.updatedBy || record.createdBy, { session, now, automatic: true })) return;
-        await record.save({ session }); company = record.company;
+        await record.save({ session });
+        appliedTeamExpenses = await applyPendingTeamExpensesForSettlement(record, session, now);
+        company = record.company;
       });
-      if (company) { result.recalculated++; markChanged(["vehicleOwners"], company); }
+      if (company) { result.recalculated++; markChanged(["vehicleOwners", ...(appliedTeamExpenses ? ["expenses"] : [])], company); }
     } catch { result.failed++; console.error("[owner-rent] Current settlement refresh failed", String(row._id)); }
   }
   return result;

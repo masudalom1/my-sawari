@@ -103,7 +103,7 @@ test("rent integration allocates downtime, applies only approved costs, and pres
     assert.equal(mar.eligibleRentDays, 31); assert.equal(mar.maintenanceDays, 4); assert.equal(mar.deductibleMaintenanceDays, 3);
     assert.equal(mar.finalPayableRentDays, 28); assert.equal(march.payable, 90.33); assert.equal(mar.maintenanceDayDeduction, 9.68);
     assert.equal(march.balance, 90.33); assert.equal(march.paymentStatus, "UNPAID");
-    assert.equal(march.maxRevenue, 999 * 31); assert.equal(march.availableCarRevenue, 999 * 31);
+    assert.equal(march.maxRevenue, undefined); assert.equal(march.availableCarRevenue, undefined); assert.equal(march.ratePerDay, 999);
     assert.equal(february.actualAmountPaid, 0); assert.equal(march.actualAmountPaid, 0);
     assert.equal(String(march.ownerProfileId), source._id); assert.equal(march.ownerName, source.ownerName);
     // Later information must not reprice an already closed month.

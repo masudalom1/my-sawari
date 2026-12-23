@@ -7,7 +7,7 @@ const row = values => ({ month: 11, year: 2026, ...values });
 test("sheet examples, separate rates, and manually entered prior payments", () => {
   const paid = calculate(row({ rate: 15000, carRent: 11000, newExpenseMade: 3050, actualAmountPaid: 7950, ratePerDay: 1000 }));
   assert.equal(paid.payable, 7950); assert.equal(paid.balance, 0); assert.equal(paid.extraPaymentMade, 0);
-  assert.equal(paid.expensePlusPaid, 11000); assert.equal(paid.maxRevenue, 30000); assert.equal(paid.paymentStatus, "PAID");
+  assert.equal(paid.expensePlusPaid, 11000); assert.equal(paid.maxRevenue, undefined); assert.equal(paid.paymentStatus, "PAID");
   const unpaid = calculate(row({ carRent: 13000, extraPaidLastMonth: 50 }));
   assert.equal(unpaid.payable, 12950); assert.equal(unpaid.balance, 12950); assert.equal(unpaid.paymentStatus, "UNPAID");
   assert.equal(calculate(row({ carRent: 13000 })).payable, 13000, "there is no previous-month lookup or carry");
@@ -34,13 +34,13 @@ test("calendar defaults include leap years and partial-month revenue never prora
   assert.equal(vehicleOwnerMonthDays(2, 2000), 29); assert.equal(vehicleOwnerMonthDays(2, 4), 29);
   assert.equal(calculate({ month: 2, year: 2024 }).applicableDays, 29);
   const partial = calculate(row({ carRent: 11000, ratePerDay: 1100, applicableDays: 15, availableDays: 10 }));
-  assert.equal(partial.maxRevenue, 16500); assert.equal(partial.availableCarRevenue, 11000); assert.equal(partial.payable, 11000);
+  assert.equal(partial.maxRevenue, undefined); assert.equal(partial.availableCarRevenue, undefined); assert.equal(partial.payable, 11000);
   assert.equal(calculate(row({ applicableDays: 0 })).availableDays, 0);
 });
 
 test("paise arithmetic avoids binary rounding in sums and products", () => {
   const result = calculate(row({ carRent: "0.30", newExpenseMade: "0.10", actualAmountPaid: "0.20", ratePerDay: "0.10", availableDays: 3 }));
-  assert.equal(result.payable, 0.2); assert.equal(result.expensePlusPaid, 0.3); assert.equal(result.availableCarRevenue, 0.3);
+  assert.equal(result.payable, 0.2); assert.equal(result.expensePlusPaid, 0.3); assert.equal(result.availableCarRevenue, undefined);
   assert.equal(result.balance, 0); assert.equal(result.paymentStatus, "PAID");
   assert.equal(vehicleOwnerPaise("001.20"), 120);
 });
@@ -54,6 +54,6 @@ test("invalid money, periods, days and unsafe calculated amounts are rejected", 
   for (const values of [{ month: 0 }, { month: 13 }, { month: 1.5 }, { year: 0 }, { year: 10000 },
     { applicableDays: 31 }, { applicableDays: -1 }, { applicableDays: null }, { availableDays: 31 },
     { availableDays: 1.5 }, { applicableDays: 5, availableDays: 6 }]) assert.throws(() => calculate(row(values)));
-  assert.throws(() => calculate(row({ ratePerDay: 10_000_000_000_000 })), /safe INR precision/);
+  assert.doesNotThrow(() => calculate(row({ ratePerDay: 10_000_000_000_000 })));
   assert.throws(() => calculate(row({ carRent: 10_000_000_000_000.01 })), /safe INR precision/);
 });

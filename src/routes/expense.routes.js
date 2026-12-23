@@ -7,7 +7,7 @@ import { trackWriteRequests } from "../realtime/changeFeed.js";
 import {
   getExpenses, getExpenseById, getExpenseAttachment, getMeta, getExpenseSummary,
   getMyExpenses, getMyLastPayout, createExpense, createExpenseCategory, getMyWallet, getMyWalletTransactions, getExpenseVehicles,
-  getTeamExpenseMeta, getTeamExpenses, getTeamWallets, getUserWalletTransactions, getTeamWalletOperation, approveExpense, rejectExpense, transferExpense, topUpWallet, deductWallet,
+  getTeamExpenseMeta, getTeamExpenses, getTeamWallets, getUserWalletTransactions, getTeamWalletOperation, approveExpense, authorizeTeamApprovalUpload, rejectExpense, transferExpense, topUpWallet, deductWallet,
 } from "../controllers/expenseController.js";
 
 import { READ_POLICIES } from "../realtime/readPolicies.js";
@@ -37,7 +37,7 @@ router.get("/wallet/users/:userId/transactions", team, getUserWalletTransactions
 router.get("/wallet/operations/:operationId", team, teamAction("manageWallet"), getTeamWalletOperation);
 router.post("/wallet/topup", team, teamAction("manageWallet"), trackWriteRequests, topUpWallet);
 router.post("/wallet/deduct", team, teamAction("manageWallet"), trackWriteRequests, deductWallet);
-router.patch("/:id/approve", team, teamAction("approve"), trackWriteRequests, approveExpense);
+router.patch("/:id/approve", team, teamAction("approve"), authorizeTeamApprovalUpload, trackWriteRequests, expenseUpload, approveExpense);
 router.patch("/:id/reject", team, teamAction("reject"), trackWriteRequests, rejectExpense);
 router.patch("/:id/transfer", team, teamAction("transfer"), trackWriteRequests, transferExpense);
 

@@ -12,11 +12,13 @@ import { countOwnerMaintenanceDays, ownerMaintenanceRange } from "../utils/vehic
 import { enrichOwnerMaintenanceHistory, ownerMaintenanceDto, ownerHistoryOnboardingDate } from "./vehicleOwnerMaintenanceHistory.service.js";
 import { parseOwnerHistoryFilters, ownerPaymentHistoryMatch } from "../utils/vehicleOwnerHistoryFilters.js";
 import { ownerAgreementDto } from "./vehicleOwnerAgreement.service.js";
+import { ownerExpenseReadMatch, ownerExpenseAmountExpression } from "../utils/teamMaintenanceAllocation.js";
 
 export const OWNER_HISTORY_TABS = ["monthly-rents", "maintenance", "payments", "expenses"];
 const limit = 20, maxTimeMS = 15000;
 const paise = field => ({ $toDecimal: { $round: [{ $multiply: [{ $ifNull: [`$${field}`, 0] }, 100] }, 0] } });
 const sumMoney = field => ({ $sum: paise(field) });
+const expensePaise = prefix => ({ $toDecimal: { $round: [{ $multiply: [ownerExpenseAmountExpression(prefix), 100] }, 0] } });
 const money = value => vehicleOwnerRupees(Number(value?.toString() || 0));
 const expenseScope = scope => scope.records.company ? { "ownerExpense.company": scope.records.company } : {};
 const inDates = (from, to) => ({ ...(from && { $gte: from }), $lte: to });
@@ -26,11 +28,11 @@ const pageStages = (page, size = limit) => [{ $skip: (page - 1) * size }, { $lim
 // These records provide context; saved rent terms remain the calculation basis.
 async function readMaintenanceHistory({ maintenanceFilter, expenseFilter, vehicleId, from, to, page, owner, scope, onboardingDate = from, pageSize = limit, exporting = false, now = new Date() }) {
   const result = await Maintenance.aggregate([{ $match: maintenanceFilter }, { $project: { item: "$$ROOT", source: { $literal: "maintenance" }, sortAt: "$startDate" } },
-    { $unionWith: { coll: Expense.collection.name, pipeline: [{ $match: expenseFilter }, { $project: { item: "$$ROOT", source: { $literal: "expense" },
+    { $unionWith: { coll: Expense.collection.name, pipeline: [{ $match: ownerExpenseReadMatch(expenseFilter) }, { $project: { item: "$$ROOT", source: { $literal: "expense" },
       sortAt: { $cond: ["$ownerExpense.hasDowntime", { $dateFromString: { dateString: "$ownerExpense.maintenanceStartDate", timezone: "Asia/Kolkata", onError: null, onNull: null } }, "$expenseAt"] } } }] } },
     { $facet: { rows: [{ $sort: { sortAt: -1, _id: -1, source: 1 } }, ...pageStages(page, pageSize)], count: [{ $group: { _id: null, total: { $sum: 1 },
       operationalJobCost: { $sum: { $cond: [{ $eq: ["$source", "maintenance"] }, paise("item.costs.totalCost"), 0] } },
-      expenseAmount: { $sum: { $cond: [{ $eq: ["$source", "expense"] }, paise("item.amount"), 0] } } } }] } }]).option({ maxTimeMS });
+      expenseAmount: { $sum: { $cond: [{ $eq: ["$source", "expense"] }, expensePaise("item."), 0] } } } }] } }]).option({ maxTimeMS });
   let rows = (result[0]?.rows || []).map(row => ownerMaintenanceDto(row, vehicleId, from, to, owner._id));
   if (exporting && result[0]?.count[0]?.total > pageSize) throw new ApiError(413, "Too many history records. Narrow the reporting period and export again.");
   rows = await enrichOwnerMaintenanceHistory(rows, { owner, scope, onboardingDate, now, ...(exporting && { allocationSize: 1200, allocationLimit: 1200 }) });
@@ -116,8 +118,8 @@ export async function readVehicleOwnerHistory({ owner, scope, tab, page = 1, now
       openingPaid: { $sum: { $cond: [{ $gt: [{ $size: { $ifNull: ["$ownerPaymentHistory", []] } }, 0] },
         { $toDecimal: { $arrayElemAt: ["$ownerPaymentHistory.totalPaidBeforePaise", 0] } }, paise("actualAmountPaid")] } } } }]).option({ maxTimeMS }),
     Expense.aggregate([{ $match: costFilter }, { $group: { _id: null, count: { $sum: 1 },
-      total: sumMoney("amount"), recovery: { $sum: "$ownerExpense.recoverableFromOwnerPaise" }, reimbursement: { $sum: "$ownerExpense.reimbursableToOwnerPaise" },
-      maintenance: { $sum: { $cond: [{ $eq: ["$ownerExpense.expenseType", "maintenance"] }, paise("amount"), 0] } },
+      total: { $sum: expensePaise("") }, recovery: { $sum: "$ownerExpense.recoverableFromOwnerPaise" }, reimbursement: { $sum: "$ownerExpense.reimbursableToOwnerPaise" },
+      maintenance: { $sum: { $cond: [{ $eq: ["$ownerExpense.expenseType", "maintenance"] }, expensePaise(""), 0] } },
       companyShare: { $sum: { $toDecimal: "$ownerExpense.companySharePaise" } }, ownerShare: { $sum: { $toDecimal: "$ownerExpense.ownerSharePaise" } } } }]).option({ maxTimeMS }),
     Maintenance.find(maintenanceFilter).select("startDate endDate status ownerRentDeductible").lean().maxTimeMS(maxTimeMS),
     Expense.find(downtimeFilter).select("ownerExpense.hasDowntime ownerExpense.maintenanceStartDate ownerExpense.maintenanceEndDate ownerExpense.rentDeductible").lean().maxTimeMS(maxTimeMS),
