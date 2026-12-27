@@ -3,6 +3,13 @@
   "version": "1.0.0",
   "main": "src/server.js",
   "scripts": {
+    "lead:model:plan": "node scripts/migrate-lead-contract.mjs",
+    "lead:model:check": "node scripts/migrate-lead-contract.mjs --check",
+    "lead:model:apply": "node scripts/migrate-lead-contract.mjs --apply",
+    "lead:indexes:plan": "node scripts/migrate-lead-indexes.mjs",
+    "lead:indexes:apply": "node scripts/migrate-lead-indexes.mjs --apply",
+    "lead:events:plan": "node scripts/migrate-lead-event-indexes.mjs",
+    "lead:events:apply": "node scripts/migrate-lead-event-indexes.mjs --apply",
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
     "verify:rental-transactions": "node scripts/verify-rental-transactions.mjs",

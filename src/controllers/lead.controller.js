@@ -13,7 +13,10 @@ import { isBlockedByVehicleDeactivation, vehicleDeactivatedResponse } from "../.
 import { assertBookableUntil, withVehicleAvailabilityLock } from "../services/vehicleAvailability.js";
 import { prepareBookingFareEdit, applyBookingFareEdit } from "../services/bookingFareEdit.js";
 import Lead from "../models/lead.model.js";
+import { LEAD_SALES_ROLE, CLOSED_LEAD_STATUSES } from "../../shared/leadManagement.mjs";
 import LeadHistory from "../models/leadHistory.model.js";
+import { fleetReadScope } from "../services/fleetReadScope.js";
+import { leadManagementScope, indiaLeadDay } from "../services/leadManagement.service.js";
 import Booking from "../models/booking.model.js";
 import Customer from "../models/customer.model.js";
 import Vehicle from "../models/vehicle.model.js";
@@ -26,7 +29,7 @@ import { sendBookingCreatedMessage } from "../services/wati.service.js";
 import { resolveRequestPermissions } from "../services/permissionResolver.js";
 import { PERMISSIONS } from "../config/rbacPermissions.js";
 import CustomerActivity from "../models/customerActivity.model.js";
-import { normalizeMobileNumber } from "../services/membershipLookup.js";
+import { normalizeMobileNumber, findCustomerByMobile } from "../services/membershipLookup.js";
 import { getCurrentRefundableBalance } from "../services/refundBalance.js";
 
 const dashboardCache = new Map();
@@ -438,13 +441,13 @@ export const createLead = async (req, res) => {
       fromDate: fromDate || null,
       toDate: toDate || null,
 
-      residents: Number(residents) || 1,
+      residentCount: Number(residents) || null,
 
-      whatsappSent: whatsappSent || false,
+      whatsappSent: whatsappSent ?? null,
 
       priority: priority || "medium",
 
-      leadOwner: req.user._id,
+      leadOwner: req.user.role === LEAD_SALES_ROLE ? req.user._id : null,
 
       missedCalls: Number(missedCalls) || 0,
 
@@ -469,7 +472,7 @@ export const createLead = async (req, res) => {
       longBookingLead: longBookingLead || false,
 
       strategyForClosing,
-      strategyPreparedBy: strategyPreparedBy || "",
+      strategyPreparedBy: strategyPreparedBy || null,
 
       quotationSent: quotationSent || false,
       quotationAmount: Number(quotationAmount) || 0,
@@ -483,6 +486,7 @@ export const createLead = async (req, res) => {
 
       company: companyId,
       createdBy: req.user._id,
+      updatedBy: req.user._id,
     });
     // =============================
     // Detailed Discussion Handling
@@ -562,7 +566,7 @@ export const createLead = async (req, res) => {
       data: lead,
     });
   } catch (error) {
-    console.error("Create Lead Error:", error);
+    console.error("Create Lead failed.");
 
     return res.status(500).json({
       success: false,
@@ -583,7 +587,7 @@ export const getLeadDashboardStats = async (req, res) => {
     const dayAfterTomorrow = new Date(today);
     dayAfterTomorrow.setDate(today.getDate() + 2);
 
-    const baseQuery = { isDeleted: false };
+    const baseQuery = { ...(await fleetReadScope(req.user, "Leads")).records, isDeleted: false };
 
     const [
       totalLeads,
@@ -635,7 +639,7 @@ export const getLeadDashboardStats = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("Dashboard Stats Error:", error);
+    console.error("Lead Dashboard Stats failed.");
 
     return res.status(500).json({
       success: false,
@@ -679,6 +683,7 @@ export const getLeads = async (req, res) => {
     limit = parseInt(limit);
 
     const query = {
+      ...(await fleetReadScope(req.user, "Leads")).records,
       isDeleted: false,
     };
 
@@ -881,7 +886,7 @@ export const getLeads = async (req, res) => {
       data: leads,
     });
   } catch (error) {
-    console.error("Get Leads Error:", error);
+    console.error("Get Leads failed.");
 
     return res.status(500).json({
       success: false,
@@ -905,6 +910,7 @@ export const checkLeadByMobile = async (req, res) => {
 
     const lead = await Lead.findOne({
       mobileNumber: mobile.trim(),
+      ...(await fleetReadScope(req.user, "Leads")).records,
       isDeleted: false,
     })
       .select(
@@ -925,7 +931,7 @@ export const checkLeadByMobile = async (req, res) => {
       lead,
     });
   } catch (error) {
-    console.error("Check Lead Error:", error);
+    console.error("Check Lead failed.");
 
     return res.status(500).json({
       success: false,
@@ -963,6 +969,7 @@ export const getLead = async (req, res) => {
     limit = parseInt(limit);
 
     const query = {
+      ...(await fleetReadScope(req.user, "Leads")).records,
       isDeleted: false,
     };
 
@@ -1135,7 +1142,7 @@ export const getLead = async (req, res) => {
       data: leads,
     });
   } catch (error) {
-    console.error("Get Leads Error:", error);
+    console.error("Get Leads failed.");
 
     return res.status(500).json({
       success: false,
@@ -1158,6 +1165,7 @@ export const getLeadById = async (req, res) => {
 
     const lead = await Lead.findOne({
       _id: id,
+      ...(await fleetReadScope(req.user, "Leads")).records,
       isDeleted: false,
     })
       .populate("leadOwner", "fullName email mobileNumber profileImage")
@@ -1180,7 +1188,7 @@ export const getLeadById = async (req, res) => {
       data: lead,
     });
   } catch (error) {
-    console.error("Get Lead Error:", error);
+    console.error("Get Lead failed.");
 
     return res.status(500).json({
       success: false,
@@ -1201,7 +1209,7 @@ export const updateLead = async (req, res) => {
       });
     }
 
-    const lead = await Lead.findById(id);
+    const lead = await Lead.findOne({ _id: id, ...(await fleetReadScope(req.user, "Leads")).records });
 
     if (!lead || lead.isDeleted) {
       return res.status(404).json({
@@ -1210,6 +1218,10 @@ export const updateLead = async (req, res) => {
       });
     }
 
+    if (typeof req.body.residents === "number") {
+      req.body = { ...req.body, residentCount: req.body.residents };
+      delete req.body.residents;
+    }
     const allowedFields = [
       "customerName",
       "mobileNumber",
@@ -1218,6 +1230,7 @@ export const updateLead = async (req, res) => {
       "fromDate",
       "toDate",
       "residents",
+      "residentCount",
       "cabService",
       "priority",
       "status",
@@ -1241,6 +1254,10 @@ export const updateLead = async (req, res) => {
       "utmSource",
       "utmMedium",
     ];
+
+    if (lead.externalLeadId && req.body.source !== undefined && req.body.source !== lead.source) {
+      return res.status(400).json({ success: false, message: "The source of an ingested lead cannot be changed." });
+    }
 
     const historyLogs = [];
 
@@ -1309,6 +1326,8 @@ export const updateLead = async (req, res) => {
       });
     }
 
+    lead.updatedBy = req.user._id;
+    lead.increment();
     await lead.save();
 
     if (historyLogs.length) {
@@ -1327,7 +1346,7 @@ export const updateLead = async (req, res) => {
       data: updatedLead,
     });
   } catch (error) {
-    console.error("Update Lead Error:", error);
+    console.error("Update Lead failed.");
 
     return res.status(500).json({
       success: false,
@@ -1348,6 +1367,10 @@ export const getLeadHistory = async (req, res) => {
       });
     }
 
+    const scope = (await fleetReadScope(req.user, "Leads")).records;
+    if (!await Lead.exists({ _id: id, ...scope, isDeleted: false })) {
+      return res.status(404).json({ success: false, message: "Lead not found." });
+    }
     const history = await LeadHistory.find({
       lead: id,
     })
@@ -1359,7 +1382,7 @@ export const getLeadHistory = async (req, res) => {
       data: history,
     });
   } catch (error) {
-    console.error(error);
+    console.error("Get Lead History failed.");
 
     return res.status(500).json({
       success: false,
@@ -2347,9 +2370,7 @@ export const getBookingsDashboards = async (req, res) => {
       pagination: { page: pageNum, limit: limitNum, total, hasMore },
     });
   } catch (error) {
-    console.error("===== BOOKING DASHBOARD ERROR =====");
-    console.error(error);
-    console.error(error.stack);
+    console.error("Booking Dashboard failed.");
 
     return res.status(500).json({
       success: false,
@@ -2637,9 +2658,7 @@ export const getBookingsDashboard = async (req, res) => {
       pagination: { page: pageNum, limit: limitNum, total, hasMore },
     });
   } catch (error) {
-    console.error("===== BOOKING DASHBOARD ERROR =====");
-    console.error(error);
-    console.error(error.stack);
+    console.error("Booking Dashboard failed.");
 
     return res.status(500).json({
       success: false,
@@ -2847,7 +2866,10 @@ export const createLeadBooking = async (req, res, next) => {
         bookingSource: "dashboard",
 
         customerName: customerName?.trim() || lead.customerName,
-        mobileNumber: mobileNumber?.trim() || lead.mobileNumber,
+        // Keep the existing Indian booking snapshot contract at this boundary;
+        // Lead storage stays E.164, and foreign numbers retain their country code.
+        mobileNumber: mobileNumber?.trim() || (/^\+91\d{10}$/.test(lead.mobileNumber)
+          ? normalizeMobileNumber(lead.mobileNumber) : lead.mobileNumber),
         alternateMobileNumber: alternateMobileNumber?.trim() || "",
         occupation: occupation?.trim() || "",
 
@@ -2863,7 +2885,7 @@ export const createLeadBooking = async (req, res, next) => {
         pickupTime: pickupTime || "09:00 AM",
         dropTime: dropTime || "06:00 PM",
 
-        residents: Number(residents) || lead.residents || 1,
+        residents: Number(residents) || lead.residentCount || (typeof lead.residents === "number" ? lead.residents : 1),
         vehicleId,
         vehicleName: vehicleName || vehicle.vehicleName,
         vehicleNumber: vehicle.vehicleNumber,
@@ -2950,10 +2972,7 @@ export const createLeadBooking = async (req, res, next) => {
         });
       } catch (paymentHistoryError) {
         // Do NOT break booking creation if payment history fails.
-        console.error(
-          "Payment History Creation Error:",
-          paymentHistoryError?.message || paymentHistoryError,
-        );
+        console.error("Booking Payment History Creation failed.");
       }
     }
 
@@ -2989,14 +3008,14 @@ export const createLeadBooking = async (req, res, next) => {
       data: booking,
     });
   } catch (err) {
-    console.error("Create Booking Error:", err);
+    console.error("Create Lead Booking failed.");
     next(err);
   }
 };
 
 export const getLeadBookingDetails = async (req, res, next) => {
   try {
-    const lead = await Lead.findById(req.params.id)
+    const lead = await Lead.findOne({ _id: req.params.id, ...(await fleetReadScope(req.user, "Leads")).records })
       .populate("leadOwner", "name email")
       .populate("createdBy", "name");
 
@@ -3111,7 +3130,7 @@ export const getLeadBookingDetails = async (req, res, next) => {
 
             totalDays: lead.totalDays,
 
-            residents: lead.residents,
+            residents: lead.residentCount || (typeof lead.residents === "number" ? lead.residents : 1),
 
             status: "confirmed",
 
@@ -3127,14 +3146,14 @@ export const getLeadBookingDetails = async (req, res, next) => {
       data: response,
     });
   } catch (error) {
-    console.error("Get Lead Booking Details Error:", error);
+    console.error("Get Lead Booking Details failed.");
     next(error);
   }
 };
 
 export const getLeadBookings = async (req, res, next) => {
   try {
-    const lead = await Lead.findById(req.params.id);
+    const lead = await Lead.findOne({ _id: req.params.id, ...(await fleetReadScope(req.user, "Leads")).records });
 
     if (!lead || lead.isDeleted) {
       return res.status(404).json({
@@ -3745,13 +3764,22 @@ export const createBookings = async (req, res, next) => {
     // FIND EXISTING LEAD
     // ============================================================
 
-    let lead = await Lead.findOne({
+    // Phone numbers identify customers, not unique rental enquiries. Reuse
+    // only an unambiguous open enquiry; preserve closed/independent records.
+    const enquiryScope = await leadManagementScope(req.user);
+    const rentalFromDay = indiaLeadDay(finalFromDate), rentalToDay = indiaLeadDay(finalToDate);
+    const candidates = await Lead.find({
+      ...enquiryScope,
       mobileNumber: mobileNumber.trim(),
-
-      company: companyId,
-
-      isDeleted: false,
-    }).session(session);
+      status: { $nin: CLOSED_LEAD_STATUSES },
+      isBookingCreated: { $ne: true },
+      bookingId: null,
+      $and: [...(enquiryScope.$and || []),
+        { $or: [{ fromDate: null }, { fromDate: { $gte: rentalFromDay.start, $lt: rentalFromDay.end } }] },
+        { $or: [{ toDate: null }, { toDate: { $gte: rentalToDay.start, $lt: rentalToDay.end } }] },
+      ],
+    }).limit(2).session(session);
+    let lead = candidates.length === 1 ? candidates[0] : null;
 
     // ============================================================
     // CREATE LEAD IF NOT EXISTS
@@ -3778,7 +3806,7 @@ export const createBookings = async (req, res, next) => {
 
             totalDays: finalTotalDays,
 
-            residents: Number(residents) || 1,
+            residentCount: Number(residents) || null,
 
             source: "other",
 
@@ -3824,6 +3852,14 @@ export const createBookings = async (req, res, next) => {
       );
 
       lead = newLead;
+    }
+
+    // A new independent enquiry still belongs to the uniquely resolved
+    // existing customer. Keep membership history ID-linked even if contact
+    // snapshots change later; never replace an existing customer reference.
+    if (!lead.customerId) {
+      const { customer } = await findCustomerByMobile(mobileNumber, { session });
+      if (customer) lead.customerId = customer._id;
     }
 
     // ============================================================
@@ -4050,6 +4086,12 @@ export const createBookings = async (req, res, next) => {
 
     lead.isBookingCreated = true;
 
+    lead.status = "Booking confirmed";
+    lead.nextFollowupDate = null;
+    lead.needsCallAgain = false;
+    lead.missedCall = false;
+    lead.updatedBy = req.user._id;
+
     await lead.save({
       session,
     });
@@ -4144,7 +4186,7 @@ export const createBookings = async (req, res, next) => {
       });
     }
 
-    console.error("Create booking error:", error);
+    console.error("Create booking failed.");
 
     next(error);
   } finally {

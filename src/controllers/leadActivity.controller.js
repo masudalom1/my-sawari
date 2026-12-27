@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 import Lead from "../models/lead.model.js";
 import LeadActivity from "../models/leadActivity.model.js";
 import LeadHistory from "../models/leadHistory.model.js";
+import { fleetReadScope } from "../services/fleetReadScope.js";
 
 export const createLeadActivity = async (req, res) => {
   try {
@@ -17,7 +18,7 @@ export const createLeadActivity = async (req, res) => {
     }
 
     // Find lead
-    const lead = await Lead.findById(id);
+    const lead = await Lead.findOne({ _id: id, ...(await fleetReadScope(req.user, "Leads")).records });
 
     if (!lead || lead.isDeleted) {
       return res.status(404).json({
@@ -96,6 +97,10 @@ export const createLeadActivity = async (req, res) => {
       lead.status = leadStatusAfterContact;
     }
 
+    lead.updatedBy = req.user._id;
+    lead.lastActivityAt = new Date();
+    if (contactType === "call") lead.missedCall = null;
+    lead.increment();
     await lead.save();
 
     if (history.length > 0) {
@@ -113,7 +118,7 @@ export const createLeadActivity = async (req, res) => {
       data,
     });
   } catch (error) {
-    console.error("Create Activity Error:", error);
+    console.error("Create Lead Activity failed.");
 
     return res.status(500).json({
       success: false,
@@ -137,7 +142,7 @@ export const getLeadActivities = async (req, res) => {
       });
     }
 
-    const lead = await Lead.findById(id).select("status");
+    const lead = await Lead.findOne({ _id: id, isDeleted: false, ...(await fleetReadScope(req.user, "Leads")).records }).select("status isDeleted");
 
     if (!lead || lead.isDeleted) {
       return res.status(404).json({
@@ -158,7 +163,7 @@ export const getLeadActivities = async (req, res) => {
       data: activities,
     });
   } catch (error) {
-    console.error(error);
+    console.error("Get Lead Activities failed.");
 
     return res.status(500).json({
       success: false,

@@ -1,4 +1,6 @@
 import mongoose from "mongoose";
+import { LEAD_STATUSES, LEAD_SOURCES, LEGACY_LEAD_SOURCES, LEAD_PRIORITIES, LEAD_RESIDENT_OPTIONS, LEAD_WHATSAPP_OPTIONS } from "../../shared/leadManagement.mjs";
+import { configureLeadContract } from "./leadContract.schema.js";
 
 const noteSchema = new mongoose.Schema(
   {
@@ -19,6 +21,13 @@ const noteSchema = new mongoose.Schema(
       ref: "User",
       required: true,
     },
+    outcome: { type: String, default: "" },
+    missedCall: { type: Boolean, default: false },
+    nextFollowupDate: { type: Date, default: null },
+    statusAfterContact: { type: String, default: "" },
+    assignmentChanged: { type: Boolean, default: undefined },
+    leadOwnerBefore: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: undefined },
+    leadOwnerAfter: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: undefined },
   },
   {
     timestamps: true,
@@ -46,7 +55,7 @@ const leadSchema = new mongoose.Schema(
 
     customerName: {
       type: String,
-      required: true,
+      default: null,
       trim: true,
       index: true,
     },
@@ -96,8 +105,8 @@ const leadSchema = new mongoose.Schema(
 
     vehicleType: {
       type: String,
-      enum: ["car", "bike"],
-      required: true,
+      enum: ["car", "bike", null],
+      default: null,
     },
 
     vehicleName: {
@@ -116,18 +125,37 @@ const leadSchema = new mongoose.Schema(
 
     totalDays: {
       type: Number,
-      default: 0,
+      default: null,
     },
 
     residents: {
-      type: Number,
-      default: 1,
-      min: 1,
+      type: String,
+      enum: [...LEAD_RESIDENT_OPTIONS, null],
+      default: null,
     },
+    residentCount: { type: Number, min: 1, default: null },
+    residency: { type: String, enum: [null, "local", "outsider"], default: null },
+    whatsapp: { type: String, enum: [...LEAD_WHATSAPP_OPTIONS, null], default: null },
+    needsCallAgain: { type: Boolean, default: null },
+    missedCall: { type: Boolean, default: null },
+    assigned: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+      validate: { validator: value => value == null, message: "assigned is reserved until its Sheet meaning is defined; leave it null." },
+    },
+    objections: { type: String, default: "" },
+    reasonNotClosedToday: { type: String, default: "" },
+    effortsToday: { type: String, default: "" },
+    whatsappMessage: { type: String, default: "" },
+    externalLeadId: { type: String, trim: true, maxlength: 150 },
+    externalContactId: { type: String, trim: true, maxlength: 150, default: null },
+    lastActivityAt: { type: Date, default: null },
+    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    legacyLeadValues: { type: mongoose.Schema.Types.Mixed, select: false },
 
     whatsappSent: {
       type: Boolean,
-      default: false,
+      default: null,
     },
 
     whatsappSentAt: {
@@ -136,7 +164,7 @@ const leadSchema = new mongoose.Schema(
 
     priority: {
       type: String,
-      enum: ["low", "medium", "high"],
+      enum: [...LEAD_PRIORITIES, null],
       default: "medium",
       index: true,
     },
@@ -145,6 +173,7 @@ const leadSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       index: true,
+      default: null,
     },
 
     missedCalls: {
@@ -160,18 +189,8 @@ const leadSchema = new mongoose.Schema(
 
     source: {
       type: String,
-      enum: [
-        "website",
-        "whatsapp",
-        "call",
-        "facebook",
-        "instagram",
-        "google",
-        "reference",
-        "customer_app",
-        "other",
-      ],
-      default: "other",
+      enum: [...LEAD_SOURCES, ...LEGACY_LEAD_SOURCES],
+      required: true,
     },
 
     campaignName: {
@@ -194,20 +213,7 @@ const leadSchema = new mongoose.Schema(
 
     status: {
       type: String,
-      enum: [
-        "Incomplete information",
-        "Information completed",
-        "Quotation sent",
-        "Negotiation",
-        "Booking confirmed",
-        "DNP",
-        "Need B2B arrangement",
-        "Not interested",
-        "Disqualified",
-        "Decision pending with customer",
-        "Enquiry",
-        "Deal lost",
-      ],
+      enum: LEAD_STATUSES,
       default: "Enquiry",
       index: true,
     },
@@ -260,12 +266,12 @@ const leadSchema = new mongoose.Schema(
 
     mondayLead: {
       type: Boolean,
-      default: false,
+      default: null,
     },
 
     longBookingLead: {
       type: Boolean,
-      default: false,
+      default: null,
     },
 
     strategyForClosing: {
@@ -274,11 +280,10 @@ const leadSchema = new mongoose.Schema(
       default: "",
     },
 
-    // CHANGED: Converted to String to capture plain text inputted in React Native
     strategyPreparedBy: {
-      type: String,
-      trim: true,
-      default: "",
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
     },
 
     quotationSent: {
@@ -446,13 +451,6 @@ leadSchema.pre("save", async function () {
     this.leadId = `LD${Date.now()}${random}`;
   }
 
-  if (this.fromDate && this.toDate) {
-    const diff =
-      new Date(this.toDate).getTime() - new Date(this.fromDate).getTime();
-
-    this.totalDays = Math.max(1, Math.ceil(diff / (1000 * 60 * 60 * 24)) + 1);
-  }
-
   if (this.whatsappSent && !this.whatsappSentAt) {
     this.whatsappSentAt = new Date();
   }
@@ -479,6 +477,12 @@ leadSchema.index({
 });
 
 leadSchema.index({ company: 1, status: 1 });
+leadSchema.index({ company: 1, source: 1, externalLeadId: 1 }, {
+  unique: true,
+  partialFilterExpression: { externalLeadId: { $type: "string" } },
+  name: "unique_external_lead",
+});
+leadSchema.index({ company: 1, isDeleted: 1, createdAt: -1, _id: -1 }, { name: "lead_management_list" });
 leadSchema.index({ company: 1, priority: 1 });
 leadSchema.index({ company: 1, leadOwner: 1 });
 leadSchema.index({ company: 1, source: 1 });
@@ -515,6 +519,7 @@ leadSchema.index(
 // EXPORT
 // ================================
 
+configureLeadContract(leadSchema);
 const Lead = mongoose.model("Lead", leadSchema);
 
 export default Lead;

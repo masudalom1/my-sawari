@@ -2,6 +2,14 @@ import { HR_MODULE_DEFINITIONS, HR_ACTION_DEFINITIONS } from "./hrPermissions.mj
 
 export const PERMISSION_MODULES = Object.freeze([
   {
+    key: "leads",
+    label: "Lead Management",
+    href: "/lead-management",
+    group: "Fleet Dashboard",
+    navigation: true,
+    actions: ["view", "create", "edit"],
+  },
+  {
     key: "dashboard",
     label: "Fleet Dashboard",
     href: "/",
@@ -200,6 +208,7 @@ export const PERMISSION_MODULES = Object.freeze([
       { key: "users", label: "User Management" },
       { key: "roles", label: "Roles & Permissions" },
       { key: "overview", label: "Access Overview" },
+      { key: "lead-integrations", label: "Lead Integrations" },
     ],
   },
   {

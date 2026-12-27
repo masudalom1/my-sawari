@@ -28,6 +28,7 @@ coverage/
 # Build folders
 dist/
 build/
+docs/
 
 # Cache
 .cache/

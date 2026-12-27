@@ -3,10 +3,13 @@ import multer from "multer";
 import ApiError from "../utils/ApiError.js";
 import { hrErrorDiagnostic } from "../utils/hrDiagnostics.js";
 import { employeeSchemaErrorBody } from "../utils/employeeValidation.js";
-import { isMembershipRequest, isExpenseRequest, isHrRequest, isReturnTrackingRequest, isHandoverTrackingRequest, safeRequestLogPath } from "../utils/requestLogging.js";
+import { isMembershipRequest, isLeadManagementRequest, isExpenseRequest, isHrRequest, isReturnTrackingRequest, isHandoverTrackingRequest, safeRequestLogPath } from "../utils/requestLogging.js";
 
 // Status for errors that don't carry one themselves.
-const resolveStatusCode = (err, res) => {
+const resolveStatusCode = (err, res, leadRead = false) => {
+  // Fleet reads validate route/query input before querying. ODM errors here
+  // describe stored data or server failures, not an invalid customer request.
+  if (leadRead && err instanceof mongoose.Error) return 500;
   // ApiError sets statusCode; body-parser / http-errors set status.
   const explicit = Number(err.statusCode || err.status);
   if (explicit >= 400 && explicit < 600) return explicit;
@@ -26,9 +29,11 @@ const resolveStatusCode = (err, res) => {
 };
 
 const errorHandler = (err, req, res, next) => {
-  const statusCode = resolveStatusCode(err, res);
+  const leadRequest = isLeadManagementRequest(req);
+  const statusCode = resolveStatusCode(err, res, leadRequest && req.method === "GET");
   const isProduction = process.env.NODE_ENV === "production";
   const membershipRequest = isMembershipRequest(req);
+  if (leadRequest) res.set("Cache-Control", "no-store");
   const expenseRequest = isExpenseRequest(req);
   const trackingRequest = isReturnTrackingRequest(req) || isHandoverTrackingRequest(req);
   const hrRequest = isHrRequest(req);
@@ -54,17 +59,18 @@ const errorHandler = (err, req, res, next) => {
   res.status(statusCode).json({
     success: false,
     ...(diagnostic && { diagnosticId: diagnostic.diagnosticId }),
-    ...(!membershipRequest && !expenseRequest && !trackingRequest && !hrRequest && err.balance && { balance: err.balance }),
+    ...(!membershipRequest && !leadRequest && !expenseRequest && !trackingRequest && !hrRequest && err.balance && { balance: err.balance }),
     // Server-side failures can carry driver/internal details; keep those out of production responses.
     message:
-      (statusCode >= 500 && (isProduction || membershipRequest || expenseRequest || trackingRequest || hrRequest))
+      (statusCode >= 500 && (isProduction || membershipRequest || leadRequest || expenseRequest || trackingRequest || hrRequest))
         ? "Internal Server Error"
+        : leadRequest && !(err instanceof ApiError) ? statusCode === 413 ? "Lead request is too large." : "Invalid lead request."
         : hrRequest && !(err instanceof ApiError) ? "Invalid HR request."
         : trackingRequest && !(err instanceof ApiError) ? isHandoverTrackingRequest(req) ? "Invalid handover request." : "Invalid vehicle return request."
         : expenseRequest && !(err instanceof ApiError) ? "Invalid expense request."
         : membershipRequest && !(err instanceof ApiError) ? "Invalid membership request."
         : err.message || "Internal Server Error",
-    stack: isProduction || membershipRequest || expenseRequest || trackingRequest || hrRequest ? null : err.stack,
+    stack: isProduction || membershipRequest || leadRequest || expenseRequest || trackingRequest || hrRequest ? null : err.stack,
   });
 };
 

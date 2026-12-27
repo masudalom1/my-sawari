@@ -6,6 +6,10 @@ export function isMembershipRequest(req) {
   return /^\/api\/v1\/memberships(?:\/|$)/i.test(requestPath(req));
 }
 
+export function isLeadManagementRequest(req) {
+  return /^\/api\/v1\/leads\/manage(?:\/|$)/i.test(requestPath(req));
+}
+
 export function isExpenseRequest(req) {
   return /^\/api\/v1\/expenses(?:\/|$)/i.test(requestPath(req));
 }
@@ -25,6 +29,14 @@ export function isHandoverTrackingRequest(req) {
 
 export function safeRequestLogPath(req) {
   const path = requestPath(req);
+  if (/^\/api\/v1\/leads\/integrations\/webhooks(?:\/|$)/i.test(path)) return "/api/v1/leads/integrations/webhooks/:provider";
+  if (isLeadManagementRequest(req)) {
+    const suffix = path.replace(/^\/api\/v1\/leads\/manage\/?/i, "").replace(/\/$/, "").toLowerCase();
+    if (!suffix || ["stats", "options", "sales-executives", "ingest"].includes(suffix)) return `/api/v1/leads/manage${suffix ? "/" + suffix : ""}`;
+    const action = /^[^/]+\/(followups|contacted)$/.exec(suffix)?.[1];
+    return `/api/v1/leads/manage/:id${action ? "/" + action : ""}`;
+  }
+  if (/^\/api\/v1\/leads\/check(?:\/|$)/i.test(path)) return "/api/v1/leads/check/:phone";
   if (/^\/api\/v1\/employees(?:\/|$)/i.test(path)) return "/api/v1/employees/:resource";
   if (/^\/api\/v1\/attendance(?:\/|$)/i.test(path)) return "/api/v1/attendance/:resource";
   if (isHrRequest(req)) return /\/hr\/context\/?$/i.test(path) ? "/api/v1/hr/context" : "/api/v1/hr/:resource";

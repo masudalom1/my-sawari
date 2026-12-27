@@ -3,6 +3,10 @@ import { cacheResponse } from "../realtime/responseCache.js";
 import protect from "../middlewares/auth.middleware.js";
 import requirePermission from "../middlewares/requirePermission.middleware.js";
 import { PERMISSIONS } from "../config/rbacPermissions.js";
+import {
+  getManagedLeads, getManagedLead, getLeadManagementOptions, getManagedLeadStats, getLeadSalesExecutives,
+  createManagedLead, updateManagedLead, addManagedFollowup, ingestManagedLead, markManagedLeadContacted,
+} from "../controllers/leadManagement.controller.js";
 
 import {
   cancelBooking,
@@ -44,6 +48,21 @@ import {
 } from "../controllers/smartLeads.controller.js";
 
 const router = express.Router();
+
+// Static management routes must precede the existing /:id booking/mobile routes.
+const leadRead = [protect, requirePermission(PERMISSIONS.leads.view)];
+router.use("/manage", (req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+router.get("/manage/options", ...leadRead, getLeadManagementOptions);
+router.get("/manage/stats", ...leadRead, getManagedLeadStats);
+router.get("/manage/sales-executives", ...leadRead, getLeadSalesExecutives);
+router.get("/manage", ...leadRead, getManagedLeads);
+router.post("/manage", ...leadRead, requirePermission(PERMISSIONS.leads.create), createManagedLead);
+router.post("/manage/ingest", ...leadRead, requirePermission(PERMISSIONS.leads.create), ingestManagedLead);
+router.get("/manage/:id", ...leadRead, getManagedLead);
+router.put("/manage/:id", ...leadRead, requirePermission(PERMISSIONS.leads.edit), updateManagedLead);
+router.patch("/manage/:id", ...leadRead, requirePermission(PERMISSIONS.leads.edit), updateManagedLead);
+router.post("/manage/:id/followups", ...leadRead, requirePermission(PERMISSIONS.leads.edit), addManagedFollowup);
+router.post("/manage/:id/contacted", ...leadRead, requirePermission(PERMISSIONS.leads.edit), markManagedLeadContacted);
 
 const appUsersReadCache = cacheResponse({
   maxAgeMs: 20_000,

@@ -11,8 +11,10 @@ import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import hpp from "hpp";
 import path from "path";
 import ApiError from "./utils/ApiError.js";
+import { isLeadWebhookRequest } from "./integrations/config.js";
 import {
   isMembershipRequest,
+  isLeadManagementRequest,
   safeRequestLogPath,
   trustedBrowserOrigin,
 } from "./utils/requestLogging.js";
@@ -28,6 +30,7 @@ import vehicleOwnerRoutes from "./routes/vehicleOwner.routes.js";
 import vehicleReturnRoutes from "./routes/vehicleReturn.routes.js";
 import customerRoutes from "./routes/customer.routes.js";
 import leadRoutes from "./routes/lead.routes.js";
+import leadIntegrationRoutes from "./routes/leadIntegration.routes.js";
 import bookingRoutes from "./routes/bookingRoutes.js";
 import dashboardRoutes from "./routes/dashboard.routes.js";
 import membershipRoutes from "./routes/membership.routes.js";
@@ -100,7 +103,8 @@ app.use(cookieParser());
 // 🔧 CHANGED: QR card templates carry uploaded images (up to ~6 MB), so their
 // routes skip this 10kb parser and use their own 8mb parser inside qrRoutes.js
 // (const templateJson = express.json({ limit: "8mb" })).
-// Every other route keeps the strict 10kb limit.
+// Lead Management permits bounded form notes (64kb), and handovers permit
+// image URL lists (100kb). Other routes keep the strict 10kb limit.
 
 // True for /api/v1/qr/templates, /api/v1/qr/templates/:id, /api/v1/qr/templates/:id/default.
 // Uses originalUrl + a regex so it still matches with a double slash or query string.
@@ -118,6 +122,9 @@ const jsonParser = express.json({
 const handoverJsonParser = express.json({
   limit: "100kb",
 });
+// All validated conversation/strategy fields can legitimately exceed 10 KB
+// together. Keep the larger JSON allowance scoped to Lead Management only.
+const leadManagementJsonParser = express.json({ limit: "64kb" });
 
 const urlencodedParser = express.urlencoded({
   extended: true,
@@ -125,18 +132,20 @@ const urlencodedParser = express.urlencoded({
 });
 
 // JSON bodies: 10kb everywhere, except QR template routes (parsed later in qrRoutes.js)
-// and multi-image handover payloads (bounded at 100kb for URL lists).
+// Lead Management forms (64kb), and handover payloads (100kb for URL lists).
 app.use((req, res, next) =>
-  isQrTemplateRoute(req)
+  isQrTemplateRoute(req) || isLeadWebhookRequest(req)
     ? next()
-    : isHandoverPayloadRoute(req)
+    : isLeadManagementRequest(req)
+      ? leadManagementJsonParser(req, res, next)
+      : isHandoverPayloadRoute(req)
       ? handoverJsonParser(req, res, next)
       : jsonParser(req, res, next),
 );
 
 // Form bodies: same rule
 app.use((req, res, next) =>
-  isQrTemplateRoute(req) ? next() : urlencodedParser(req, res, next),
+  isQrTemplateRoute(req) || isLeadWebhookRequest(req) ? next() : urlencodedParser(req, res, next),
 );
 
 // prevent HTTP param pollution
@@ -202,7 +211,7 @@ app.use("/api/v1/auth/permissions/me", permissionsLimiter);
 // Apply general limiter to everything else
 app.use((req, res, next) => {
   if (
-    req.path.startsWith("/api/v1/handover/image") ||
+    isLeadWebhookRequest(req) || req.path.startsWith("/api/v1/handover/image") ||
     req.path === "/api/v1/auth/permissions/me"
   ) {
     return next(); // handled by dedicated limiter above
@@ -242,6 +251,10 @@ app.use("/api/v1/payroll-settings", payrollSettingsRoutes);
 app.use("/api/v1/advances", advanceRoutes);
 app.use("/api/v1/employee-adjustments", adjustmentRoutes);
 app.use("/api/v1/payroll", payrollRoutes);
+
+// Provider URLs may contain receiver credentials. Mount before generic write
+// diagnostics; the receiver emits data-free invalidations after actual writes.
+app.use("/api/v1/leads/integrations", leadIntegrationRoutes);
 
 // Real-time dashboard updates + cache invalidation on writes
 app.use(trackWriteRequests);
