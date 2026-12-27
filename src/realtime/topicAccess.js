@@ -4,6 +4,7 @@ import { READ_POLICIES as R } from "./readPolicies.js";
 // Topics describe dependencies, not permission grants. A Revenue reader needs
 // payment changes; a fleet-only reader does not. HTTP always authorizes again.
 const reads = [
+  [P.leads.view, ["leads"]],
   [P.dashboard.view, [...R.statistics.topics, "extensions"]],
   [P.bookings.view, [...R.bookings.topics, "extensions", "refunds", "memberships"]],
   [P.revenue.view, [...R.historicalRevenue.topics, "handovers", "returns", "refunds", "staff"]],

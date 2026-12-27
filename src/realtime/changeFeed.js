@@ -38,6 +38,7 @@ import {
 
 // collection name -> topic sent to the browser
 const TOPIC_BY_COLLECTION = {
+  vercelLeads: "leads",
   employees: "employees",
   employeeAttendance: "attendance",
   employeeAttendanceRevisions: "attendance",
@@ -293,6 +294,7 @@ export function markChanged(topics = ALL_TOPICS, companyId = null, meta) {
 // Failed requests (4xx/5xx) never produce an event.
 export function topicsForWriteRequest(originalUrl) {
   if (isHrWrite(originalUrl)) return HR_TOPICS;
+  if (/^\/api\/v1\/leads\/(?:manage|integrations)(?:[/?]|$)/.test(originalUrl)) return ["leads"];
   // These guarded confirmations update only PaymentHistory. Do not refresh
   // every operational catalog/form after recording one collection.
   if (

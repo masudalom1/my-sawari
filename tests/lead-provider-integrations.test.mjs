@@ -106,6 +106,18 @@ test("webhook parser exceptions and request paths are limited to provider routes
   assert.equal(safeRequestLogPath({ originalUrl: "/api/v1/leads/integrations/webhooks/private-token?token=other-secret" }), "/api/v1/leads/integrations/webhooks/:provider");
 });
 
+test("Wati BSUID incoming messages use the existing event contract without inventing missing phones", () => {
+  const body = watiMessage("bsuid", { eventType: "message_bsuid", bsuid: "HK.fixture-contact" });
+  const mapped = watiLeads(body, config("wati")).events[0];
+  assert.ok(mapped, "documented message_bsuid events must not be silently ignored");
+  assert.equal(mapped.externalContactId, body.bsuid); assert.equal(mapped.phoneNumber, "+6561234567");
+  assert.equal(mapped.externalEventId, body.whatsappMessageId); assert.equal(mapped.message, body.text);
+  const unavailable = watiLeads({ ...body, waId: undefined }, config("wati"));
+  assert.deepEqual(unavailable.events, []); assert.equal(unavailable.ignored.phone_unavailable, 1);
+  assert.throws(() => watiLeads({ ...body, bsuid: undefined }, config("wati")), { statusCode: 400 });
+  assert.equal(watiLeads({ ...body, owner: true }, config("wati")).events.length, 0);
+});
+
 test("real provider receivers persist through the shared ingestion service and enforce authentication, business scope and replay protection", async t => {
   const ctx = await startTestApp(env); t.after(() => ctx.stop());
   const { default: Lead } = await import("../src/models/vercelLead.model.js");

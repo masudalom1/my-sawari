@@ -66,6 +66,10 @@ test("Edit Lead serves MongoDB IDs, complete Sheet data and correct HTTP errors"
     assert.equal((await api("GET", `${root}/${new ctx.mongoose.Types.ObjectId()}?historyPage=1`)).status, 404);
   });
   await t.test("the original stored-reference failure returns 200 without repairing data on GET", async () => {
+    const { default: User } = await import("../src/models/user.model.js");
+    await assert.rejects(User.populate({ strategyPreparedBy: "" }, { path: "strategyPreparedBy", model: User }),
+      error => error instanceof ctx.mongoose.Error.CastError && error.path === "_id",
+      "populating the old free-text default as a User reproduces the original cast failure");
     const rawId = new ctx.mongoose.Types.ObjectId(), actor = new ctx.mongoose.Types.ObjectId(owner.user.id);
     await VercelLead.collection.insertOne({ _id: rawId, company: actor, createdBy: actor, source: "manual",
       mobileNumber: "+919876543211", strategyPreparedBy: "", leadOwner: "Previous employee text", isDeleted: false,

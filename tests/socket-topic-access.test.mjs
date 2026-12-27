@@ -6,6 +6,8 @@ import { PERMISSIONS as P, RBAC_PERMISSION_KEYS } from "../shared/rbacPermission
 test("socket topics follow allowed read dependencies without inferring view access from actions", () => {
   assert.deepEqual([...authorizedTopics({})], []);
   assert.deepEqual([...authorizedTopics({ [P.bookings.cancel]: true })], []);
+  assert.deepEqual([...authorizedTopics({ [P.leads.view]: true })], ["leads"]);
+  assert.equal(authorizedTopics({ [P.bookings.view]: true }).has("leads"), false);
   const member = authorizedTopics({ [P.memberships.view]: true });
   assert.ok(member.has("memberships") && member.has("staff"));
   assert.equal(member.has("payments"), false); assert.equal(member.has("vehicles"), false);

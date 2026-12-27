@@ -74,6 +74,22 @@ test("Lead production boundaries accept valid large notes, protect identifiers a
     assert.equal((await Lead.findById(record.id).lean()).externalContactId, "provider-owned");
   });
 
+  await t.test("legacy lead create and edit retain numeric residents, free-text strategy authors and creator ownership", async () => {
+    const fleetCount = await Lead.countDocuments({});
+    const created = await api("POST", "/leads", { customerName: "Legacy contract customer", mobileNumber: "9876543299",
+      vehicleType: "car", residents: 3, strategyPreparedBy: "Previously entered staff name" });
+    assert.equal(created.status, 201, created.json.message);
+    assert.equal(created.json.data.residents, 3); assert.equal(created.json.data.source, "other");
+    assert.equal(created.json.data.strategyPreparedBy, "Previously entered staff name");
+    assert.equal(created.json.data.whatsappSent, false); assert.equal(created.json.data.leadOwner._id, owner.user.id);
+    const edited = await api("PUT", `/leads/${created.json.data._id}`, { residents: 4, strategyPreparedBy: "Updated legacy author" });
+    assert.equal(edited.status, 200, edited.json.message);
+    const stored = await LegacyLead.findById(created.json.data._id).lean();
+    assert.equal(stored.residents, 4); assert.equal(stored.strategyPreparedBy, "Updated legacy author");
+    assert.equal(Object.hasOwn(stored, "residentCount"), false);
+    assert.equal(await Lead.countDocuments({}), fleetCount, "legacy operations never create Fleet records");
+  });
+
   await t.test("legacy lead validation errors never log submitted customer values", async () => {
     const messages = [], original = console.error;
     console.error = (...args) => messages.push(args.map(String).join(" "));
@@ -82,7 +98,8 @@ test("Lead production boundaries accept valid large notes, protect identifiers a
         vehicleType: "private-customer-marker", source: "Manual" });
       assert.equal(response.status, 500);
       assert.equal((await api("POST", `/leads/${leadId}/activity`, { contactType: "private-customer-marker", activitySummary: "Private fixture" })).status, 404);
-      const legacy = await LegacyLead.create({ company: owner.user.id, createdBy: owner.user.id, mobileNumber: "+919876543219", source: "manual" });
+      const legacy = await LegacyLead.create({ company: owner.user.id, createdBy: owner.user.id, mobileNumber: "+919876543219",
+        source: "other", customerName: "Legacy privacy fixture", vehicleType: "car" });
       const activity = await api("POST", `/leads/${legacy.id}/activity`, { contactType: "private-customer-marker", activitySummary: "Private fixture" });
       assert.equal(activity.status, 500);
     } finally { console.error = original; }
@@ -119,8 +136,9 @@ test("Lead production boundaries accept valid large notes, protect identifiers a
   await t.test("an approved legacy booking closes its own enquiry and leaves Fleet enquiries untouched", async () => {
     const fleet = await Lead.create({ company: owner.user.id, createdBy: owner.user.id, source: "manual", mobileNumber: "+919876543215" });
     const fleetBefore = await Lead.collection.findOne({ _id: fleet._id });
-    const record = await LegacyLead.create({ company: owner.user.id, createdBy: owner.user.id, source: "manual", mobileNumber: "+919876543215",
-      missedCall: true, needsCallAgain: true, missedCalls: 2, nextFollowupDate: new Date(Date.now() - 86400000) });
+    const record = await LegacyLead.create({ company: owner.user.id, createdBy: owner.user.id, source: "other", mobileNumber: "9876543215",
+      customerName: "Legacy booking fixture", vehicleType: "car", residents: 3,
+      missedCalls: 2, nextFollowupDate: new Date(Date.now() - 86400000) });
     const vehicle = await api("POST", "/vehicles/create", { vehicleName: "Lead audit Swift", vehicleNumber: "KA01AU0001", manufacturer: "Maruti",
       fuelType: "Petrol", transmission: "Manual", seatingCapacity: 5 });
     assert.equal(vehicle.status, 201, vehicle.json.message);
@@ -132,8 +150,11 @@ test("Lead production boundaries accept valid large notes, protect identifiers a
     const saved = await LegacyLead.findById(record.id).lean();
     assert.equal(String(booking.json.booking.lead), record.id);
     assert.equal(saved.status, "Booking confirmed");
-    assert.equal(saved.missedCall, false); assert.equal(saved.needsCallAgain, false); assert.equal(saved.nextFollowupDate, null);
-    assert.equal(saved.missedCalls, 2); assert.equal(String(saved.updatedBy), owner.user.id);
+    assert.equal(saved.nextFollowupDate, null); assert.equal(saved.isBookingCreated, true);
+    assert.equal(saved.missedCalls, 2); assert.equal(saved.residents, 3);
+    assert.equal(String(saved.bookingId), booking.json.booking._id);
+    assert.equal(String(booking.json.booking.createdBy), owner.user.id);
+    assert.equal(Object.hasOwn(saved, "missedCall"), false); assert.equal(Object.hasOwn(saved, "needsCallAgain"), false);
     assert.deepEqual(await Lead.collection.findOne({ _id: fleet._id }), fleetBefore);
   });
 
@@ -145,7 +166,8 @@ test("Lead production boundaries accept valid large notes, protect identifiers a
     for (const [index, statuses] of [[0, ["Enquiry", "Negotiation"]], [1, ["Deal lost"]], [2, ["Enquiry"]]]) {
       const phone = `+91987654321${6 + index}`;
       const originals = await LegacyLead.create(statuses.map(status => ({ company: owner.user.id, createdBy: owner.user.id,
-        mobileNumber: phone, source: "manual", status, strategyForClosing: "Preserve this enquiry",
+        mobileNumber: phone, source: "other", customerName: "Legacy independent enquiry", vehicleType: "car",
+        status, strategyForClosing: "Preserve this enquiry",
         ...(index === 2 ? { fromDate: dayFromToday(2), toDate: dayFromToday(4) } : {}) })));
       const booking = await api("POST", "/leads/create", { customerName: "Independent booking", mobileNumber: phone, tripType: "local",
         fromDate: dayFromToday(10 + index * 4), toDate: dayFromToday(12 + index * 4), flexibleTime: true, pickupTime: "10:00 AM", dropTime: "10:00 AM",
@@ -166,7 +188,7 @@ test("Lead production boundaries accept valid large notes, protect identifiers a
     await User.updateOne({ _id: executive.user.id }, { $set: { createdBy: owner.user.id } });
     assert.equal((await api("PUT", "/auth/roles/SALES_EXECUTIVE/permissions", { permissions: { "page.bookings.create": true } })).status, 200);
     const record = await LegacyLead.create({ company: executive.user.id, createdBy: executive.user.id, leadOwner: executive.user.id,
-      mobileNumber: "+919876543220", source: "manual", nextFollowupDate: new Date() });
+      mobileNumber: "9876543220", source: "other", customerName: "Legacy employee enquiry", vehicleType: "car", nextFollowupDate: new Date() });
     const vehicle = await api("POST", "/vehicles/create", { vehicleName: "Employee audit Swift", vehicleNumber: "KA01AU0003", manufacturer: "Maruti",
       fuelType: "Petrol", transmission: "Manual", seatingCapacity: 5 });
     assert.equal(vehicle.status, 201, vehicle.json.message);
@@ -177,7 +199,8 @@ test("Lead production boundaries accept valid large notes, protect identifiers a
     assert.equal(booking.status, 201, booking.json.message); assert.equal(String(booking.json.booking.lead), record.id);
     const saved = await LegacyLead.findById(record.id).lean();
     assert.equal(saved.status, "Booking confirmed"); assert.equal(saved.nextFollowupDate, null);
-    assert.equal(String(saved.updatedBy), executive.user.id); assert.equal(String(saved.leadOwner), executive.user.id);
+    assert.equal(String(booking.json.booking.createdBy), executive.user.id); assert.equal(String(saved.leadOwner), executive.user.id);
+    assert.equal(String(saved.createdBy), executive.user.id); assert.equal(saved.isBookingCreated, true);
   });
 
   await t.test("explicit lead bookings preserve legacy Indian snapshots and international country codes", async () => {
@@ -186,7 +209,8 @@ test("Lead production boundaries accept valid large notes, protect identifiers a
     assert.equal(vehicle.status, 201, vehicle.json.message);
     assert.equal((await api("PUT", `/vehicles/update/${vehicle.json.data._id}`, { pricePerDay: 1000 })).status, 200);
     for (const [index, phone, snapshot] of [[0, "+919876543224", "9876543224"], [1, "+6581234567", "+6581234567"]]) {
-      const record = await LegacyLead.create({ company: owner.user.id, createdBy: owner.user.id, mobileNumber: phone, source: "manual", customerName: "Snapshot audit" });
+      const record = await LegacyLead.create({ company: owner.user.id, createdBy: owner.user.id, mobileNumber: phone,
+        source: "other", customerName: "Snapshot audit", vehicleType: "car" });
       const booking = await api("PUT", `/leads/${record.id}/create-booking`, { vehicleId: vehicle.json.data._id,
         fromDate: dayFromToday(30 + index * 4), toDate: dayFromToday(32 + index * 4), totalDays: 2, bookingAmount: 0, paymentMethod: "cash" });
       assert.equal(booking.status, 201, booking.json.message);

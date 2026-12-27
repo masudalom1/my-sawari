@@ -13,7 +13,7 @@ import { isBlockedByVehicleDeactivation, vehicleDeactivatedResponse } from "../.
 import { assertBookableUntil, withVehicleAvailabilityLock } from "../services/vehicleAvailability.js";
 import { prepareBookingFareEdit, applyBookingFareEdit } from "../services/bookingFareEdit.js";
 import Lead from "../models/lead.model.js";
-import { LEAD_SALES_ROLE, CLOSED_LEAD_STATUSES } from "../../shared/leadManagement.mjs";
+import { CLOSED_LEAD_STATUSES } from "../../shared/leadManagement.mjs";
 import LeadHistory from "../models/leadHistory.model.js";
 import { fleetReadScope } from "../services/fleetReadScope.js";
 import { leadManagementScope, indiaLeadDay } from "../services/leadManagement.service.js";
@@ -441,13 +441,13 @@ export const createLead = async (req, res) => {
       fromDate: fromDate || null,
       toDate: toDate || null,
 
-      residentCount: Number(residents) || null,
+      residents: Number(residents) || 1,
 
-      whatsappSent: whatsappSent ?? null,
+      whatsappSent: whatsappSent || false,
 
       priority: priority || "medium",
 
-      leadOwner: req.user.role === LEAD_SALES_ROLE ? req.user._id : null,
+      leadOwner: req.user._id,
 
       missedCalls: Number(missedCalls) || 0,
 
@@ -472,7 +472,7 @@ export const createLead = async (req, res) => {
       longBookingLead: longBookingLead || false,
 
       strategyForClosing,
-      strategyPreparedBy: strategyPreparedBy || null,
+      strategyPreparedBy: strategyPreparedBy || "",
 
       quotationSent: quotationSent || false,
       quotationAmount: Number(quotationAmount) || 0,
@@ -486,7 +486,6 @@ export const createLead = async (req, res) => {
 
       company: companyId,
       createdBy: req.user._id,
-      updatedBy: req.user._id,
     });
     // =============================
     // Detailed Discussion Handling
@@ -1218,10 +1217,6 @@ export const updateLead = async (req, res) => {
       });
     }
 
-    if (typeof req.body.residents === "number") {
-      req.body = { ...req.body, residentCount: req.body.residents };
-      delete req.body.residents;
-    }
     const allowedFields = [
       "customerName",
       "mobileNumber",
@@ -1230,7 +1225,6 @@ export const updateLead = async (req, res) => {
       "fromDate",
       "toDate",
       "residents",
-      "residentCount",
       "cabService",
       "priority",
       "status",
@@ -1326,8 +1320,6 @@ export const updateLead = async (req, res) => {
       });
     }
 
-    lead.updatedBy = req.user._id;
-    lead.increment();
     await lead.save();
 
     if (historyLogs.length) {
@@ -2885,7 +2877,7 @@ export const createLeadBooking = async (req, res, next) => {
         pickupTime: pickupTime || "09:00 AM",
         dropTime: dropTime || "06:00 PM",
 
-        residents: Number(residents) || lead.residentCount || (typeof lead.residents === "number" ? lead.residents : 1),
+        residents: Number(residents) || lead.residents || 1,
         vehicleId,
         vehicleName: vehicleName || vehicle.vehicleName,
         vehicleNumber: vehicle.vehicleNumber,
@@ -3130,7 +3122,7 @@ export const getLeadBookingDetails = async (req, res, next) => {
 
             totalDays: lead.totalDays,
 
-            residents: lead.residentCount || (typeof lead.residents === "number" ? lead.residents : 1),
+            residents: lead.residents || 1,
 
             status: "confirmed",
 
@@ -3806,7 +3798,7 @@ export const createBookings = async (req, res, next) => {
 
             totalDays: finalTotalDays,
 
-            residentCount: Number(residents) || null,
+            residents: Number(residents) || 1,
 
             source: "other",
 
@@ -4088,9 +4080,6 @@ export const createBookings = async (req, res, next) => {
 
     lead.status = "Booking confirmed";
     lead.nextFollowupDate = null;
-    lead.needsCallAgain = false;
-    lead.missedCall = false;
-    lead.updatedBy = req.user._id;
 
     await lead.save({
       session,

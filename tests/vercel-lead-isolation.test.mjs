@@ -81,6 +81,10 @@ test("Fleet details, writes, history and webhooks stay isolated from all legacy 
     assert.deepEqual(await db.listCollections({ name: "vercelLeads" }, { nameOnly: true }).toArray(), [
       { name: "vercelLeads", type: "collection" },
     ]);
+    const names = (await db.listCollections({}, { nameOnly: true }).toArray()).map(item => item.name);
+    assert.ok(names.includes("leads"), "the original leads collection still exists");
+    assert.deepEqual(names.filter(name => name.toLowerCase() === "vercelleads"), ["vercelLeads"],
+      "only the exact case-sensitive Fleet collection is initialized");
     const indexes = await FleetLead.collection.indexes();
     for (const field of ["mobileNumber", "source", "status", "priority", "leadOwner", "nextFollowupDate", "createdAt"]) {
       assert.ok(indexes.some(index => Object.hasOwn(index.key, field)), field);
@@ -224,4 +228,8 @@ test("Fleet details, writes, history and webhooks stay isolated from all legacy 
   assert.deepEqual(forbidden, []);
   assert.deepEqual(await Promise.all(oldNames.map(name => db.collection(name).find({}).toArray())), before);
   assert.deepEqual(await db.collection("leads").indexes(), oldIndexes);
+  const names = (await db.listCollections({}, { nameOnly: true }).toArray()).map(item => item.name);
+  assert.ok(names.includes("leads"), "Fleet operations never rename or delete the original collection");
+  assert.deepEqual(names.filter(name => name.toLowerCase() === "vercelleads"), ["vercelLeads"],
+    "no operation or migration creates a lowercase collection alias");
 });

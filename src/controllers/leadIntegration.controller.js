@@ -11,8 +11,8 @@ import { whatsappBusinessLeads, verifyMetaSignature } from "../integrations/what
 import { watiLeads } from "../integrations/wati.adapter.js";
 import { equalSecret } from "../integrations/payload.js";
 import { leadSyncConfig, publicLeadSyncConfig, fetchLeadHistory } from "../integrations/lead-sync.service.js";
-import { markChanged, topicsForWriteRequest } from "../realtime/changeFeed.js";
-import { companyIdForUser } from "../realtime/socketAuth.js";
+import { markChanged } from "../realtime/changeFeed.js";
+import { resolveRootCompanyId } from "../realtime/tenantResolution.js";
 import { adminIntegrationStatus, leadConnectionConfig, verifyLeadConnection, recordIntegrationHealth, webhookConfigKey, integrationFailure } from "../integrations/lead-status.service.js";
 
 const adapters = { knowlarity: knowlarityLeads, "knowlarity-new": knowlarityLeads,
@@ -118,7 +118,7 @@ export async function syncProviderLeads(req, res) {
     await recordIntegrationHealth(config, user, { lastError: integrationFailure("sync", "sync_failed") });
     throw error;
   } finally {
-    if (counts.created || counts.attached || counts.needsReview) markChanged(topicsForWriteRequest("/api/v1/leads"), companyIdForUser(req.user));
+    if (counts.created || counts.attached || counts.needsReview) markChanged(["leads"], await resolveRootCompanyId(req.user));
   }
   res.json({ success: true, ...counts, pagination: page.pagination });
 }
@@ -169,7 +169,7 @@ async function processLeadWebhook(req, res) {
       }
       await recordIntegrationHealth(config, req.user, { lastWebhookConfigKey: webhookConfigKey(config), lastWebhookAt: new Date() });
     } finally {
-      if (counts.created || counts.attached || counts.needsReview) markChanged(topicsForWriteRequest("/api/v1/leads"), companyIdForUser(req.user));
+      if (counts.created || counts.attached || counts.needsReview) markChanged(["leads"], await resolveRootCompanyId(req.user));
     }
   }
   // Acknowledge only after persistence. Retry after partial failure is safe
@@ -208,6 +208,6 @@ export async function resolveLeadIntegrationReview(req, res) {
     Boolean(body.leadId) === (body.createNew === true) || body.createNew !== undefined && typeof body.createNew !== "boolean") throw new ApiError(400, "Choose one existing enquiry or create a new enquiry.");
   const targetId = body.leadId ? objectId(body.leadId) : null;
   const result = await resolveProviderReview(objectId(req.params.id, "activity ID"), targetId, req.user);
-  if (!result.replayed) markChanged(topicsForWriteRequest("/api/v1/leads"), companyIdForUser(req.user));
+  if (!result.replayed) markChanged(["leads"], await resolveRootCompanyId(req.user));
   res.json({ success: true, ...result });
 }

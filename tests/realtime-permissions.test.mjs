@@ -5,6 +5,14 @@ import {
   topicsForWriteRequest,
 } from "../src/realtime/changeFeed.js";
 
+test("Fleet lead invalidations cover webhook and management writes without refreshing booking data", () => {
+  for (const path of ["/api/v1/leads/manage", "/api/v1/leads/manage/fixture/followups", "/api/v1/leads/integrations/webhooks/wati?token=fixture"]) {
+    assert.deepEqual(topicsForWriteRequest(path), ["leads"]);
+  }
+  assert.deepEqual(topicsFor({ ns: { coll: "vercelLeads" }, operationType: "insert" }), ["leads"]);
+  assert.ok(topicsForWriteRequest("/api/v1/leads/create").includes("bookings"), "legacy booking notifications keep their contract");
+});
+
 test("permission writes are signaled in request-tracking fallback mode", () => {
   assert.deepEqual(
     topicsForWriteRequest("/api/v1/auth/roles/BOOKING_EXECUTIVE/permissions"),

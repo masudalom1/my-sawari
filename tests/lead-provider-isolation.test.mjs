@@ -220,4 +220,8 @@ test("all four Fleet providers create, match and deduplicate VercelLead document
   mongo.off("commandStarted", monitor);
   assert.deepEqual(await Promise.all(legacyNames.map(name => db.collection(name).find({}).toArray())), before);
   assert.deepEqual(await LegacyLead.collection.indexes(), legacyIndexes);
+  const names = (await db.listCollections({}, { nameOnly: true }).toArray()).map(item => item.name);
+  assert.ok(names.includes("leads"));
+  assert.deepEqual(names.filter(name => name.toLowerCase() === "vercelleads"), ["vercelLeads"],
+    "all four providers and supported mocked syncs use the exact Fleet collection without a lowercase alias");
 });

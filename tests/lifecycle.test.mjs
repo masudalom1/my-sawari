@@ -63,7 +63,7 @@ test("lead -> booking records the advance in PaymentHistory (selectedVehicle Ref
     vehicleType: "car",
   });
   assert.equal(lead.status, 201, lead.json.message);
-  assert.equal(lead.json.data.mobileNumber, "+919876500001");
+  assert.equal(lead.json.data.mobileNumber, "9876500001", "legacy leads preserve their existing phone representation");
   state.leadId = lead.json.data._id;
 
   // customerName / mobileNumber omitted: the booking falls back to the lead's.
