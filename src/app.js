@@ -66,6 +66,8 @@ app.use(
         true,
       ),
     credentials: true,
+    // Lets the dashboard honour the server's own rate-limit wait.
+    exposedHeaders: ["Retry-After"],
     // Cache only the existing allowlisted preflight policy; authorization and
     // token verification still run independently on every actual API request.
     // Browsers cache a preflight per exact URL; 2 h is Chrome's maximum, so a

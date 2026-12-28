@@ -139,6 +139,9 @@ import {
 } from "./tenantResolution.js";
 const EMIT_DEBOUNCE_MS = 50; // bursts of writes (one handover = several) -> one event
 const EMIT_MAX_WAIT_MS = 250;
+// Bulk imports write leads for minutes. The first change is announced at once,
+// later ones share a notice so browsers can finish reading between them.
+const LEAD_EMIT_INTERVAL_MS = 2_000;
 const RETRY_MIN_MS = 5_000;
 const RETRY_MAX_MS = 5 * 60_000;
 
@@ -158,6 +161,8 @@ const pendingTopicsByCompany = new Map();
 const pendingGlobalTopics = new Set();
 let debounceTimer = null;
 let maxWaitTimer = null;
+const lastLeadEmitAt = new Map();
+const leadTimers = new Map(); // company -> its one trailing lead notice
 let supervisorPromise = null;
 let retryTimer = null;
 let wakeRetry = null;
@@ -226,6 +231,17 @@ function flushEmit() {
       ...globalTopics,
       ...(pendingByCompany.get(companyId) || []),
     ]);
+    if (topics.has("leads")) {
+      const wait = LEAD_EMIT_INTERVAL_MS - (Date.now() - (lastLeadEmitAt.get(companyId) || 0));
+      if (wait > 0) {
+        topics.delete("leads");
+        // Rejoin the normal debounce, so other topics keep their own coalescing.
+        if (!leadTimers.has(companyId)) leadTimers.set(companyId, setTimeout(() => {
+          leadTimers.delete(companyId);
+          scheduleEmit(["leads"], companyId);
+        }, wait));
+      } else lastLeadEmitAt.set(companyId, Date.now());
+    }
     const publicTopics = [...topics].filter(
       (topic) => !SERVER_ONLY_TOPICS.has(topic),
     );
@@ -752,6 +768,9 @@ export async function stopRealtime() {
   clearTimeout(debounceTimer);
   clearTimeout(maxWaitTimer);
   clearTimeout(retryTimer);
+  for (const timer of leadTimers.values()) clearTimeout(timer);
+  leadTimers.clear();
+  lastLeadEmitAt.clear();
   debounceTimer = null;
   maxWaitTimer = null;
   retryTimer = null;

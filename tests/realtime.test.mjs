@@ -310,6 +310,30 @@ test("an aborted transaction emits nothing; a committed one emits once", async (
   assert.ok(committed[0].topics.includes("maintenances"));
 });
 
+test("a lead import burst shares notices, always announces the last write and never delays other topics", async () => {
+  await sleep(2100);
+  const leads = ctx.mongoose.connection.db.collection("vercelLeads");
+  const company = new Vehicle.db.base.Types.ObjectId(admin.user.id);
+  const seen = [];
+  const onChange = (p) => seen.push({ at: Date.now(), topics: p.topics });
+  socket.on("dashboard:changed", onChange);
+  const end = Date.now() + 5000;
+  let last, vehicleAt;
+  while (Date.now() < end) {
+    await leads.insertOne({ company, isDeleted: false });
+    last = Date.now();
+    if (!vehicleAt && end - last < 3500) { await newVehicle(); vehicleAt = Date.now(); }
+    await sleep(50);
+  }
+  await sleep(2600);
+  socket.off("dashboard:changed", onChange);
+  const notices = seen.filter((event) => event.topics.includes("leads"));
+  assert.ok(notices.length >= 2 && notices.length <= 5, `lead notices: ${notices.length}`);
+  assert.ok(notices.at(-1).at >= last, "the final write is announced");
+  const vehicle = seen.find((event) => event.topics.includes("vehicles"));
+  assert.ok(vehicle && vehicle.at - vehicleAt < 1000, "other topics stay immediate");
+});
+
 test("event numbers increase by one, so clients can drop duplicates", async () => {
   const seqs = [];
   const onChange = (p) => seqs.push(p.seq);

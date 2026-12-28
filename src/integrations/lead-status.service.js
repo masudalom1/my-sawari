@@ -109,8 +109,8 @@ export async function adminIntegrationStatus(user, targetUser, { targetReady, in
     const apiCurrent = check.key && observation.apiConfigKey === check.key;
     const deliveryCurrent = config.enabled && observation.lastWebhookConfigKey === webhookConfigKey(config);
     const challengeCurrent = config.enabled && observation.webhookConfigKey === webhookConfigKey(config);
-    const enabled = provider === "wati" ? sync.enabled : config.enabled;
-    const issues = provider === "wati" ? sync.issues : config.enabled ? [...new Map([...config.issues, ...check.issues, ...sync.issues].map(issue => [`${issue.variable}:${issue.problem}`, issue])).values()] : [];
+    const enabled = provider === "wati" ? sync.enabled : config.enabled || sync.enabled;
+    const issues = provider === "wati" ? sync.issues : enabled ? [...new Map([...config.issues, ...check.issues, ...sync.issues].map(issue => [`${issue.variable}:${issue.problem}`, issue])).values()] : [];
     return { provider, source: config.source, enabled,
       configuration: { state: !enabled ? "disabled" : issues.length ? "not_configured" : "configured", issues },
       receiver: { state: !config.enabled ? "disabled" : config.issues.length ? "not_configured" : !targetReady ? "ingestion_user_unavailable" : !indexReady ? "awaiting_index" : "ready",

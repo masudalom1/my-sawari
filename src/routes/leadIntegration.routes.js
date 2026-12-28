@@ -6,7 +6,7 @@ import restrictTo from "../middlewares/restrictTo.middleware.js";
 import { PERMISSIONS } from "../config/rbacPermissions.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import { isLeadWebhookRequest } from "../integrations/config.js";
-import { leadIntegrationStatus, leadIntegrationAdminStatus, testLeadIntegrationConnection, leadIntegrationReviews, resolveLeadIntegrationReview, syncProviderLeads, syncAllWatiLeads, requireLeadReceiver, receiveLeadWebhook } from "../controllers/leadIntegration.controller.js";
+import { leadIntegrationStatus, leadIntegrationAdminStatus, testLeadIntegrationConnection, leadIntegrationReviews, resolveLeadIntegrationReview, syncProviderLeads, syncAllWatiLeads, syncNewLeads, requireLeadReceiver, receiveLeadWebhook } from "../controllers/leadIntegration.controller.js";
 
 const router = express.Router();
 router.use((req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
@@ -20,11 +20,14 @@ router.get("/status", protect, requirePermission(PERMISSIONS.leads.view), requir
 router.get("/reviews", protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create), asyncHandler(leadIntegrationReviews));
 router.post("/reviews/:id/resolve", protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create),
   requirePermission(PERMISSIONS.leads.edit), asyncHandler(resolveLeadIntegrationReview));
+router.post("/sync/new", protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create),
+  rateLimit({ windowMs: 60000, limit: 30, keyGenerator: req => String(req.user._id), standardHeaders: true, legacyHeaders: false,
+    message: { success: false, message: "Too many sync requests. Retry later." } }), asyncHandler(syncNewLeads));
 router.post("/sync/wati/all", protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create),
   rateLimit({ windowMs: 60000, limit: 60, keyGenerator: req => String(req.user._id), standardHeaders: true, legacyHeaders: false,
     message: { success: false, message: "Too many sync requests. Retry later." } }), asyncHandler(syncAllWatiLeads));
 router.post("/sync/:provider", protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create),
-  rateLimit({ windowMs: 60000, limit: 30, keyGenerator: req => String(req.user._id), standardHeaders: true, legacyHeaders: false,
+  rateLimit({ windowMs: 60000, limit: 60, keyGenerator: req => String(req.user._id), standardHeaders: true, legacyHeaders: false,
     message: { success: false, message: "Too many sync requests. Retry later." } }), asyncHandler(syncProviderLeads));
 router.use("/webhooks", rateLimit({
   windowMs: 60000, limit: 300, standardHeaders: true, legacyHeaders: false,

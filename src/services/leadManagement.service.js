@@ -191,6 +191,8 @@ export function missedLeadCondition() {
 }
 export function leadListSort(value = "newest") {
   if (value === "followup" || value === "followup_desc") return { nextFollowupDate: value === "followup" ? 1 : -1, _id: -1 };
+  // When the record was added here, unlike the enquiry's own (possibly older) date.
+  if (value === "created") return { createdAt: -1, _id: -1 };
   if (!["newest", "oldest"].includes(value)) throw new ApiError(400, "Invalid lead sort.");
   const direction = value === "oldest" ? 1 : -1;
   return { leadDate: direction, leadTime: direction, _id: direction };

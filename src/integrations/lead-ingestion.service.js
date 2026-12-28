@@ -69,7 +69,7 @@ const activeEnquiry = scope => ({ ...scope, status: { $nin: CLOSED_LEAD_STATUSES
 const MATCH_FIELDS = { _id: 1, __v: 1, lastActivityAt: 1, lastContactedDate: 1 };
 // New leads store +<country><number>. Older records may hold the same number
 // without the plus sign or, for Indian numbers only, without the country code.
-const phoneForms = phone => [phone, phone.slice(1), ...(/^\+91[1-9]\d{9}$/.test(phone) ? [phone.slice(3), `0${phone.slice(3)}`] : [])];
+export const phoneForms = phone => [phone, phone.slice(1), ...(/^\+91[1-9]\d{9}$/.test(phone) ? [phone.slice(3), `0${phone.slice(3)}`] : [])];
 // Mongoose applies the phone setter to query operands too, collapsing every
 // variant back to E.164. Literal collection reads preserve existing stored forms;
 // callers still supply the same business, active-lead and assignment restrictions.

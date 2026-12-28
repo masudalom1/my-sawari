@@ -5,6 +5,7 @@ import ApiError from "../utils/ApiError.js";
 import { normalizeLeadPhone, indiaLeadTime } from "../../shared/leadValidation.mjs";
 import { canManageBusinessLeads, leadManagementScope } from "../services/leadManagement.service.js";
 import { providerPhone } from "./payload.js";
+import { phoneForms } from "./lead-ingestion.service.js";
 
 const PAGE_SIZE = 1000, BATCH_SIZE = 100, CONCURRENCY = 10;
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -100,13 +101,14 @@ export function watiContactLead(contact, tenant) {
 // Existing save hooks generate the lead ID and status/priority defaults. Unique
 // (company, source, externalLeadId) makes concurrent/repeated imports atomic.
 // All writes are inserts; manual and previously imported records stay unchanged.
-export async function importWatiContacts(contacts, user, sync) {
+// Automatic sync also skips customers who already have a lead from any source.
+export async function importWatiContacts(contacts, user, sync, { skipKnownPhones = false } = {}) {
   if (!canManageBusinessLeads(user)) throw new ApiError(403, "Only lead managers can import Wati contacts.");
   const tenant = new URL(sync.baseUrl).pathname.replace(/^\/|\/$/g, "");
   // Match existing Fleet ingestion: company is the integration actor's User ID.
   // The realtime room root may belong to a parent business and is not a lead
   // ownership key. Keep the existing lead visibility policy unchanged.
-  await leadManagementScope(user);
+  const scope = await leadManagementScope(user);
   const company = user._id;
   const counts = { fetched: contacts.length, imported: 0, duplicates: 0, skipped: 0, failed: 0 }, skippedReasons = {};
   for (let offset = 0; offset < contacts.length; offset += BATCH_SIZE) {
@@ -119,10 +121,17 @@ export async function importWatiContacts(contacts, user, sync) {
       { externalContactId: { $in: fields.map(item => item.externalContactId) }, $or: [{ externalLeadId: /^wati:contact:[^:]+$/ }, { externalLeadId: null }] },
     ] }).select("externalContactId externalLeadId").lean() : [];
     const ids = new Set(existing.map(item => item.externalContactId)), externalIds = new Set(existing.map(item => item.externalLeadId));
+    // Literal reads: the phone setter would collapse older stored number forms.
+    const knownPhones = new Set(skipKnownPhones && fields.length ? await VercelLead.collection.distinct("mobileNumber",
+      { company: scope.company, mobileNumber: { $in: fields.flatMap(item => phoneForms(item.mobileNumber)) } }) : []);
     const pending = [];
     for (const item of batch) {
       if (item.reason) { counts.skipped++; skippedReasons[item.reason] = (skippedReasons[item.reason] || 0) + 1; continue; }
       if (ids.has(item.fields.externalContactId) || externalIds.has(item.fields.externalLeadId)) { counts.duplicates++; continue; }
+      if (skipKnownPhones) {
+        if (phoneForms(item.fields.mobileNumber).some(phone => knownPhones.has(phone))) { counts.duplicates++; continue; }
+        knownPhones.add(item.fields.mobileNumber);
+      }
       ids.add(item.fields.externalContactId); externalIds.add(item.fields.externalLeadId);
       pending.push(item.fields);
     }

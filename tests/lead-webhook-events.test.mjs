@@ -214,13 +214,19 @@ test("durable provider events handle matching, retries, conversations, cross-pro
     Object.assign(process.env, { KNOWLARITY_SYNC_ENABLED: "true", KNOWLARITY_SYNC_API_BASE_URL: "https://kpi.knowlarity.com",
       KNOWLARITY_API_CHANNEL: "Basic", KNOWLARITY_API_KEY: "fixture-api-key", KNOWLARITY_API_AUTHORIZATION: "fixture-authorization" });
     const original = axios.get, calls = [];
-    axios.get = async (url, options) => { calls.push({ url, options }); return { data: { objects: [{ ...cdr("history-call", phone(13)), type: undefined, Call_Type: false }], meta: { next: "/Basic/v1/account/calllog?offset=1&limit=1", limit: 1 } } }; };
+    axios.get = async (url, options) => { calls.push({ url, options }); return { data: { objects: [{ ...cdr("history-call", phone(13)), type: undefined, Call_Type: false }], meta: { limit: 1, total_count: 2,
+      next: new URL(url).searchParams.get("offset") === "0" ? "/api/kcdr-sr?limit=1&offset=1&user_id=1&is_outgoing=0&start_time__gt=2026-12-25T23%3A59%3A59%2B05%3A30" : "" } } }; };
     try {
       const body = { from: "2026-12-26", to: "2026-12-26", limit: 1 };
       const first = await api("POST", `${root}/sync/knowlarity`, body); assert.equal(first.status, 200); assert.equal(first.json.created, 1);
       assert.equal(first.json.pagination.hasMore, true); assert.equal(calls[0].options.headers["x-api-key"], "fixture-api-key");
-      assert.equal(calls[0].options.headers.start_time, "2026-12-26 00:00:00+05:30");
+      const query = index => new URL(calls[index].url).searchParams;
+      assert.equal(calls[0].options.headers.start_time, undefined);
+      assert.equal(query(0).get("start_time"), "2026-12-25 23:59:59+05:30"); assert.equal(query(0).get("end_time"), "2026-12-27 00:00:00+05:30");
+      assert.equal(first.json.pagination.total, 2);
       assert.equal((await api("POST", `${root}/sync/knowlarity`, { ...body, cursor: first.json.pagination.cursor })).json.replayed, 1);
+      assert.equal(new URL(calls[1].url).pathname, "/Basic/v1/account/calllog"); assert.equal(query(1).get("offset"), "1");
+      assert.equal(query(1).get("start_time"), query(0).get("start_time")); assert.equal(query(1).get("knowlarity_number"), env.KNOWLARITY_NUMBER);
       assert.equal((await post("knowlarity", cdr("history-call", phone(13)))).json.replayed, 1);
       const count = calls.length;
       assert.equal((await api("POST", `${root}/sync/knowlarity`, { ...body, cursor: "https://attacker.invalid/history" })).status, 400);
