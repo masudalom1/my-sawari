@@ -1,4 +1,5 @@
 import express from "express";
+import rateLimit from "express-rate-limit";
 import { cacheResponse } from "../realtime/responseCache.js";
 import protect from "../middlewares/auth.middleware.js";
 import requirePermission from "../middlewares/requirePermission.middleware.js";
@@ -6,7 +7,7 @@ import { PERMISSIONS } from "../config/rbacPermissions.js";
 import {
   getManagedLeads, getManagedLead, getLeadManagementOptions, getManagedLeadStats, getLeadSalesExecutives,
   createManagedLead, updateManagedLead, addManagedFollowup, ingestManagedLead, markManagedLeadContacted,
-  getLeadNotifications, markLeadNotificationsRead,
+  getLeadNotifications, markLeadNotificationsRead, exportManagedLeads, deleteManagedLead,
 } from "../controllers/leadManagement.controller.js";
 
 import {
@@ -58,12 +59,16 @@ router.get("/manage/stats", ...leadRead, getManagedLeadStats);
 router.get("/manage/sales-executives", ...leadRead, getLeadSalesExecutives);
 router.get("/manage/notifications", ...leadRead, getLeadNotifications);
 router.post("/manage/notifications/read", ...leadRead, markLeadNotificationsRead);
+router.get("/manage/export", ...leadRead, requirePermission(PERMISSIONS.leads.export),
+  rateLimit({ windowMs: 60000, limit: 10, keyGenerator: req => String(req.user._id), standardHeaders: true, legacyHeaders: false,
+    message: { success: false, message: "Too many exports. Retry in a minute." } }), exportManagedLeads);
 router.get("/manage", ...leadRead, getManagedLeads);
 router.post("/manage", ...leadRead, requirePermission(PERMISSIONS.leads.create), createManagedLead);
 router.post("/manage/ingest", ...leadRead, requirePermission(PERMISSIONS.leads.create), ingestManagedLead);
 router.get("/manage/:id", ...leadRead, getManagedLead);
 router.put("/manage/:id", ...leadRead, requirePermission(PERMISSIONS.leads.edit), updateManagedLead);
 router.patch("/manage/:id", ...leadRead, requirePermission(PERMISSIONS.leads.edit), updateManagedLead);
+router.delete("/manage/:id", ...leadRead, requirePermission(PERMISSIONS.leads.delete), deleteManagedLead);
 router.post("/manage/:id/followups", ...leadRead, requirePermission(PERMISSIONS.leads.edit), addManagedFollowup);
 router.post("/manage/:id/contacted", ...leadRead, requirePermission(PERMISSIONS.leads.edit), markManagedLeadContacted);
 

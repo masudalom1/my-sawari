@@ -19,8 +19,15 @@ const routeDirectory = path.resolve(
 test("central registry defines unique stable permission keys", () => {
   assert.deepEqual(RBAC_PERMISSION_KEYS, [
     "page.leads.view",
+    "page.leads.viewAll",
+    "page.leads.viewTeam",
+    "page.leads.viewUnassigned",
     "page.leads.create",
     "page.leads.edit",
+    "page.leads.assign",
+    "page.leads.delete",
+    "page.leads.export",
+    "page.leads.sync",
     "page.dashboard.view",
     "page.dashboard.create",
     "page.dashboard.edit",

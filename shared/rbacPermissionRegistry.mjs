@@ -1,4 +1,5 @@
 import { HR_MODULE_DEFINITIONS, HR_ACTION_DEFINITIONS } from "./hrPermissions.mjs";
+import { USER_ROLES } from "./userRoles.mjs";
 
 export const PERMISSION_MODULES = Object.freeze([
   {
@@ -7,7 +8,9 @@ export const PERMISSION_MODULES = Object.freeze([
     href: "/lead-management",
     group: "Fleet Dashboard",
     navigation: true,
-    actions: ["view", "create", "edit"],
+    // viewAll, viewTeam and viewUnassigned widen View; without them a user
+    // sees only the leads assigned to them.
+    actions: ["view", "viewAll", "viewTeam", "viewUnassigned", "create", "edit", "assign", "delete", "export", "sync"],
   },
   {
     key: "dashboard",
@@ -233,6 +236,11 @@ export const PERMISSION_MODULES = Object.freeze([
 export const PERMISSION_ACTIONS = Object.freeze({
   ...HR_ACTION_DEFINITIONS,
   view: { key: "view", label: "View", description: "Page and sidebar visibility" },
+  viewAll: { key: "viewAll", label: "View all", description: "See every lead of the business, not only assigned leads", scope: true },
+  viewTeam: { key: "viewTeam", label: "View team", description: "See leads assigned to people who report to this user (Reporting manager in Employees)", scope: true },
+  viewUnassigned: { key: "viewUnassigned", label: "View unassigned", description: "See leads that have no owner yet", scope: true },
+  assign: { key: "assign", label: "Assign", description: "Give a lead to any Sales Executive or remove its owner. Needs Edit" },
+  sync: { key: "sync", label: "Sync", description: "Fetch and import leads from connected providers. Needs Create" },
   create: { key: "create", label: "Create", description: "Create records or users" },
   edit: { key: "edit", label: "Edit", description: "Edit existing records" },
   viewBank: { key: "viewBank", label: "View bank details", description: "View authorized payment account information" },
@@ -248,7 +256,7 @@ export const PERMISSION_ACTIONS = Object.freeze({
     description: "Cancel a booking before handover",
   },
   delete: { key: "delete", label: "Delete", description: "Delete records" },
-  export: { key: "export", label: "Export", description: "Export payment history" },
+  export: { key: "export", label: "Export", description: "Download records as a file" },
   collect: { key: "collect", label: "Collect", description: "Record a cash collection" },
   verify: { key: "verify", label: "Verify", description: "Verify a UPI payment" },
   revoke: {
@@ -300,15 +308,39 @@ export const DEFAULT_ROLE_PERMISSION_VALUES = Object.freeze({
   [PERMISSIONS.bookings.cancel]: true,
 });
 
-export const DEFAULT_ROLE_PERMISSION_OVERRIDES = Object.freeze({
-  OPERATIONS_EXECUTIVE: Object.freeze({
-    [PERMISSIONS.vehicleHandovers.view]: true,
-    [PERMISSIONS.vehicleHandovers.create]: true,
-    [PERMISSIONS.vehicleHandovers.edit]: true,
-    [PERMISSIONS.vehicleReturns.view]: true,
-    [PERMISSIONS.vehicleReturns.create]: true,
-  }),
+// Which leads a role sees once it has Lead Management View. Every key is explicit,
+// so the editor shows it and one user can be given more than their role.
+// Only Sales Executives can own a lead: "assigned only" is empty for other roles.
+const LEAD_MANAGERS = ["ADMIN", "BRANCH_MANAGER", "SALES_MANAGER", "FLEET_MANAGER"];
+const leadDefaults = role => ({
+  [PERMISSIONS.leads.viewAll]: role !== "SALES_EXECUTIVE",
+  [PERMISSIONS.leads.viewTeam]: false,
+  [PERMISSIONS.leads.viewUnassigned]: false,
+  [PERMISSIONS.leads.assign]: LEAD_MANAGERS.includes(role),
+  [PERMISSIONS.leads.sync]: LEAD_MANAGERS.includes(role),
+  [PERMISSIONS.leads.export]: role === "ADMIN",
+  [PERMISSIONS.leads.delete]: role === "ADMIN",
 });
+
+export const DEFAULT_ROLE_PERMISSION_OVERRIDES = Object.freeze(Object.fromEntries(
+  USER_ROLES.filter(role => role !== "SUPER_ADMIN").map(role => [role, Object.freeze({
+    ...leadDefaults(role),
+    ...(role === "OPERATIONS_EXECUTIVE" ? {
+      [PERMISSIONS.vehicleHandovers.view]: true,
+      [PERMISSIONS.vehicleHandovers.create]: true,
+      [PERMISSIONS.vehicleHandovers.edit]: true,
+      [PERMISSIONS.vehicleReturns.view]: true,
+      [PERMISSIONS.vehicleReturns.create]: true,
+    } : {}),
+  })]),
+));
+
+// Lead actions and scopes do nothing without Lead Management View, so on their
+// own they are not counted as access.
+export function countAllowedPermissions(permissions) {
+  const lead = new Set(Object.values(PERMISSIONS.leads)), leads = permissions?.[PERMISSIONS.leads.view] === true;
+  return Object.entries(permissions || {}).filter(([key, allowed]) => allowed === true && (leads || !lead.has(key))).length;
+}
 
 export function defaultPermissionsForRole(role) {
   return {

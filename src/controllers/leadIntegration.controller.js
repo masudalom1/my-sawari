@@ -1,6 +1,6 @@
 import LeadEvent from "../models/leadIntegrationEvent.model.js";
 import ApiError from "../utils/ApiError.js";
-import { canManageBusinessLeads, positiveInteger, objectId, leadManagementScope } from "../services/leadManagement.service.js";
+import { leadAccess, positiveInteger, objectId, leadManagementScope } from "../services/leadManagement.service.js";
 import { LEAD_PROVIDERS, leadIntegrationConfig, publicIntegrationConfig } from "../integrations/config.js";
 import { ingestProviderEvent, receiptIndexReady, leadEventIndexesReady, resolveProviderReview } from "../integrations/lead-ingestion.service.js";
 import { knowlarityLeads } from "../integrations/knowlarity.adapter.js";
@@ -35,7 +35,6 @@ export function requireLeadReceiver(req, res, next) {
 }
 
 export async function leadIntegrationStatus(req, res) {
-  if (!canManageBusinessLeads(req.user)) throw new ApiError(403, "Only lead managers can inspect integrations.");
   const configs = Object.keys(LEAD_PROVIDERS).map(provider => leadIntegrationConfig(provider));
   let targetReady = false, indexReady = false;
   const targetId = process.env.LEAD_INTEGRATION_USER_ID?.trim();
@@ -48,7 +47,8 @@ export async function leadIntegrationStatus(req, res) {
       catch (error) { if (error.code !== 26) throw error; }
     }
   }
-  const needsReview = await LeadEvent.countDocuments({ kind: "event", businessName: req.user.businessName, status: "needs_review" });
+  // Unmatched activity belongs to no lead yet, so only a user who sees all leads may review it.
+  const needsReview = !(await leadAccess(req.user)).all ? 0 : await LeadEvent.countDocuments({ kind: "event", businessName: req.user.businessName, status: "needs_review" });
   res.json({ success: true, needsReview, autoSync: autoSyncEnabled() && [...syncs.values()].some(sync => sync.enabled && !sync.issues.length),
     autoSyncState: autoSyncState(req.user.businessName), historySync: await currentSyncJob(req.user.businessName), data: configs.map(config => {
     const status = publicIntegrationConfig(config);
@@ -140,7 +140,6 @@ export async function syncProviderLeads(req, res) {
 // "Sync new leads now". Joins the server's own schedule; a long run continues on
 // the server and reports through LEAD_SYNC_COMPLETED.
 export async function syncNewLeads(req, res) {
-  if (!canManageBusinessLeads(req.user)) throw new ApiError(403, "Only lead managers can sync enquiries.");
   if (!autoSyncEnabled()) throw new ApiError(404, "Automatic lead sync is disabled.");
   if (Object.keys(req.query).length || Object.keys(req.body || {}).length) throw new ApiError(400, "Automatic lead sync accepts no parameters.");
   let timer;
@@ -160,11 +159,9 @@ export async function startLeadHistorySync(req, res) {
   res.status(started ? 202 : 200).json({ success: true, started, job });
 }
 export async function leadHistorySyncStatus(req, res) {
-  if (!canManageBusinessLeads(req.user)) throw new ApiError(403, "Only lead managers can sync enquiries.");
   res.json({ success: true, job: await currentSyncJob(req.user.businessName) });
 }
 export async function stopLeadHistorySync(req, res) {
-  if (!canManageBusinessLeads(req.user)) throw new ApiError(403, "Only lead managers can sync enquiries.");
   res.json({ success: true, job: await stopHistorySync(req.user.businessName) });
 }
 
@@ -253,7 +250,7 @@ export async function receiveLeadWebhook(req, res) {
 }
 
 export async function leadIntegrationReviews(req, res) {
-  if (!canManageBusinessLeads(req.user)) throw new ApiError(403, "Only lead managers can review unmatched activity.");
+  if (!(await leadAccess(req.user)).all) throw new ApiError(403, "Access to all leads is required to review unmatched activity.");
   if (Object.keys(req.query).some(key => !["page", "limit"].includes(key))) throw new ApiError(400, "Invalid review filter.");
   const page = positiveInteger(req.query.page, 1, 100000), limit = positiveInteger(req.query.limit, 25, 100);
   const filter = { businessName: req.user.businessName, kind: "event", status: "needs_review" };

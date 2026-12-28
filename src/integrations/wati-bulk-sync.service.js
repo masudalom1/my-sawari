@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import VercelLead from "../models/vercelLead.model.js";
 import ApiError from "../utils/ApiError.js";
 import { normalizeLeadPhone, indiaLeadTime } from "../../shared/leadValidation.mjs";
-import { canManageBusinessLeads, leadManagementScope } from "../services/leadManagement.service.js";
+import { leadAccess, leadManagementScope } from "../services/leadManagement.service.js";
 import { providerPhone } from "./payload.js";
 import { phoneForms } from "./lead-ingestion.service.js";
 
@@ -103,7 +103,7 @@ export function watiContactLead(contact, tenant) {
 // All writes are inserts; manual and previously imported records stay unchanged.
 // Automatic sync also skips customers who already have a lead from any source.
 export async function importWatiContacts(contacts, user, sync, { skipKnownPhones = false } = {}) {
-  if (!canManageBusinessLeads(user)) throw new ApiError(403, "Only lead managers can import Wati contacts.");
+  if (!(await leadAccess(user)).all) throw new ApiError(403, "Access to all leads is required to import Wati contacts.");
   const tenant = new URL(sync.baseUrl).pathname.replace(/^\/|\/$/g, "");
   // Match existing Fleet ingestion: company is the integration actor's User ID.
   // The realtime room root may belong to a parent business and is not a lead

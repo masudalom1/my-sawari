@@ -2,7 +2,7 @@ import User from "../models/user.model.js";
 import ApiError from "../utils/ApiError.js";
 import { PERMISSIONS } from "../config/rbacPermissions.js";
 import { resolveUserPermissions } from "../services/permissionResolver.js";
-import { canManageBusinessLeads } from "../services/leadManagement.service.js";
+import { leadAccess } from "../services/leadManagement.service.js";
 import { LEAD_PROVIDERS } from "./config.js";
 import { receiptIndexReady, leadEventIndexesReady } from "./lead-ingestion.service.js";
 import { leadSyncConfig } from "./lead-sync.service.js";
@@ -10,15 +10,15 @@ import { leadSyncConfig } from "./lead-sync.service.js";
 export async function ingestionUser(userId, businessName) {
   const user = await User.findById(userId).select("role businessName accountStatus deletedAt permissionOverrides").lean();
   if (businessName && user && user.businessName !== businessName) throw new ApiError(403, "Integration access is restricted to its business.");
-  if (!user || user.accountStatus !== "ACTIVE" || user.deletedAt || !user.businessName?.trim() || !canManageBusinessLeads(user)) throw new ApiError(503, "The ingestion user is unavailable.");
+  if (!user || user.accountStatus !== "ACTIVE" || user.deletedAt || !user.businessName?.trim()) throw new ApiError(503, "The ingestion user is unavailable.");
   const access = await resolveUserPermissions(user, { fresh: true });
-  if (![PERMISSIONS.leads.view, PERMISSIONS.leads.create].every(key => access.effectivePermissions[key] === true)) throw new ApiError(503, "The ingestion user is not authorized.");
+  if (![PERMISSIONS.leads.view, PERMISSIONS.leads.viewAll, PERMISSIONS.leads.create].every(key => access.effectivePermissions[key] === true)) throw new ApiError(503, "The ingestion user is not authorized.");
   return user;
 }
 
-// `requester` is the signed-in manager, or null for the server's own schedule.
+// `requester` is the signed-in user, or null for the server's own schedule.
 export async function leadSyncTarget(provider, requester = null) {
-  if (requester && !canManageBusinessLeads(requester)) throw new ApiError(403, "Only lead managers can sync enquiries.");
+  if (requester && !(await leadAccess(requester)).sync) throw new ApiError(403, "You do not have permission to sync leads.");
   const sync = leadSyncConfig(provider);
   if (!sync.enabled) throw new ApiError(404, "History sync is disabled or unsupported for this provider.");
   // Fetching is outbound: it needs no callback number, secret or enable flag.

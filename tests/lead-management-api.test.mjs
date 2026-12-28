@@ -6,7 +6,7 @@ import { leadListFilter, leadListSort, indiaLeadDay } from "../src/services/lead
 import { applyLeadManagementIndexes } from "../scripts/migrate-lead-indexes.mjs";
 
 const root = "/leads/manage";
-const allGrants = Object.fromEntries(Object.values(PERMISSIONS.leads).map(key => [key, true]));
+const allGrants = Object.fromEntries(["view", "create", "edit"].map(action => [PERMISSIONS.leads[action], true]));
 
 test("lead query validation preserves authorization predicates and bounds inputs", () => {
   const base = { company: "company", isDeleted: false, $and: [{ leadOwner: "self" }] };
@@ -80,7 +80,7 @@ test("fleet lead APIs cover CRUD, filters, statistics, permissions and assignmen
     for (const role of ["ADMIN", "SALES_EXECUTIVE", "SALES_MANAGER"]) assert.equal((await grant(role, allGrants)).status, 200);
     assert.equal((await grant("CUSTOMER_SUPPORT", { ...allGrants, [PERMISSIONS.leads.create]: false, [PERMISSIONS.leads.edit]: false })).status, 200);
     assert.equal((await viewerApi("POST", root, { phoneNumber: "9876543210", source: "Manual" })).status, 403);
-    assert.equal((await grant("CUSTOMER_SUPPORT", allGrants)).status, 200);
+    assert.equal((await grant("CUSTOMER_SUPPORT", { ...allGrants, [PERMISSIONS.leads.viewAll]: false })).status, 200);
     assert.equal((await viewerApi("POST", root, { phoneNumber: "9876543210", source: "Manual" })).status, 403, "assigned-only non-sales roles cannot create unassigned leads");
     assert.equal((await grant("CUSTOMER_SUPPORT", { ...allGrants, [PERMISSIONS.leads.create]: false, [PERMISSIONS.leads.edit]: false })).status, 200);
     assert.equal((await secondApi("GET", "/leads/booking")).status, 403, "lead permissions do not grant bookings access");
@@ -124,8 +124,8 @@ test("fleet lead APIs cover CRUD, filters, statistics, permissions and assignmen
     assert.equal((await api("GET", `${root}/not-an-id`)).status, 400);
     assert.equal((await api("GET", `${root}/000000000000000000000001`)).status, 404);
     const independent = await create({ name: "Independent enquiry" }); assert.notEqual(independent, crudId);
-    assert.equal((await api("DELETE", `${root}/${crudId}`)).status, 404);
-    assert.ok(await Lead.exists({ _id: crudId, isDeleted: false }), "no permanent deletion route was introduced");
+    assert.equal((await api("DELETE", `${root}/${crudId}`)).status, 400, "deleting needs the lead's version");
+    assert.ok(await Lead.exists({ _id: crudId, isDeleted: false }), "the refused delete changed nothing");
   });
 
   await t.test("sales access is assigned-only for list, detail, updates, follow-ups and statistics", async () => {

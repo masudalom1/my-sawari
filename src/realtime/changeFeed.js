@@ -281,7 +281,8 @@ function scheduleEmit(topics, companyId) {
 // (realtime/authCache.js) use it to keep unrelated entries.
 function invalidate(topics, meta) {
   generation += 1;
-  if (!topics || topics.some((topic) => ["users", "permissions"].includes(topic))) clearLeadAudience();
+  // Employees decide who is in a manager's team.
+  if (!topics || topics.some((topic) => ["users", "permissions", "hr-employees:shared-v2"].includes(topic))) clearLeadAudience();
   if (
     !topics ||
     topics.some(
@@ -313,6 +314,16 @@ export function markChanged(topics = ALL_TOPICS, companyId = null, meta) {
 export function markLeadsChanged(ownerId) {
   invalidate(["leads"]);
   return notifyLeadReaders(ownerId);
+}
+
+// A role policy belongs to a business, whose accounts can be in different company
+// rooms. Everyone affected must re-check access, not only the Admin's own room.
+function announceAccess(businessName, role = null) {
+  if (!io || !businessName) return;
+  const rooms = new Set();
+  for (const { data } of io.of("/").sockets.values())
+    if (data.companyId && data.businessName === businessName && (!role || data.role === role)) rooms.add(data.companyId);
+  for (const companyId of rooms) scheduleEmit(["permissions"], companyId);
 }
 
 // ---------- Write-request tracking ----------
@@ -449,6 +460,7 @@ export function trackWriteRequests(req, res, next) {
       invalidate(topics, commitMeta);
     else {
       markChanged(topics, companyIdForUser(req.user), commitMeta);
+      if (topics.includes("permissions")) announceAccess(req.user?.businessName);
       if (topics.includes("leads") && req.user) void notifyLeadReaders(req.user._id);
     }
   });
@@ -584,6 +596,7 @@ async function runChangeStream() {
         "fullDocument.createdBy": 1,
         "fullDocument.updatedBy": 1,
         "fullDocument.businessName": 1,
+        "fullDocument.role": 1,
         "fullDocument._id": 1,
         "fullDocument.vehicle": 1,
         "fullDocumentBeforeChange.company": 1,
@@ -711,6 +724,8 @@ async function publishChange(change) {
       if (change.lead) announceLead(change.lead);
       else void notifyLeadReaders(rawCompanyId);
     } else markChanged(scopedTopics, companyId, detail);
+    if (change.ns?.coll === "rolepermissions")
+      announceAccess(change.fullDocument?.businessName, change.fullDocument?.role);
   }
 }
 

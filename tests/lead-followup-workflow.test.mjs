@@ -31,7 +31,7 @@ test("Lead follow-up workflow keeps filters, permissions, reminders and history 
   const foreign = await createUserAndLogin(ctx.base, { businessName: "Other workflow", role: "SALES_EXECUTIVE" });
   const viewer = await createUserAndLogin(ctx.base, { businessName: "Followup workflow", role: "CUSTOMER_SUPPORT" });
   const api = client(ctx.base, manager.token), own = client(ctx.base, sales.token), otherApi = client(ctx.base, other.token), viewerApi = client(ctx.base, viewer.token);
-  const grants = Object.fromEntries(Object.values(PERMISSIONS.leads).map(key => [key, true]));
+  const grants = Object.fromEntries(["view", "create", "edit"].map(action => [PERMISSIONS.leads[action], true]));
   await api("PUT", "/auth/roles/SALES_EXECUTIVE/permissions", { permissions: grants });
   await api("PUT", "/auth/roles/CUSTOMER_SUPPORT/permissions", { permissions: { [PERMISSIONS.leads.view]: true } });
   const detail = async (id, who = api) => { const result = await who("GET", `${root}/${id}`); assert.equal(result.status, 200); return result.json.data; };

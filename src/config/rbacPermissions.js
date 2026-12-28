@@ -1,5 +1,6 @@
 import { USER_ROLES } from "../models/user.model.js";
 import {
+  countAllowedPermissions,
   isRegisteredPermissionMap,
   isRegisteredUserOverrideMap,
   DEFAULT_ROLE_PERMISSION_OVERRIDES,
@@ -11,6 +12,7 @@ import {
 } from "../../shared/rbacPermissionRegistry.mjs";
 
 export {
+  countAllowedPermissions,
   DEFAULT_ROLE_PERMISSION_OVERRIDES,
   DEFAULT_ROLE_PERMISSION_VALUES,
   defaultPermissionsForRole,

@@ -8,7 +8,7 @@ import { LEAD_PROVIDERS } from "./config.js";
 import { providerEventId } from "./payload.js";
 import ApiError from "../utils/ApiError.js";
 import { CLOSED_LEAD_STATUSES } from "../../shared/leadManagement.mjs";
-import { boundedText, leadManagementScope, validateLeadInput, canManageBusinessLeads } from "../services/leadManagement.service.js";
+import { boundedText, leadManagementScope, validateLeadInput, leadAccess, canSeeLead } from "../services/leadManagement.service.js";
 
 const receipt = lead => ({ _id: lead._id, id: String(lead._id), leadId: lead.leadId, __v: lead.__v, version: lead.__v ?? 0 });
 const receiptIndexes = VercelLead.schema.indexes().filter(([, options]) => options.name === "unique_external_lead")
@@ -36,7 +36,7 @@ export async function ingestLead(input, user, { acknowledgeArchived = false } = 
     const lead = await VercelLead.findOne(key).select("leadId __v leadOwner isDeleted").lean();
     if (!lead) return null;
     if (lead.isDeleted && acknowledgeArchived) return { replayed: true, ignored: true, reason: "archived" };
-    if (lead.isDeleted || !canManageBusinessLeads(user) && String(lead.leadOwner || "") !== String(user._id)) throw new ApiError(404, "Lead not found.");
+    if (lead.isDeleted || !canSeeLead(await leadAccess(user), lead)) throw new ApiError(404, "Lead not found.");
     return { replayed: true, data: receipt(lead) };
   };
   const existing = await readReplay();
@@ -149,7 +149,7 @@ async function appendEventToLead(lead, event, user, session) {
 // Calls: every unique provider call ID becomes its own lead, whoever is calling.
 // Messages: a conversation continues on the customer's open enquiry.
 export async function ingestProviderEvent(event, user, { bulk = false, savedAt = null, scope: verifiedScope = null } = {}) {
-  if (!canManageBusinessLeads(user)) throw new ApiError(403, "A lead manager is required for provider ingestion.");
+  if (!(await leadAccess(user)).all) throw new ApiError(403, "Access to all leads is required for provider ingestion.");
   const source = LEAD_PROVIDERS[event?.provider]?.source;
   if (!source || !["incoming_call", "incoming_message"].includes(event.eventType)) throw new ApiError(400, "Unsupported provider event.");
   const externalEventId = providerEventId(event.externalEventId);
@@ -277,7 +277,7 @@ export async function ingestNewCustomers(events, user) {
 
 export async function resolveProviderReview(eventId, targetLeadId, user) {
   const scope = await leadManagementScope(user);
-  if (!canManageBusinessLeads(user)) throw new ApiError(403, "Only lead managers can resolve incoming activity.");
+  if (!(await leadAccess(user)).all) throw new ApiError(403, "Access to all leads is required to resolve incoming activity.");
   if (!await leadEventIndexesReady()) throw new ApiError(503, "Lead event indexes must be deployed before review.");
   return mongoose.connection.transaction(async session => {
     const filter = { _id: eventId, kind: "event", businessName: user.businessName };

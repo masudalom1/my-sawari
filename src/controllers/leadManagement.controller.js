@@ -12,6 +12,7 @@ import {
   activeLeadExecutives, leadListSort, indiaLeadDay, LEAD_LIST_FIELDS, serializeLead as serialize,
 } from "../services/leadManagement.service.js";
 import { leadMarkers, listNotifications, markAllRead, markLeadRead, unreadCounts } from "../services/leadNotifications.service.js";
+import User from "../models/user.model.js";
 import { announceRead } from "../realtime/leadEvents.js";
 
 const LIST_PROJECTION = Object.fromEntries(LEAD_LIST_FIELDS.map(field => [field, 1]));
@@ -58,6 +59,50 @@ export const getManagedLeads = asyncHandler(async (req, res) => {
   res.set("Cache-Control", "no-store");
   const markers = await leadMarkers(req.user, rows);
   res.json({ success: true, data: visibleRows.map(({ __own, ...row }) => ({ ...serialize(row), ...markers.get(String(row._id)) })), pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) } });
+});
+
+const EXPORT_COLUMNS = [["Lead ID", "leadId"], ["Date", "leadDate"], ["Time", "leadTime"], ["Customer", "customerName"], ["Phone", "mobileNumber"], ["Source", "source"],
+  ["Status", "status"], ["Priority", "priority"], ["Lead owner", "leadOwner"], ["Vehicle type", "vehicleType"], ["Vehicle", "vehicleName"], ["From", "fromDate"], ["To", "toDate"],
+  ["Next follow-up", "nextFollowupDate"], ["Missed call", "missedCall"], ["Added", "createdAt"]];
+const indiaStamp = (value, time) => new Date(value.getTime() + 19800000).toISOString().slice(0, time ? 16 : 10).replace("T", " ");
+const csvCell = value => {
+  let text = value == null ? "" : value === true ? "Yes" : value === false ? "No" : String(value);
+  // Customer text must never run as a spreadsheet formula. Phone numbers keep their "+".
+  if (/^[=+\-@\t\r]/.test(text) && !/^\+\d+$/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+};
+// The same scope, filters and search as the list, without pagination.
+export const exportManagedLeads = asyncHandler(async (req, res) => {
+  const { sort, page: _page, limit: _limit, ...query } = req.query;
+  const filter = leadListFilter(query, await leadManagementScope(req.user), new Date(), req.user), order = leadListSort(sort);
+  const names = new Map((await User.find({ businessName: req.user.businessName }).select("fullName").lean()).map(user => [String(user._id), user.fullName]));
+  const rows = VercelLead.collection.find(filter, { projection: Object.fromEntries(EXPORT_COLUMNS.map(([, field]) => [field, 1])), maxTimeMS: 60000, allowDiskUse: true }).sort(order);
+  try {
+    let first = await rows.next(); // A failed query is still a normal error response.
+    res.set({ "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="leads-${indiaStamp(new Date())}.csv"`, "Cache-Control": "no-store" });
+    res.write("\uFEFF" + EXPORT_COLUMNS.map(([label]) => label).join(",") + "\r\n");
+    for (let row = first; row && !res.destroyed; row = await rows.next()) {
+      const line = EXPORT_COLUMNS.map(([, field]) => csvCell(field === "leadOwner" ? names.get(String(row.leadOwner)) || ""
+        : row[field] instanceof Date ? indiaStamp(row[field], ["createdAt", "nextFollowupDate"].includes(field)) : row[field])).join(",") + "\r\n";
+      if (!res.write(line)) await new Promise(resolve => { res.once("drain", resolve); res.once("close", resolve); });
+    }
+    res.end();
+  } catch (error) {
+    if (!res.headersSent) throw error;
+    res.destroy(error); // An incomplete file must not look complete.
+  } finally { await rows.close(); }
+});
+
+// Archives the lead: it leaves every list and count, and the record is kept.
+export const deleteManagedLead = asyncHandler(async (req, res) => {
+  const version = leadVersion(req.body?.version), scope = await leadManagementScope(req.user), current = await findLead(req, scope);
+  if (version !== (current.__v ?? 0)) throw stale();
+  const lead = await VercelLead.findOneAndUpdate({ ...scope, _id: current._id, __v: version }, {
+    $set: { isDeleted: true, updatedBy: req.user._id, lastActivityAt: new Date() }, $inc: { __v: 1 },
+    $push: { notes: { type: "system", message: "Lead deleted.", addedBy: req.user._id, statusAfterContact: current.status || "" } },
+  }, { returnDocument: "after", runValidators: true }).select("_id").lean();
+  if (!lead) throw stale();
+  res.json({ success: true, message: "Lead deleted." });
 });
 
 export const getLeadNotifications = asyncHandler(async (req, res) => {

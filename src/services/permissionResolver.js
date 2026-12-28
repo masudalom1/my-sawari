@@ -1,5 +1,6 @@
 import RolePermission from "../models/rolePermission.model.js";
 import {
+  countAllowedPermissions,
   getEffectivePermissions,
   normalizeStoredRolePermissionMap,
   RBAC_PERMISSION_KEYS,
@@ -50,9 +51,7 @@ export async function resolveUserPermissions(user, { fresh = false } = {}) {
     user.role,
   );
   const rolePermissionCount = Object.keys(rolePermissions).length;
-  const roleAllowedPermissionCount = Object.values(rolePermissions).filter(
-    (allowed) => allowed === true,
-  ).length;
+  const roleAllowedPermissionCount = countAllowedPermissions(rolePermissions);
 
   return {
     ...(fresh && { permissionRevision: policy?.revision || 0 }),
@@ -70,9 +69,7 @@ export async function resolveUserPermissions(user, { fresh = false } = {}) {
           : "configured",
     rolePermissionCount,
     roleAllowedPermissionCount,
-    effectivePermissionCount: Object.values(effectivePermissions).filter(
-      (allowed) => allowed === true,
-    ).length,
+    effectivePermissionCount: countAllowedPermissions(effectivePermissions),
   };
 }
 

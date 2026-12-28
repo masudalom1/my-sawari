@@ -169,7 +169,7 @@ test("RBAC management is tenant-scoped, protected, and enforced on dashboard API
   const emptyAccess = await employeeApi("GET", "/auth/permissions/me");
   assert.equal(emptyAccess.json.data.configured, true);
   assert.equal(emptyAccess.json.data.policyState, "configured");
-  assert.equal(emptyAccess.json.data.rolePermissionCount, 1);
+  assert.equal(emptyAccess.json.data.rolePermissionCount, 8, "booking cancellation and the seven explicit lead defaults");
   assert.equal(emptyAccess.json.data.roleAllowedPermissionCount, 1);
   assert.equal(emptyAccess.json.data.effectivePermissions["page.bookings.cancel"], true);
   assert.equal(emptyAccess.json.data.effectivePermissionCount, 1);

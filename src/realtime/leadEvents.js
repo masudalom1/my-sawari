@@ -11,14 +11,12 @@
 // nothing. Edits keep using "dashboard:changed".
 //
 // Recipients follow the REST list rules exactly: an active account of the same
-// business with leads.view, and for non-managers only leads they own. The company
+// business with leads.view, and only leads inside that user's lead scope. The company
 // room alone is not enough: accounts of one business may be registered separately,
 // which puts them in different rooms although they share the same lead list.
 import User from "../models/user.model.js";
 import VercelLead from "../models/vercelLead.model.js";
-import { PERMISSIONS } from "../config/rbacPermissions.js";
-import { resolveUserPermissions } from "../services/permissionResolver.js";
-import { LEAD_LIST_FIELDS, canManageBusinessLeads, serializeLead } from "../services/leadManagement.service.js";
+import { LEAD_LIST_FIELDS, canSeeLead, leadAccess, serializeLead } from "../services/leadManagement.service.js";
 import { eventIsNews, eventNotification, hasProviderEvent, isNewLead, leadNotification } from "../services/leadNotifications.service.js";
 
 const FLUSH_MS = 100;
@@ -34,15 +32,14 @@ export function startLeadEvents(server, onRefetch) { io = server; refetch = onRe
 export function stopLeadEvents() { clearTimeout(timer); timer = null; io = null; pending.clear(); activities.clear(); clearLeadAudience(); }
 export function clearLeadAudience() { version += 1; readers.clear(); }
 
-async function leadAccess(ids) {
+async function readerAccess(ids) {
   const missing = [...new Set(ids)].filter(id => !readers.has(id)), found = new Map(ids.map(id => [id, readers.get(id)])), at = version;
   if (missing.length) {
     const users = await User.find({ _id: { $in: missing } }).select("role businessName permissionOverrides accountStatus deletedAt").lean();
     for (const user of users) {
-      const access = { businessName: user.businessName?.trim() ? user.businessName : null, manager: canManageBusinessLeads(user), view: false, create: false };
+      const access = { businessName: user.businessName?.trim() ? user.businessName : null, view: false };
       if (user.accountStatus === "ACTIVE" && !user.deletedAt && access.businessName) {
-        const { effectivePermissions: allowed } = await resolveUserPermissions(user);
-        access.view = allowed[PERMISSIONS.leads.view] === true; access.create = allowed[PERMISSIONS.leads.create] === true;
+        Object.assign(access, await leadAccess(user));
       }
       found.set(String(user._id), access);
       // Access that changed while it was being read is never remembered.
@@ -56,10 +53,10 @@ async function leadAccess(ids) {
 async function leadReaders(businessName) {
   if (!io || !businessName) return [];
   const sockets = [...io.sockets.sockets.values()].filter(socket => socket.data.companyId);
-  const access = await leadAccess(sockets.map(socket => socket.data.userId));
+  const access = await readerAccess(sockets.map(socket => socket.data.userId));
   return sockets.map(socket => ({ socket, access: access.get(socket.data.userId) })).filter(({ access: reader }) => reader?.view && reader.businessName === businessName);
 }
-const businessOf = async ownerId => (await leadAccess([String(ownerId)])).get(String(ownerId))?.businessName;
+const businessOf = async ownerId => (await readerAccess([String(ownerId)])).get(String(ownerId))?.businessName;
 const askToRefetch = readers => { for (const companyId of new Set(readers.map(({ socket }) => socket.data.companyId))) refetch(companyId); };
 
 // Tells everyone who can read this business's leads to re-fetch. Holds no data.
@@ -69,7 +66,7 @@ export async function notifyLeadReaders(ownerId) {
   catch (error) { console.error("[realtime] lead notice failed:", error?.name || "Error"); }
 }
 
-const mayRead = ({ socket, access }, lead) => access.manager || String(lead.leadOwner || "") === socket.data.userId;
+const mayRead = ({ access }, lead) => canSeeLead(access, lead);
 const notifySocket = (socket, notification) => socket.emit("LEAD_NOTIFICATION", { companyId: socket.data.companyId, notification: { ...notification, unread: true } });
 
 async function flush() {
@@ -131,10 +128,10 @@ export function announceRead(userId, lead, unread) {
   }
 }
 
-// Sync progress holds counts only, for the managers who can start a sync.
+// Sync progress holds counts only, for users who can start a sync.
 export async function emitLeadSync(user, event, sync) {
   if (!io?.sockets.sockets.size) return;
   try {
-    for (const { socket, access } of await leadReaders(user.businessName)) if (access.manager && access.create) socket.emit(event, { companyId: socket.data.companyId, sync });
+    for (const { socket, access } of await leadReaders(user.businessName)) if (access.sync && access.create) socket.emit(event, { companyId: socket.data.companyId, sync });
   } catch (error) { console.error("[realtime] lead sync event failed:", error?.name || "Error"); }
 }

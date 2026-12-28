@@ -16,7 +16,7 @@ import Lead from "../models/lead.model.js";
 import { CLOSED_LEAD_STATUSES } from "../../shared/leadManagement.mjs";
 import LeadHistory from "../models/leadHistory.model.js";
 import { fleetReadScope } from "../services/fleetReadScope.js";
-import { leadManagementScope, indiaLeadDay } from "../services/leadManagement.service.js";
+import { bookingEnquiryScope, indiaLeadDay } from "../services/leadManagement.service.js";
 import Booking from "../models/booking.model.js";
 import Customer from "../models/customer.model.js";
 import Vehicle from "../models/vehicle.model.js";
@@ -3758,7 +3758,7 @@ export const createBookings = async (req, res, next) => {
 
     // Phone numbers identify customers, not unique rental enquiries. Reuse
     // only an unambiguous open enquiry; preserve closed/independent records.
-    const enquiryScope = await leadManagementScope(req.user);
+    const enquiryScope = await bookingEnquiryScope(req.user);
     const rentalFromDay = indiaLeadDay(finalFromDate), rentalToDay = indiaLeadDay(finalToDate);
     const candidates = await Lead.find({
       ...enquiryScope,

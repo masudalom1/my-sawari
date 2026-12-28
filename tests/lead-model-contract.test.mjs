@@ -110,7 +110,7 @@ test("Lead contract database constraints, API metadata and migration preserve ex
   const foreign = await createUserAndLogin(ctx.base, { businessName: "Foreign Contract Rentals", role: LEAD_SALES_ROLE });
   const api = client(ctx.base, admin.token), salesApi = client(ctx.base, sales.token);
   assert.equal((await User.collection.findOne({ _id: new mongoose.Types.ObjectId(sales.user.id) })).role, LEAD_SALES_ROLE);
-  await api("PUT", "/auth/roles/SALES_EXECUTIVE/permissions", { permissions: Object.fromEntries(Object.values(PERMISSIONS.leads).map(key => [key, true])) });
+  await api("PUT", "/auth/roles/SALES_EXECUTIVE/permissions", { permissions: Object.fromEntries(["view", "create", "edit"].map(action => [PERMISSIONS.leads[action], true])) });
   const create = values => Lead.create({ company: admin.user.id, createdBy: admin.user.id, source: "manual", phoneNumber: "9999999999", ...values });
   let id;
   await t.test("nullable fields, Sales Executive references, same-phone enquiries and non-unique indexes", async () => {

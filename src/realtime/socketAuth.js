@@ -60,6 +60,7 @@ export async function authenticateSocket(socket, next) {
     );
     socket.data.userId = String(user._id);
     socket.data.role = user.role;
+    socket.data.businessName = user.businessName || null;
     socket.data.companyId = (await resolveRootCompanyId(user)) || companyIdForUser(user);
     socket.data.tokenExp = typeof decoded.exp === "number" ? decoded.exp : null;
     next();
@@ -130,7 +131,7 @@ export async function revalidateSockets(io) {
 
   const ids = [...new Set(sockets.map((s) => s.data.userId).filter(Boolean))];
   const users = await User.find({ _id: { $in: ids } })
-    .select("_id role accountStatus deletedAt company createdBy")
+    .select("_id role businessName accountStatus deletedAt company createdBy")
     .lean();
   const byId = new Map(users.map((u) => [String(u._id), u]));
 
@@ -144,6 +145,7 @@ export async function revalidateSockets(io) {
     if (user.role !== socket.data.role) {
       socket.data.role = user.role;
     }
+    socket.data.businessName = user.businessName || null;
     socket.data.companyId = (await resolveRootCompanyId(user)) || companyIdForUser(user);
     const subscribed = applyRooms(socket);
     if (previousCompanyId !== socket.data.companyId) {

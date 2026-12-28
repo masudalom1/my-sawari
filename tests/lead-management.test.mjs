@@ -35,7 +35,7 @@ test("Lead Management APIs enforce access, scope, concurrency and ingestion idem
     assert.equal((await client(ctx.base)("GET", "/leads/manage")).status, 401);
     assert.equal((await salesApi("GET", "/leads/manage")).status, 403);
     const grant = (role, permissions) => api("PUT", `/auth/roles/${role}/permissions`, { permissions });
-    assert.equal((await grant("SALES_EXECUTIVE", Object.fromEntries(Object.values(PERMISSIONS.leads).map(key => [key, true])))).status, 200);
+    assert.equal((await grant("SALES_EXECUTIVE", Object.fromEntries(["view", "create", "edit"].map(action => [PERMISSIONS.leads[action], true])))).status, 200);
     assert.equal((await grant("CUSTOMER_SUPPORT", { [PERMISSIONS.leads.view]: true })).status, 200);
     assert.equal((await viewApi("POST", "/leads/manage", body)).status, 403);
     assert.equal((await salesApi("GET", "/leads/booking")).status, 403);

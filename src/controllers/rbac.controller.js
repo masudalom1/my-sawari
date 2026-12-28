@@ -12,6 +12,7 @@ import { getRbacEnforcementMode } from "../config/rbacEnforcement.js";
 import asyncHandler from "../utils/asyncHandler.js";
 import ApiError from "../utils/ApiError.js";
 import {
+  countAllowedPermissions,
   normalizePermissionMap,
   normalizeStoredRolePermissionMap,
   normalizeUserPermissionOverrideMap,
@@ -69,9 +70,7 @@ export const getRolePermissionConfiguration = asyncHandler(async (req, res) => {
     const permissions = role === "SUPER_ADMIN"
       ? Object.fromEntries(RBAC_PERMISSION_KEYS.map((key) => [key, true]))
       : normalizeStoredRolePermissionMap(policy?.permissions, role);
-    const allowedPermissionCount = Object.values(permissions).filter(
-      (allowed) => allowed === true,
-    ).length;
+    const allowedPermissionCount = countAllowedPermissions(permissions);
     return {
       role,
       permissions,
@@ -175,15 +174,11 @@ export const updateRolePermissionConfiguration = asyncHandler(
         role: policy.role,
         permissions: toPlainPermissionMap(policy.permissions),
         configured: true,
-        policyState: Object.values(policy.permissions || {}).some(
-          (allowed) => allowed === true,
-        )
+        policyState: countAllowedPermissions(toPlainPermissionMap(policy.permissions)) > 0
           ? "configured"
           : "no-access",
         permissionCount: Object.keys(policy.permissions || {}).length,
-        allowedPermissionCount: Object.values(policy.permissions || {}).filter(
-          (allowed) => allowed === true,
-        ).length,
+        allowedPermissionCount: countAllowedPermissions(toPlainPermissionMap(policy.permissions)),
         updatedAt: policy.updatedAt,
       },
     });

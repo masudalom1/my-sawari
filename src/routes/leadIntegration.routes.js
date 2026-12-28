@@ -16,23 +16,23 @@ router.get("/admin/status", ...adminStatusAccess, asyncHandler(leadIntegrationAd
 router.post("/admin/:provider/test-connection", ...adminStatusAccess,
   rateLimit({ windowMs: 60000, limit: 8, keyGenerator: req => String(req.user._id), standardHeaders: true, legacyHeaders: false,
     message: { success: false, message: "Too many connection checks. Retry later." } }), asyncHandler(testLeadIntegrationConnection));
-router.get("/status", protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create), asyncHandler(leadIntegrationStatus));
-router.get("/reviews", protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create), asyncHandler(leadIntegrationReviews));
-router.post("/reviews/:id/resolve", protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create),
+router.get("/status", protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create), requirePermission(PERMISSIONS.leads.sync), asyncHandler(leadIntegrationStatus));
+router.get("/reviews", protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create), requirePermission(PERMISSIONS.leads.sync), asyncHandler(leadIntegrationReviews));
+router.post("/reviews/:id/resolve", protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create), requirePermission(PERMISSIONS.leads.sync),
   requirePermission(PERMISSIONS.leads.edit), asyncHandler(resolveLeadIntegrationReview));
-router.post("/sync/new", protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create),
+router.post("/sync/new", protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create), requirePermission(PERMISSIONS.leads.sync),
   rateLimit({ windowMs: 60000, limit: 30, keyGenerator: req => String(req.user._id), standardHeaders: true, legacyHeaders: false,
     message: { success: false, message: "Too many sync requests. Retry later." } }), asyncHandler(syncNewLeads));
-const syncAccess = [protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create)];
+const syncAccess = [protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create), requirePermission(PERMISSIONS.leads.sync)];
 const historyLimit = rateLimit({ windowMs: 60000, limit: 30, keyGenerator: req => String(req.user._id), standardHeaders: true, legacyHeaders: false,
   message: { success: false, message: "Too many sync requests. Retry later." } });
 router.get("/sync/history", ...syncAccess, asyncHandler(leadHistorySyncStatus));
 router.post("/sync/history", ...syncAccess, historyLimit, asyncHandler(startLeadHistorySync));
 router.post("/sync/history/stop", ...syncAccess, historyLimit, asyncHandler(stopLeadHistorySync));
-router.post("/sync/wati/all", protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create),
+router.post("/sync/wati/all", protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create), requirePermission(PERMISSIONS.leads.sync),
   rateLimit({ windowMs: 60000, limit: 60, keyGenerator: req => String(req.user._id), standardHeaders: true, legacyHeaders: false,
     message: { success: false, message: "Too many sync requests. Retry later." } }), asyncHandler(syncAllWatiLeads));
-router.post("/sync/:provider", protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create),
+router.post("/sync/:provider", protect, requirePermission(PERMISSIONS.leads.view), requirePermission(PERMISSIONS.leads.create), requirePermission(PERMISSIONS.leads.sync),
   rateLimit({ windowMs: 60000, limit: 60, keyGenerator: req => String(req.user._id), standardHeaders: true, legacyHeaders: false,
     message: { success: false, message: "Too many sync requests. Retry later." } }), asyncHandler(syncProviderLeads));
 router.use("/webhooks", rateLimit({

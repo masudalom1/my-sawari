@@ -1,6 +1,10 @@
 import mongoose from "mongoose";
 import ApiError from "../utils/ApiError.js";
 import User from "../models/user.model.js";
+import Employee from "../models/employee.model.js";
+import { PERMISSIONS } from "../config/rbacPermissions.js";
+import { resolveUserPermissions } from "./permissionResolver.js";
+import { authCacheGeneration } from "../realtime/authCache.js";
 import {
   LEAD_STATUSES, LEAD_SOURCES, LEGACY_LEAD_SOURCES, LEAD_PRIORITIES, CLOSED_LEAD_STATUSES,
   LEAD_RESIDENT_OPTIONS,
@@ -33,8 +37,39 @@ export const serializeLead = lead => {
   }
   return result;
 };
-const BUSINESS_LEAD_ROLES = new Set(LEAD_MANAGER_ROLES);
-export const canManageBusinessLeads = user => BUSINESS_LEAD_ROLES.has(user?.role);
+
+// Accounts whose Employee record reports to this user, directly or through other
+// managers. HR records have no business of their own, so accounts are checked.
+async function leadTeam(user) {
+  let managers = await Employee.distinct("_id", { userId: user._id });
+  const seen = new Set(managers.map(String)), accounts = [];
+  while (managers.length) {
+    const reports = (await Employee.find({ reportingManager: { $in: managers } }).select("_id userId").maxTimeMS(10000).lean()).filter(row => !seen.has(String(row._id)));
+    for (const row of reports) { seen.add(String(row._id)); if (row.userId) accounts.push(row.userId); }
+    managers = reports.map(row => row._id);
+  }
+  return accounts.length ? User.distinct("_id", { _id: { $in: accounts }, businessName: user.businessName }) : [];
+}
+
+const resolvedAccess = new WeakMap(), ACCESS_MAX_AGE_MS = 60_000;
+// The one place that turns the permissions an Admin configured into lead access.
+// REST, live events, notifications and provider sync all use it. Nothing here
+// depends on a role name.
+export async function leadAccess(user) {
+  if (!user?._id) throw new ApiError(401, "Authentication required.");
+  if (!user.businessName?.trim()) throw new ApiError(403, "Lead access is not configured for this account.");
+  const generation = authCacheGeneration(), known = resolvedAccess.get(user);
+  if (known?.generation === generation && Date.now() - known.at < ACCESS_MAX_AGE_MS) return known.access;
+  const { effectivePermissions } = await resolveUserPermissions(user);
+  const can = action => effectivePermissions[PERMISSIONS.leads[action]] === true, view = can("view");
+  const access = { view, create: can("create"), edit: can("edit"), assign: can("assign"), sync: can("sync"),
+    all: view && can("viewAll"), unassigned: view && can("viewUnassigned"),
+    owners: [user._id, ...(view && !can("viewAll") && can("viewTeam") ? await leadTeam(user) : [])] };
+  resolvedAccess.set(user, { generation, at: Date.now(), access });
+  return access;
+}
+export const canSeeLead = (access, lead) => access.all || (lead.leadOwner == null ? access.unassigned
+  : access.owners.some(owner => String(owner) === String(lead.leadOwner)));
 
 export function objectId(value, label = "lead ID") {
   if (typeof value !== "string" || !/^[a-f\d]{24}$/i.test(value)) throw new ApiError(400, "Invalid " + label + ".");
@@ -72,11 +107,18 @@ export function leadInputAliases(body) {
   }
   return result;
 }
+const businessLeads = async user => ({ company: { $in: await User.distinct("_id", { businessName: user.businessName }) }, isDeleted: false });
 export async function leadManagementScope(user) {
+  const access = await leadAccess(user), scope = await businessLeads(user);
+  if (access.all) return scope;
+  return { ...scope, $and: [{ leadOwner: { $in: access.unassigned ? [...access.owners, null] : access.owners } }] };
+}
+// Booking a vehicle can continue an open enquiry. That is a booking rule, so it
+// does not depend on Lead Management permissions.
+export async function bookingEnquiryScope(user) {
   if (!user?._id) throw new ApiError(401, "Authentication required.");
   if (!user.businessName?.trim()) throw new ApiError(403, "Lead access is not configured for this account.");
-  return { company: { $in: await User.distinct("_id", { businessName: user.businessName }) }, isDeleted: false,
-    ...(!canManageBusinessLeads(user) ? { $and: [{ leadOwner: user._id }] } : {}) };
+  return { ...await businessLeads(user), ...(LEAD_MANAGER_ROLES.includes(user.role) ? {} : { $and: [{ leadOwner: user._id }] }) };
 }
 export function activeLeadExecutives(user) {
   return User.find({ businessName: user.businessName, role: LEAD_SALES_ROLE, accountStatus: "ACTIVE", deletedAt: null })
@@ -87,10 +129,12 @@ export async function validateLeadInput(input, { current = null, scope, ingestio
   const allowed = new Set([...LEAD_EDIT_FIELDS.filter(field => field !== "externalContactId"), ...(current ? ["version"] : []),
     ...(ingestion ? ["externalContactId", "externalLeadId", "eventTime"] : [])]);
   if (Object.keys(body).some(key => !allowed.has(key))) throw new ApiError(400, "Unsupported lead field.");
-  if (!current && scope?.role && !canManageBusinessLeads(scope) && scope.role !== LEAD_SALES_ROLE) {
-    throw new ApiError(403, "This role can manage assigned leads only. Ask a lead manager to create the lead.");
+  // `scope` is the acting user; direct callers without a role are not restricted.
+  const access = scope?.role && (!current || body.leadOwner !== undefined) ? await leadAccess(scope) : null;
+  if (!current && access && (body.leadOwner == null || body.leadOwner === "") && (!access.assign || !canSeeLead(access, {}))) {
+    if (scope.role === LEAD_SALES_ROLE) body.leadOwner = String(scope._id);
+    else if (!canSeeLead(access, {})) throw new ApiError(403, "You can see assigned leads only, so you cannot add an unassigned lead. Ask an Admin for wider lead access.");
   }
-  if (!current && scope?.role === LEAD_SALES_ROLE && (body.leadOwner == null || body.leadOwner === "")) body.leadOwner = String(scope._id);
   const update = {};
   for (const field of LEAD_EDIT_FIELDS) {
     if (body[field] === undefined) continue;
@@ -115,8 +159,11 @@ export async function validateLeadInput(input, { current = null, scope, ingestio
       update[field] = value || null;
     } else if (["leadOwner", "strategyPreparedBy"].includes(field)) {
       update[field] = value === null || value === "" ? null : objectId(value, "Sales Executive");
-      if (field === "leadOwner" && scope?.role && !canManageBusinessLeads(scope) && String(update[field] || "") !== String(scope._id)) {
-        throw new ApiError(403, "Only a lead manager can assign leads to another executive or leave them unassigned.");
+      if (field === "leadOwner" && access && !access.assign) {
+        const before = String(current?.leadOwner || ""), after = String(update[field] || "");
+        // Without Assign: keep the owner, or take a lead that nobody owns.
+        const allowed = current ? after === before || !before && after === String(scope._id) : !after || after === String(scope._id);
+        if (!allowed) throw new ApiError(403, "You do not have permission to assign leads to another executive or leave them unassigned.");
       }
       if (update[field] && String(current?.[field] || "") !== String(update[field])) {
         if (!scope?.businessName || !await User.exists({ _id: update[field], businessName: scope.businessName,
