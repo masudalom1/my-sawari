@@ -1,17 +1,18 @@
 import axios from "axios";
 import ApiError from "../utils/ApiError.js";
-import { normalizeLeadPhone } from "../../shared/leadValidation.mjs";
 import { parseLeadDate } from "../services/leadManagement.service.js";
 import { knowlarityLeads } from "./knowlarity.adapter.js";
-import { normalizedEvent } from "./normalized-event.js";
-import { providerText, providerEventId, providerMessage } from "./payload.js";
 import { LEAD_PROVIDERS } from "./config.js";
 
 const value = (env, name) => typeof env[name] === "string" ? env[name].trim() : "";
 export function leadSyncConfig(provider, env = process.env) {
   const prefix = LEAD_PROVIDERS[provider]?.prefix;
   const supported = Boolean(prefix) && provider !== "whatsapp-business";
-  const enabled = supported && value(env, `${prefix}_SYNC_ENABLED`).toLowerCase() === "true";
+  // Wati fetching needs only the account-scoped API URL and token. Receiver settings
+  // and historical opt-in flags belong to separate integration flows.
+  const enabled = provider === "wati"
+    ? Boolean(value(env, "WATI_API_LEADS_URL") || value(env, "WATI_API_LEADS_TOKEN"))
+    : supported && value(env, `${prefix}_SYNC_ENABLED`).toLowerCase() === "true";
   const config = { supported, enabled, issues: [] };
   if (!enabled) return config;
   const requireValue = name => {
@@ -19,14 +20,15 @@ export function leadSyncConfig(provider, env = process.env) {
     if (!result) config.issues.push({ variable: name, problem: "required" });
     return result;
   };
-  const baseName = `${prefix}_SYNC_API_BASE_URL`;
+  const baseName = provider === "wati" ? "WATI_API_LEADS_URL" : `${prefix}_SYNC_API_BASE_URL`;
   config.baseUrl = requireValue(baseName);
   try {
     const url = new URL(config.baseUrl);
-    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || url.pathname !== "/") throw new Error();
-    config.baseUrl = url.origin;
-  } catch { if (config.baseUrl) config.issues.push({ variable: baseName, problem: "https_origin_required" }); }
-  if (provider === "wati") config.apiToken = requireValue("WATI_API_TOKEN");
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash ||
+      (provider === "wati" ? !/^\/[\w-]+\/?$/.test(url.pathname) : url.pathname !== "/")) throw new Error();
+    config.baseUrl = provider === "wati" ? url.href.replace(/\/+$/, "") : url.origin;
+  } catch { if (config.baseUrl) config.issues.push({ variable: baseName, problem: provider === "wati" ? "https_account_api_url_required" : "https_origin_required" }); }
+  if (provider === "wati") config.apiToken = requireValue("WATI_API_LEADS_TOKEN");
   else {
     config.apiKey = requireValue(`${prefix}_API_KEY`);
     config.authorization = requireValue(`${prefix}_API_AUTHORIZATION`);
@@ -46,51 +48,35 @@ const integer = (value, fallback, maximum) => {
 function allowedCursor(url) {
   return [...url.searchParams.keys()].every(key => ["offset", "limit", "call_type", "knowlarity_number", "start_time", "end_time"].includes(key));
 }
-function isoTimestamp(value) {
-  // Wati documents ISO timestamps with seven fractional digits; JS stores ms.
-  if (typeof value !== "string") throw new ApiError(502, "Provider returned an invalid event time.");
-  return parseLeadDate(value.replace(/(\.\d{3})\d+(?=Z|[+-]\d{2}:\d{2}$)/, "$1"), "provider event time")?.toISOString();
-}
-
 // One bounded page per authorized request; no background worker or queue.
 export async function fetchLeadHistory(config, sync, body, http = axios) {
-  const allowed = config.provider === "wati" ? ["phoneNumber", "page", "limit"] : ["from", "to", "cursor", "limit"];
+  if (config.provider === "wati") throw new ApiError(400, "Use the Wati contacts import; message history is not imported.");
+  const allowed = ["from", "to", "cursor", "limit"];
   if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some(key => !allowed.includes(key))) throw new ApiError(400, "Invalid sync details.");
   const limit = integer(body.limit, 25, 100);
-  let url, options, page = 1;
-  if (config.provider === "wati") {
-    const phone = normalizeLeadPhone(body.phoneNumber);
-    if (!phone) throw new ApiError(400, "Enter the customer phone number to sync.");
-    page = integer(body.page, 1, 100000);
-    // Explicit channel:number targeting avoids a workspace's unrelated default
-    // WhatsApp channel. The phone is supplied by the authorized operator.
-    const target = `${config.number.replace(/^\+/, "")}:${phone.replace(/^\+/, "")}`;
-    url = `${sync.baseUrl}/api/ext/v3/conversations/${encodeURIComponent(target)}/messages`;
-    options = { headers: { Authorization: `Bearer ${sync.apiToken}` }, params: { page_number: page, page_size: limit } };
+  let url, options;
+  for (const key of ["from", "to"]) if (typeof body[key] !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(body[key])) throw new ApiError(400, "Choose the call history date range.");
+  const start = parseLeadDate(body.from, "from date"), end = parseLeadDate(body.to, "to date");
+  if (start > end || end - start > 90 * 86400000) throw new ApiError(400, "Sync a date range of up to 90 days.");
+  const path = `/${sync.channel}/v1/account/calllog`;
+  url = new URL(path, sync.baseUrl);
+  if (body.cursor != null) {
+    if (typeof body.cursor !== "string" || body.cursor.length > 2048) throw new ApiError(400, "Invalid history cursor.");
+    const next = new URL(body.cursor, url);
+    // Follow only provider-issued pagination paths, never another host/path.
+    if (next.origin !== sync.baseUrl || next.pathname.replace(/\/$/, "") !== path || next.username || next.password || next.hash || !allowedCursor(next)) throw new ApiError(400, "Invalid history cursor.");
+    next.searchParams.set("limit", String(limit));
+    next.searchParams.set("call_type", "0");
+    next.searchParams.set("knowlarity_number", config.number);
+    url = next;
   } else {
-    for (const key of ["from", "to"]) if (typeof body[key] !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(body[key])) throw new ApiError(400, "Choose the call history date range.");
-    const start = parseLeadDate(body.from, "from date"), end = parseLeadDate(body.to, "to date");
-    if (start > end || end - start > 90 * 86400000) throw new ApiError(400, "Sync a date range of up to 90 days.");
-    const path = `/${sync.channel}/v1/account/calllog`;
-    url = new URL(path, sync.baseUrl);
-    if (body.cursor != null) {
-      if (typeof body.cursor !== "string" || body.cursor.length > 2048) throw new ApiError(400, "Invalid history cursor.");
-      const next = new URL(body.cursor, url);
-      // Follow only provider-issued pagination paths, never another host/path.
-      if (next.origin !== sync.baseUrl || next.pathname.replace(/\/$/, "") !== path || next.username || next.password || next.hash || !allowedCursor(next)) throw new ApiError(400, "Invalid history cursor.");
-      next.searchParams.set("limit", String(limit));
-      next.searchParams.set("call_type", "0");
-      next.searchParams.set("knowlarity_number", config.number);
-      url = next;
-    } else {
-      url.searchParams.set("limit", String(limit));
-      url.searchParams.set("call_type", "0");
-      url.searchParams.set("knowlarity_number", config.number);
-    }
-    url = url.href;
-    options = { headers: { "x-api-key": sync.apiKey, Authorization: sync.authorization, channel: sync.channel,
-      start_time: `${body.from} 00:00:00+05:30`, end_time: `${body.to} 23:59:59+05:30` } };
+    url.searchParams.set("limit", String(limit));
+    url.searchParams.set("call_type", "0");
+    url.searchParams.set("knowlarity_number", config.number);
   }
+  url = url.href;
+  options = { headers: { "x-api-key": sync.apiKey, Authorization: sync.authorization, channel: sync.channel,
+    start_time: `${body.from} 00:00:00+05:30`, end_time: `${body.to} 23:59:59+05:30` } };
   let data;
   try {
     ({ data } = await http.get(url, { ...options, timeout: 15000, maxRedirects: 0, maxContentLength: 2 * 1024 * 1024 }));
@@ -100,21 +86,6 @@ export async function fetchLeadHistory(config, sync, body, http = axios) {
   }
   const events = [], ignored = {};
   const skip = reason => { ignored[reason] = (ignored[reason] || 0) + 1; };
-  if (config.provider === "wati") {
-    if (!data || !Object.hasOwn(data, "message_list") || data.message_list !== null && !Array.isArray(data.message_list)) throw new ApiError(502, "Unsupported Wati history response.");
-    const messages = data.message_list || [];
-    if (messages.length > limit) throw new ApiError(502, "Unsupported Wati history response.");
-    for (const item of messages) {
-      if (item?.event_type !== "message" || item.owner === true) { skip("other_event"); continue; }
-      if (item.owner !== false) throw new ApiError(502, "Provider did not identify message ownership.");
-      const when = isoTimestamp(item.timestamp);
-      events.push(normalizedEvent(config, { externalEventId: providerEventId(item.id), providerRecordId: providerText(item.id, 150),
-        eventType: "incoming_message", phoneNumber: normalizeLeadPhone(body.phoneNumber), eventTimestamp: when,
-        message: item.type === "text" ? providerMessage(item.text) : null, contactMade: true,
-        conversationId: providerText(item.conversation_id, 150) }));
-    }
-    return { events, ignored, pagination: { page, limit, hasMore: messages.length === limit, nextPage: messages.length === limit ? page + 1 : null } };
-  }
   if (!data || !Array.isArray(data.objects) || data.objects.length > limit || !data.meta || typeof data.meta !== "object") throw new ApiError(502, "Unsupported Knowlarity history response.");
   for (const item of data.objects) {
     const direction = item?.Call_Type ?? item?.call_type;

@@ -14,7 +14,7 @@ const env = {
   WATI_ENABLED: "true", WATI_PHONE_NUMBER: "+919876500003", WATI_WEBHOOK_SECRET: "fixture-wati-receiver-secret-00000001",
   KNOWLARITY_CONNECTION_CHECK_ENABLED: "true", KNOWLARITY_SYNC_API_BASE_URL: "https://knowlarity.invalid", KNOWLARITY_API_CHANNEL: "Basic", KNOWLARITY_API_KEY: "fixture-know-key", KNOWLARITY_API_AUTHORIZATION: "fixture-know-auth",
   KNOWLARITY_NEW_CONNECTION_CHECK_ENABLED: "true", KNOWLARITY_NEW_SYNC_API_BASE_URL: "https://new-knowlarity.invalid", KNOWLARITY_NEW_API_CHANNEL: "Premium", KNOWLARITY_NEW_API_KEY: "fixture-new-key", KNOWLARITY_NEW_API_AUTHORIZATION: "fixture-new-auth",
-  WATI_CONNECTION_CHECK_ENABLED: "true", WATI_SYNC_API_BASE_URL: "https://wati.invalid", WATI_API_TOKEN: "fixture-wati-token",
+  WATI_CONNECTION_CHECK_ENABLED: "true", WATI_API_LEADS_URL: "https://wati.invalid/test-tenant", WATI_API_LEADS_TOKEN: "fixture-wati-token",
   WHATSAPP_BUSINESS_CONNECTION_CHECK_ENABLED: "true", WHATSAPP_ACCESS_TOKEN: "fixture-meta-access", WHATSAPP_API_VERSION: "v23.0",
 };
 
@@ -22,9 +22,9 @@ test("connection checks are opt-in, validate only their own credentials and use 
   assert.deepEqual(leadConnectionConfig("wati", {}), { supported: true, enabled: false, issues: [] });
   assert.equal(leadConnectionConfig("invalid", {}), null);
   assert.equal(leadConnectionConfig("whatsapp-business", { WHATSAPP_BUSINESS_CONNECTION_CHECK_ENABLED: "true" }).issues.length, 3);
-  assert.ok(leadConnectionConfig("wati", { ...env, WATI_SYNC_API_BASE_URL: "https://host.invalid/?token=secret" }).issues.length);
+  assert.ok(leadConnectionConfig("wati", { ...env, WATI_API_LEADS_URL: "https://host.invalid/account?token=secret" }).issues.length);
   const calls = [];
-  const http = { get: async (url, options) => { calls.push({ url, options }); return { status: 200, data: url.includes("graph.facebook") ? { id: env.WHATSAPP_PHONE_NUMBER_ID } : { objects: [] } }; } };
+  const http = { get: async (url, options) => { calls.push({ url, options }); return { status: 200, data: url.includes("graph.facebook") ? { id: env.WHATSAPP_PHONE_NUMBER_ID } : { objects: [], result: "success", contact_list: [] } }; } };
   for (const provider of ["knowlarity", "knowlarity-new", "whatsapp-business", "wati"]) {
     const config = leadConnectionConfig(provider, env); assert.deepEqual(config.issues, []);
     assert.deepEqual(await verifyLeadConnection(provider, config, http), { verified: true });
@@ -35,13 +35,13 @@ test("connection checks are opt-in, validate only their own credentials and use 
   assert.equal(calls[1].options.headers.Authorization, env.KNOWLARITY_NEW_API_AUTHORIZATION);
   assert.equal(calls[2].url, "https://graph.facebook.com/v23.0/100000001");
   assert.deepEqual(calls[2].options.params, { fields: "id" });
-  assert.equal(calls[3].url, "https://wati.invalid/api/ext/v3/messageTemplates");
-  assert.deepEqual(calls[3].options.params, { page_number: 1, page_size: 1 });
+  assert.equal(calls[3].url, "https://wati.invalid/test-tenant/api/v1/getContacts");
+  assert.deepEqual(calls[3].options.params, { pageSize: 1, pageNumber: 1 });
   assert.ok(calls.every(call => call.options.maxRedirects === 0 && call.options.timeout === 10000));
   assert.deepEqual(await verifyLeadConnection("wati", {}, { get: async () => { throw { response: { status: 403, data: env }, config: env }; } }), { verified: false, code: "authentication_failed" });
   assert.deepEqual(await verifyLeadConnection("wati", {}, { get: async () => ({ status: 200, data: "<html>login</html>" }) }), { verified: false, code: "invalid_response" });
   assert.deepEqual(await verifyLeadConnection("wati", {}, { get: async () => ({ status: 200, data: { success: false, error: "fixture failure" } }) }), { verified: false, code: "invalid_response" });
-  assert.deepEqual(await verifyLeadConnection("wati", {}, { get: async () => ({ status: 200, data: [] }) }), { verified: true });
+  assert.deepEqual(await verifyLeadConnection("wati", {}, { get: async () => ({ status: 200, data: [] }) }), { verified: false, code: "invalid_response" });
   assert.deepEqual(await verifyLeadConnection("whatsapp-business", leadConnectionConfig("whatsapp-business", env), { get: async () => ({ status: 200, data: { id: "wrong" } }) }), { verified: false, code: "invalid_response" });
 });
 
@@ -57,7 +57,7 @@ test("administrator status separates configuration, API access, challenge, durab
   const { default: Health } = await import("../src/models/leadIntegrationHealth.model.js");
   const { default: Lead } = await import("../src/models/vercelLead.model.js");
   const calls = [];
-  axios.get = async (url, options) => { calls.push({ url, options }); return { status: 200, data: url.includes("graph.facebook") ? { id: env.WHATSAPP_PHONE_NUMBER_ID } : { objects: [] } }; };
+  axios.get = async (url, options) => { calls.push({ url, options }); return { status: 200, data: url.includes("graph.facebook") ? { id: env.WHATSAPP_PHONE_NUMBER_ID } : { objects: [], result: "success", contact_list: [] } }; };
   const status = async () => { const response = await api("GET", `${root}/admin/status`); assert.equal(response.status, 200); assert.match(response.headers.get("cache-control"), /no-store/); return response.json.data; };
   const provider = async name => (await status()).find(item => item.provider === name);
   const wati = { id: "status-message", whatsappMessageId: "wamid.status-message", eventType: "message", owner: false,
@@ -92,7 +92,7 @@ test("administrator status separates configuration, API access, challenge, durab
     axios.get = async () => { throw { response: { status: 401, data: env }, message: JSON.stringify(env), config: env }; };
     assert.equal((await api("POST", `${root}/admin/wati/test-connection`, {})).json.data.verified, false);
     const failed = await provider("wati"); assert.equal(failed.apiAuthentication.state, "failed"); assert.equal(failed.lastError.code, "authentication_failed");
-    for (const secret of [env.WATI_API_TOKEN, env.WHATSAPP_APP_SECRET, env.KNOWLARITY_API_KEY]) assert.equal(JSON.stringify(await status()).includes(secret), false);
+    for (const secret of [env.WATI_API_LEADS_TOKEN, env.WHATSAPP_APP_SECRET, env.KNOWLARITY_API_KEY]) assert.equal(JSON.stringify(await status()).includes(secret), false);
     assert.equal((await api("POST", `${root}/admin/wati/test-connection`, { url: "https://attacker.invalid", token: "injected" })).status, 400);
   });
 
@@ -110,7 +110,7 @@ test("administrator status separates configuration, API access, challenge, durab
     assert.equal((await incoming(wati, "wrong")).status, 401);
     assert.equal((await provider("wati")).webhook.lastSuccessfulReceivedAt, null);
     const updateOne = Health.updateOne;
-    Health.updateOne = () => { throw new Error(env.WATI_API_TOKEN); };
+    Health.updateOne = () => { throw new Error(env.WATI_API_LEADS_TOKEN); };
     try { assert.equal((await incoming()).status, 500); }
     finally { Health.updateOne = updateOne; }
     assert.equal(await Lead.countDocuments({ source: "wati" }), 1, "lead persisted before status failure");
@@ -129,8 +129,8 @@ test("administrator status separates configuration, API access, challenge, durab
 
   await t.test("sync success is recorded separately; disabled/misconfigured providers remain safe and test requests are bounded", async () => {
     process.env.WATI_SYNC_ENABLED = "true";
-    axios.get = async () => ({ status: 200, data: { message_list: [] } });
-    assert.equal((await api("POST", `${root}/sync/wati`, { phoneNumber: "+919876543210" })).status, 200);
+    axios.get = async () => ({ status: 200, data: { result: "success", contact_list: [], link: { total: 0, pageNumber: 1, pageSize: 1000, nextPage: null } } });
+    assert.equal((await api("POST", `${root}/sync/wati`, {})).status, 200);
     assert.ok((await provider("wati")).sync.lastSuccessfulAt);
     process.env.KNOWLARITY_ENABLED = "false"; delete process.env.KNOWLARITY_WEBHOOK_SECRET;
     assert.equal((await provider("knowlarity")).enabled, false);
@@ -143,7 +143,7 @@ test("administrator status separates configuration, API access, challenge, durab
     for (let i = 0; i < 4; i++) { limited = await api("POST", `${root}/admin/wati/test-connection`, {}); if (limited.status === 429) break; }
     assert.equal(limited.status, 429);
     const stored = JSON.stringify(await Health.find().lean());
-    for (const secret of [env.WATI_API_TOKEN, env.WHATSAPP_APP_SECRET, env.KNOWLARITY_API_KEY, env.WATI_WEBHOOK_SECRET]) assert.equal(stored.includes(secret), false);
+    for (const secret of [env.WATI_API_LEADS_TOKEN, env.WHATSAPP_APP_SECRET, env.KNOWLARITY_API_KEY, env.WATI_WEBHOOK_SECRET]) assert.equal(stored.includes(secret), false);
     assert.equal((await Health.collection.indexes()).length, 1, "only the built-in user ObjectId primary key is needed");
   });
 });

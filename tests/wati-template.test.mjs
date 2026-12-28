@@ -30,6 +30,24 @@ const serve = (templates, channels = [sender()]) => {
     ? { data: { result: "success", messageTemplates: templates } } : { data: channels };
 };
 
+test("dedicated lead credentials do not change any booking endpoint or authorization", async () => {
+  const previousUrl = process.env.WATI_API_LEADS_URL, previousToken = process.env.WATI_API_LEADS_TOKEN;
+  try {
+    process.env.WATI_API_LEADS_URL = "https://different-leads.invalid/other-account";
+    process.env.WATI_API_LEADS_TOKEN = "different-leads-token";
+    const service = await import("../src/services/wati.service.js?independent-lead-credentials");
+    assert.equal((await service.verifyBookingCreatedTemplate()).success, true);
+    assert.equal((await service.sendBookingCreatedMessage("9876500101")).success, true);
+    assert.ok(gets.every(call => call.url.startsWith("https://wati.invalid/test-tenant/api/")));
+    assert.ok(posts.every(call => call.url.startsWith("https://wati.invalid/test-tenant/api/")));
+    assert.ok([...gets, ...posts].every(call => !call.url.includes("/test-tenant/test-tenant/")));
+    assert.ok([...gets, ...posts].every(call => call.config.headers.Authorization === "Bearer test-token"));
+  } finally {
+    if (previousUrl === undefined) delete process.env.WATI_API_LEADS_URL; else process.env.WATI_API_LEADS_URL = previousUrl;
+    if (previousToken === undefined) delete process.env.WATI_API_LEADS_TOKEN; else process.env.WATI_API_LEADS_TOKEN = previousToken;
+  }
+});
+
 for (const [scenario, value, expected] of [
   ["configured default", "booking_confirmation_message_v1", "booking_confirmation_message_v1"],
   ["missing", undefined, "booking_confirmation_message_v1"],

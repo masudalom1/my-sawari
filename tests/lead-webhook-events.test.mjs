@@ -28,24 +28,16 @@ const meta = (id, number, extra = {}) => ({ object: "whatsapp_business_account",
 const cdr = (id, number, extra = {}) => ({ type: "CDR", Call_Type: "Incoming", uuid: id, caller_id: number,
   dispnumber: env.KNOWLARITY_NUMBER, start_time: "2026-12-26 10:00:00+05:30", business_call_type: "Agent Missed", call_duration: "0", ...extra });
 
-test("history clients use documented authentication, pagination, incoming ownership and event IDs", async () => {
+test("Wati contact configuration needs no receiver while message-history fetching is rejected", async () => {
   assert.equal(leadSyncConfig("whatsapp-business", {}).supported, false);
   assert.deepEqual(leadSyncConfig("wati", {}), { supported: true, enabled: false, issues: [] });
-  const missing = leadSyncConfig("wati", { WATI_SYNC_ENABLED: "true" }); assert.equal(missing.issues.length, 2);
-  const config = { ...leadIntegrationConfig("wati", env), userId: "000000000000000000000001" };
-  const sync = leadSyncConfig("wati", { WATI_SYNC_ENABLED: "true", WATI_SYNC_API_BASE_URL: "https://workspace.wati.invalid", WATI_API_TOKEN: "fixture-api-token" });
-  const calls = [];
-  const http = { get: async (url, options) => { calls.push({ url, options }); return { data: { page_number: 2, page_size: 1,
-    message_list: [{ id: "69282478274a880fe782b2d9", event_type: "message", owner: false, type: "text", text: "Hello",
-      timestamp: "2026-12-26T04:30:00.1234567Z", conversation_id: "68c8d56157578adb12ada249" }] } }; } };
-  const result = await fetchLeadHistory(config, sync, { phoneNumber: "+6561234567", page: 2, limit: 1 }, http);
-  assert.match(calls[0].url, /conversations\/919876500003%3A6561234567\/messages$/);
-  assert.deepEqual(calls[0].options.params, { page_number: 2, page_size: 1 });
-  assert.equal(calls[0].options.headers.Authorization, "Bearer fixture-api-token"); assert.equal(calls[0].options.maxRedirects, 0);
-  assert.equal(result.events[0].eventTimestamp, "2026-12-26T04:30:00.123Z"); assert.equal(result.events[0].externalEventId, "69282478274a880fe782b2d9");
-  assert.equal(result.events[0].customerName, null); assert.equal(result.events[0].phoneNumber, "+6561234567"); assert.equal(result.pagination.nextPage, 3);
-  await assert.rejects(fetchLeadHistory(config, sync, { phoneNumber: "+6561234567" }, { get: async () => { throw new Error(sync.apiToken); } }), error => error.statusCode === 502 && !error.message.includes(sync.apiToken));
-  await assert.rejects(fetchLeadHistory(config, sync, { phoneNumber: "+6561234567", role: "ADMIN" }, http), { statusCode: 400 });
+  const missing = leadSyncConfig("wati", { WATI_API_LEADS_URL: "https://workspace.wati.invalid/account" });
+  assert.deepEqual(missing.issues, [{ variable: "WATI_API_LEADS_TOKEN", problem: "required" }]);
+  const sync = leadSyncConfig("wati", { WATI_API_LEADS_URL: "https://workspace.wati.invalid/account", WATI_API_LEADS_TOKEN: "fixture-api-token" });
+  assert.deepEqual(sync.issues, []);
+  let calls = 0;
+  await assert.rejects(fetchLeadHistory({ provider: "wati" }, sync, { phoneNumber: "+6561234567" }, { get: async () => { calls++; } }), { statusCode: 400 });
+  assert.equal(calls, 0);
 });
 
 test("durable provider events handle matching, retries, conversations, cross-provider duplicates and manual review", async t => {
@@ -194,27 +186,26 @@ test("durable provider events handle matching, retries, conversations, cross-pro
     await assert.rejects(Event.collection.insertOne({ ...stored, _id: new ctx.mongoose.Types.ObjectId() }), { code: 11000 });
   });
 
-  await t.test("authorized Wati sync uses the same record identity as subsequent webhooks and Meta", async () => {
-    process.env.WATI_SYNC_ENABLED = "true"; process.env.WATI_SYNC_API_BASE_URL = "https://workspace.wati.invalid";
+  await t.test("authorized Wati contacts use stable identifiers without fetching message history", async () => {
+    process.env.WATI_API_LEADS_URL = "https://workspace.wati.invalid/account";
+    process.env.WATI_API_LEADS_TOKEN = "fixture-contacts-only-token";
     const original = axios.get, calls = [];
     axios.get = async (url, options) => {
       calls.push({ url, options });
-      return { data: { message_list: options.params.page_number === 1 ? [{ id: "69282478274a880fe782b2d9", event_type: "message", owner: false,
-        type: "text", text: "Historical customer message", timestamp: "2026-12-26T04:30:00.1234567Z", conversation_id: "thread-history" }] : [], page_number: options.params.page_number, page_size: options.params.page_size } };
+      return { data: { result: "success", contact_list: [{ id: "history-contact", fullName: "Imported contact", phone: phone(12), created: "Dec-26-2026", lastUpdated: "2026-12-26T04:30:00Z" }],
+        link: { total: 1, pageNumber: 1, pageSize: 1000, nextPage: null } } };
     };
     try {
       assert.equal((await client(ctx.base)("POST", `${root}/sync/wati`, {})).status, 401);
-      assert.equal((await salesApi("POST", `${root}/sync/wati`, { phoneNumber: phone(12) })).status, 403);
-      assert.equal((await foreignApi("POST", `${root}/sync/wati`, { phoneNumber: phone(12) })).status, 403);
-      assert.equal(calls.length, 0);
-      const first = await api("POST", `${root}/sync/wati`, { phoneNumber: phone(12), page: 1, limit: 1 });
-      assert.equal(first.status, 200); assert.equal(first.json.created, 1); assert.equal(first.json.pagination.nextPage, 2);
-      assert.equal((await api("POST", `${root}/sync/wati`, { phoneNumber: phone(12), page: 1, limit: 1 })).json.replayed, 1);
-      assert.equal((await api("POST", `${root}/sync/wati`, { phoneNumber: phone(12), page: 2, limit: 1 })).json.pagination.hasMore, false);
-      assert.equal((await post("wati", wati("history-shared", phone(12), { id: "69282478274a880fe782b2d9", conversationId: "thread-history" }))).json.replayed, 1);
-      assert.equal((await post("whatsapp-business", meta("history-shared", phone(12)))).json.replayed, 1);
-      assert.equal((await eventsFor(phone(12))).filter(event => event.status === "processed").length, 1);
-      const status = await api("GET", `${root}/status`); assert.equal(status.json.data.find(row => row.provider === "wati").sync.state, "configured");
+      assert.equal((await salesApi("POST", `${root}/sync/wati`, {})).status, 403);
+      assert.equal((await foreignApi("POST", `${root}/sync/wati`, {})).status, 403);
+      const first = await api("POST", `${root}/sync/wati`, {});
+      assert.equal(first.status, 200); assert.equal(first.json.imported, 1);
+      assert.equal((await api("POST", `${root}/sync/wati`, {})).json.duplicates, 1);
+      assert.equal((await api("POST", `${root}/sync/wati`, { phoneNumber: phone(12) })).status, 400);
+      assert.ok(calls.every(call => call.url === "https://workspace.wati.invalid/account/api/v1/getContacts"));
+      const status = await api("GET", `${root}/status`);
+      assert.equal(status.json.data.find(row => row.provider === "wati").sync.state, "configured");
       assert.equal(JSON.stringify(status.json).includes("test-token"), false);
     } finally { axios.get = original; }
   });
@@ -245,7 +236,14 @@ test("durable provider events handle matching, retries, conversations, cross-pro
     axios.get = async () => ({ data: { message_list: [{ id: recordId, event_type: "message", owner: false,
       type: "text", text: "Earlier history without a WAMID", timestamp: "2026-12-26T04:30:00Z" }] } });
     try {
-      const first = await api("POST", `${root}/sync/wati`, { phoneNumber: number }); assert.equal(first.status, 200);
+      // Seed a historically stored receipt directly in the disposable database;
+      // the current contact-import API must never fetch message history.
+      const { ingestProviderEvent } = await import("../src/integrations/lead-ingestion.service.js");
+      const { normalizedEvent } = await import("../src/integrations/normalized-event.js");
+      const first = await ingestProviderEvent(normalizedEvent({ provider: "wati" }, { externalEventId: recordId, providerRecordId: recordId,
+        eventType: "incoming_message", phoneNumber: number, eventTimestamp: "2026-12-26T04:30:00Z", message: "Earlier history without a WAMID", contactMade: true }),
+      { _id: owner.user.id, role: "SUPER_ADMIN", businessName: "Webhook Event Fleet" });
+      assert.equal(first.created, true);
       await post("whatsapp-business", meta("late-identity", number));
       const bridge = await post("wati", wati("late-identity", number, { id: recordId }));
       assert.equal(bridge.status, 200); assert.equal(bridge.json.needsReview, 1);

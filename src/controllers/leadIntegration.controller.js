@@ -5,12 +5,13 @@ import { PERMISSIONS } from "../config/rbacPermissions.js";
 import { resolveUserPermissions } from "../services/permissionResolver.js";
 import { canManageBusinessLeads, positiveInteger, objectId, leadManagementScope } from "../services/leadManagement.service.js";
 import { LEAD_PROVIDERS, leadIntegrationConfig, publicIntegrationConfig } from "../integrations/config.js";
-import { ingestProviderEvent, leadEventIndexesReady, resolveProviderReview } from "../integrations/lead-ingestion.service.js";
+import { ingestProviderEvent, receiptIndexReady, leadEventIndexesReady, resolveProviderReview } from "../integrations/lead-ingestion.service.js";
 import { knowlarityLeads } from "../integrations/knowlarity.adapter.js";
 import { whatsappBusinessLeads, verifyMetaSignature } from "../integrations/whatsapp-business.adapter.js";
 import { watiLeads } from "../integrations/wati.adapter.js";
 import { equalSecret } from "../integrations/payload.js";
 import { leadSyncConfig, publicLeadSyncConfig, fetchLeadHistory } from "../integrations/lead-sync.service.js";
+import { fetchWatiContacts, importWatiContacts } from "../integrations/wati-bulk-sync.service.js";
 import { markChanged } from "../realtime/changeFeed.js";
 import { resolveRootCompanyId } from "../realtime/tenantResolution.js";
 import { adminIntegrationStatus, leadConnectionConfig, verifyLeadConnection, recordIntegrationHealth, webhookConfigKey, integrationFailure } from "../integrations/lead-status.service.js";
@@ -89,13 +90,25 @@ export async function testLeadIntegrationConnection(req, res) {
   res.json({ success: true, data: { provider: config.provider, verified: result.verified, checkedAt: now } });
 }
 
-export async function syncProviderLeads(req, res) {
+async function syncTarget(req, provider) {
   if (!canManageBusinessLeads(req.user)) throw new ApiError(403, "Only lead managers can sync enquiries.");
-  const config = leadIntegrationConfig(req.params.provider), sync = leadSyncConfig(req.params.provider);
-  if (!config?.enabled || !sync.enabled) throw new ApiError(404, "History sync is disabled or unsupported for this provider.");
-  if (config.issues.length || sync.issues.length) throw new ApiError(503, "History sync is not configured.");
-  const user = await ingestionUser(config.userId, req.user.businessName);
-  if (!await leadEventIndexesReady()) throw new ApiError(503, "Lead event indexes must be deployed before syncing.");
+  const config = provider === "wati"
+    ? { provider, source: LEAD_PROVIDERS.wati.source }
+    : leadIntegrationConfig(provider);
+  const sync = leadSyncConfig(provider);
+  if (!config || provider !== "wati" && !config.enabled || !sync.enabled) throw new ApiError(404, "History sync is disabled or unsupported for this provider.");
+  if (config.issues?.length || sync.issues.length) throw new ApiError(503, "History sync is not configured.");
+  // Reuse any existing application-wide business binding. Wati does not require
+  // a receiver account setting; otherwise the authenticated manager owns the import.
+  const userId = provider === "wati" ? process.env.LEAD_INTEGRATION_USER_ID?.trim() || req.user._id : config.userId;
+  const user = await ingestionUser(userId, req.user.businessName);
+  if (!(provider === "wati" ? await receiptIndexReady() : await leadEventIndexesReady())) throw new ApiError(503, "Lead indexes must be deployed before syncing.");
+  return { config, sync, user };
+}
+
+export async function syncProviderLeads(req, res) {
+  if (req.params.provider === "wati") return syncAllWatiLeads(req, res);
+  const { config, sync, user } = await syncTarget(req, req.params.provider);
   let page;
   try { page = await fetchLeadHistory(config, sync, req.body); }
   catch (error) {
@@ -120,6 +133,26 @@ export async function syncProviderLeads(req, res) {
   } finally {
     if (counts.created || counts.attached || counts.needsReview) markChanged(["leads"], await resolveRootCompanyId(req.user));
   }
+  res.json({ success: true, ...counts, pagination: page.pagination });
+}
+
+// Imports every eligible Wati customer, one page per request, without a phone number.
+export async function syncAllWatiLeads(req, res) {
+  const { config, sync, user } = await syncTarget(req, "wati");
+  const failure = () => recordIntegrationHealth(config, user, { lastError: integrationFailure("sync", "sync_failed") });
+  let page;
+  try { page = await fetchWatiContacts(sync, req.body); }
+  catch (error) {
+    if (![400, 429].includes(error.statusCode)) await failure();
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(502, "Unsupported Wati response.");
+  }
+  let counts;
+  try { counts = await importWatiContacts(page.contacts, user, sync); }
+  catch (error) { await failure(); throw error; }
+  if (counts.imported) markChanged(["leads"], await resolveRootCompanyId(req.user));
+  if (counts.failed) await failure();
+  else if (!page.pagination.hasMore) await recordIntegrationHealth(config, user, { lastSyncAt: new Date() });
   res.json({ success: true, ...counts, pagination: page.pagination });
 }
 

@@ -19,7 +19,7 @@ export const INTEGRATION_ERRORS = Object.freeze({
 });
 
 // A separate opt-in permits read-only checks without enabling history sync.
-// The existing outbound origin and credentials are reused for Wati/Knowlarity.
+// Wati uses only its dedicated lead credentials; booking messaging is separate.
 export function leadConnectionConfig(provider, env = process.env) {
   const prefix = LEAD_PROVIDERS[provider]?.prefix;
   if (!prefix) return null;
@@ -77,8 +77,8 @@ export async function verifyLeadConnection(provider, check, http = axios) {
     url = `https://graph.facebook.com/${check.version}/${check.phoneNumberId}`;
     headers = { Authorization: `Bearer ${check.apiToken}` }; params = { fields: "id" };
   } else if (provider === "wati") {
-    url = `${check.baseUrl}/api/ext/v3/messageTemplates`;
-    headers = { Authorization: `Bearer ${check.apiToken}` }; params = { page_number: 1, page_size: 1 };
+    url = `${check.baseUrl}/api/v1/getContacts`;
+    headers = { Authorization: `Bearer ${check.apiToken}`, Accept: "application/json" }; params = { pageSize: 1, pageNumber: 1 };
   } else {
     url = `${check.baseUrl}/${check.channel}/v1/account/plans`;
     headers = { "x-api-key": check.apiKey, Authorization: check.authorization };
@@ -92,26 +92,27 @@ export async function verifyLeadConnection(provider, check, http = axios) {
       : error.response?.status === 429 ? "rate_limited" : "unavailable" };
   }
   const data = response.data;
-  // Wati documents HTTP 200 for this read, without a stable list envelope.
-  // Do not infer a V1 ok/result schema for V3 or retain template content.
+  // Verify the contacts envelope without retaining customer data.
   const valid = response.status === 200 && data && typeof data === "object" && !data.error && data.success !== false
-    && (provider === "whatsapp-business" ? data.id === check.phoneNumberId : provider === "wati" || Array.isArray(data.objects));
+    && (provider === "whatsapp-business" ? data.id === check.phoneNumberId : provider === "wati" ? (data.result === "success" || data.result === true) && Array.isArray(data.contact_list) : Array.isArray(data.objects));
   return valid ? { verified: true } : { verified: false, code: "invalid_response" };
 }
 
 export async function adminIntegrationStatus(user, targetUser, { targetReady, indexReady }, env = process.env) {
   const saved = targetUser ? await LeadIntegrationHealth.findOne({ _id: targetUser._id, businessName: user.businessName }).lean() : null;
+  const fetchSaved = targetUser ? saved : await LeadIntegrationHealth.findOne({ _id: user._id, businessName: user.businessName }).lean();
   const providers = LEAD_SOURCE_OPTIONS.map(([source]) => Object.keys(LEAD_PROVIDERS).find(provider => LEAD_PROVIDERS[provider].source === source)).filter(Boolean);
   return providers.map(provider => {
     const config = leadIntegrationConfig(provider, env), check = leadConnectionConfig(provider, env), sync = leadSyncConfig(provider, env);
-    const observation = saved?.providers?.[provider] || {};
+    const observation = (provider === "wati" ? fetchSaved : saved)?.providers?.[provider] || {};
     const receiver = publicIntegrationConfig(config, env);
     const apiCurrent = check.key && observation.apiConfigKey === check.key;
     const deliveryCurrent = config.enabled && observation.lastWebhookConfigKey === webhookConfigKey(config);
     const challengeCurrent = config.enabled && observation.webhookConfigKey === webhookConfigKey(config);
-    const issues = config.enabled ? [...new Map([...config.issues, ...check.issues, ...sync.issues].map(issue => [`${issue.variable}:${issue.problem}`, issue])).values()] : [];
-    return { provider, source: config.source, enabled: config.enabled,
-      configuration: { state: !config.enabled ? "disabled" : issues.length ? "not_configured" : "configured", issues },
+    const enabled = provider === "wati" ? sync.enabled : config.enabled;
+    const issues = provider === "wati" ? sync.issues : config.enabled ? [...new Map([...config.issues, ...check.issues, ...sync.issues].map(issue => [`${issue.variable}:${issue.problem}`, issue])).values()] : [];
+    return { provider, source: config.source, enabled,
+      configuration: { state: !enabled ? "disabled" : issues.length ? "not_configured" : "configured", issues },
       receiver: { state: !config.enabled ? "disabled" : config.issues.length ? "not_configured" : !targetReady ? "ingestion_user_unavailable" : !indexReady ? "awaiting_index" : "ready",
         callbackPath: receiver.callbackPath, callbackUrl: receiver.callbackUrl, authentication: receiver.authentication },
       apiAuthentication: { supported: check.supported, enabled: check.enabled,
