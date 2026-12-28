@@ -19,6 +19,9 @@
 // only after its commit, when readers can already see them. One place also
 // covers every mutation path, including writes from other instances.
 //
+// Exception: a newly created lead is sent as a list row, only to users who may
+// read it over REST (see leadEvents.js), so open lists need no re-fetch.
+//
 // Delivery: authenticated sockets in their server-assigned company room.
 //
 // The same signal invalidates the response cache (see responseCache.js).
@@ -26,6 +29,8 @@
 import mongoose from "mongoose";
 import { Server } from "socket.io";
 import { getRedisReadCache } from "./redisReadCache.js";
+import { LEAD_EVENT_COLLECTION } from "../integrations/event-indexes.js";
+import { announceActivity, announceLead, clearLeadAudience, notifyLeadReaders, startLeadEvents, stopLeadEvents } from "./leadEvents.js";
 import {
   DASHBOARD_ROOM,
   applyRooms,
@@ -276,6 +281,7 @@ function scheduleEmit(topics, companyId) {
 // (realtime/authCache.js) use it to keep unrelated entries.
 function invalidate(topics, meta) {
   generation += 1;
+  if (!topics || topics.some((topic) => ["users", "permissions"].includes(topic))) clearLeadAudience();
   if (
     !topics ||
     topics.some(
@@ -300,6 +306,13 @@ function invalidate(topics, meta) {
 export function markChanged(topics = ALL_TOPICS, companyId = null, meta) {
   invalidate(topics, meta);
   scheduleEmit(topics, companyId);
+}
+
+// Like markChanged(["leads"]), but reaches every reader of the owner's leads,
+// also those in other company rooms.
+export function markLeadsChanged(ownerId) {
+  invalidate(["leads"]);
+  return notifyLeadReaders(ownerId);
 }
 
 // ---------- Write-request tracking ----------
@@ -409,6 +422,8 @@ export function trackWriteRequests(req, res, next) {
     /^\/api\/v1\/handover\/rentals\/[^/]+\/quote\/?$/i.test(requestPath)
   )
     return next();
+  // Read markers are personal; no lead changes.
+  if (req.method === "POST" && /^\/api\/v1\/leads\/manage\/notifications\/read\/?$/i.test(requestPath)) return next();
   const startedAt = Date.now();
   const topics = topicsForWriteRequest(req.originalUrl);
   invalidate(topics, {
@@ -432,7 +447,10 @@ export function trackWriteRequests(req, res, next) {
     // even while the stream watches other collections. No payout data is emitted.
     if (mode === "changeStream" && !topics.includes("expenses"))
       invalidate(topics, commitMeta);
-    else markChanged(topics, companyIdForUser(req.user), commitMeta);
+    else {
+      markChanged(topics, companyIdForUser(req.user), commitMeta);
+      if (topics.includes("leads") && req.user) void notifyLeadReaders(req.user._id);
+    }
   });
   next();
 }
@@ -530,9 +548,13 @@ async function companyIdForChange(change) {
 async function runChangeStream() {
   const db = mongoose.connection.db;
   const pipeline = [
-    { $match: { "ns.coll": { $in: Object.keys(TOPIC_BY_COLLECTION) } } },
+    { $match: { $or: [
+      { "ns.coll": { $in: Object.keys(TOPIC_BY_COLLECTION) } },
+      { "ns.coll": LEAD_EVENT_COLLECTION, operationType: "insert", "fullDocument.kind": "event" },
+    ] } },
     // Project only tenant-routing references and changed field names. Record
-    // contents and customer/payment data are never sent to browsers.
+    // contents and customer/payment data are never sent to browsers, except
+    // new leads, which leadEvents.js checks against each reader's access.
     {
       $project: {
         ns: 1,
@@ -550,6 +572,14 @@ async function runChangeStream() {
           },
         },
         "updateDescription.removedFields": 1,
+        lead: {
+          $cond: [
+            { $and: [{ $eq: ["$ns.coll", "vercelLeads"] }, { $eq: ["$operationType", "insert"] }] },
+            "$fullDocument",
+            "$$REMOVE",
+          ],
+        },
+        activity: { $cond: [{ $eq: ["$ns.coll", LEAD_EVENT_COLLECTION] }, "$fullDocument", "$$REMOVE"] },
         "fullDocument.company": 1,
         "fullDocument.createdBy": 1,
         "fullDocument.updatedBy": 1,
@@ -618,6 +648,12 @@ async function runChangeStream() {
 
 async function publishChange(change) {
   if (stopped) return;
+  // Provider calls and messages only feed notifications; the lead they belong to
+  // is announced by its own change.
+  if (change?.ns?.coll === LEAD_EVENT_COLLECTION) {
+    if (change.activity) announceActivity(change.activity);
+    return;
+  }
   if (HR_COLLECTIONS.has(change?.ns?.coll)) {
     markChanged(HR_TOPICS);
     return;
@@ -668,7 +704,13 @@ async function publishChange(change) {
     const companyId = rawCompanyId
       ? (await resolveRootCompanyId(rawCompanyId)) || rawCompanyId
       : null;
-    if (!stopped) markChanged(scopedTopics, companyId, detail);
+    if (stopped) return;
+    if (change.ns?.coll === "vercelLeads" && rawCompanyId) {
+      // Lead readers can be in other rooms than the lead's owner.
+      invalidate(scopedTopics, detail);
+      if (change.lead) announceLead(change.lead);
+      else void notifyLeadReaders(rawCompanyId);
+    } else markChanged(scopedTopics, companyId, detail);
   }
 }
 
@@ -719,6 +761,8 @@ export function startRealtime(httpServer) {
     cors: { origin: true, credentials: true },
   });
 
+  startLeadEvents(io, (companyId) => scheduleEmit(["leads"], companyId));
+
   io.engine.on("connection_error", (err) => {
     console.warn(`[realtime] transport error: ${err.message}`);
   });
@@ -765,6 +809,7 @@ export async function stopRealtime() {
   stopped = true;
   mode = "off";
   invalidate();
+  stopLeadEvents();
   clearTimeout(debounceTimer);
   clearTimeout(maxWaitTimer);
   clearTimeout(retryTimer);

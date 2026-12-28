@@ -4,27 +4,18 @@ import LeadEvent from "../models/leadIntegrationEvent.model.js";
 import { ingestLead } from "../integrations/lead-ingestion.service.js";
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
-import { CLOSED_LEAD_STATUSES, LEAD_FIELD_ALIASES } from "../../shared/leadManagement.mjs";
+import { CLOSED_LEAD_STATUSES } from "../../shared/leadManagement.mjs";
 import { normalizeLeadChoice } from "../../shared/leadValidation.mjs";
 import {
   boundedText, objectId, leadManagementScope, validateLeadInput, leadVersion,
   positiveInteger, leadListFilter, parseLeadDate, LEAD_EDIT_FIELDS, leadInputAliases,
-  activeLeadExecutives, leadListSort, indiaLeadDay,
+  activeLeadExecutives, leadListSort, indiaLeadDay, LEAD_LIST_FIELDS, serializeLead as serialize,
 } from "../services/leadManagement.service.js";
+import { leadMarkers, listNotifications, markAllRead, markLeadRead, unreadCounts } from "../services/leadNotifications.service.js";
+import { announceRead } from "../realtime/leadEvents.js";
 
-const LIST_FIELDS = "leadId customerName mobileNumber vehicleType vehicleName leadDate leadTime fromDate toDate totalDays residents residency whatsapp source priority status leadOwner nextFollowupDate needsCallAgain missedCall missedCalls lastActivityAt createdAt updatedAt __v";
-const LIST_PROJECTION = Object.fromEntries(LIST_FIELDS.split(" ").map(field => [field, 1]));
+const LIST_PROJECTION = Object.fromEntries(LEAD_LIST_FIELDS.map(field => [field, 1]));
 const DETAIL_FIELDS = [...LEAD_EDIT_FIELDS.filter(field => field !== "detailedConversation"), "residency", "leadId", "externalLeadId", "totalDays", "missedCalls", "lastFollowupDate", "lastActivityAt", "createdBy", "updatedBy", "createdAt", "updatedAt", "__v"].join(" ");
-const serialize = lead => {
-  const result = { ...lead, id: String(lead._id), version: lead.__v ?? 0 };
-  for (const [alias, field] of Object.entries(LEAD_FIELD_ALIASES)) if (Object.hasOwn(lead, field)) result[alias] = lead[field];
-  if (Object.hasOwn(lead, "residents")) {
-    result.residents = normalizeLeadChoice("residents", lead.residents) || normalizeLeadChoice("residents", lead.residency);
-    if (typeof lead.residents === "number") result.residentCount = lead.residents;
-    result.residency = result.residents?.toLowerCase() || null;
-  }
-  return result;
-};
 const stale = () => new ApiError(409, "This lead changed while you were editing. Reload it before saving.");
 // Optional stored references are read defensively, without repairing documents
 // during GET. Legacy free text must never become a User._id population query.
@@ -48,7 +39,8 @@ export const getManagedLeads = asyncHandler(async (req, res) => {
   // Manual forms store a calendar date; providers store the full event instant.
   // Compare their IST calendar date and recorded clock time before pagination.
   const pipeline = [
-    { $match: filter }, { $project: LIST_PROJECTION },
+    { $match: filter }, { $project: { ...LIST_PROJECTION,
+      __own: { $and: [{ $eq: ["$createdBy", req.user._id] }, { $ne: [{ $type: "$externalLeadId" }, "string"] }] } } },
     ...(chronological ? [{ $set: {
       __leadSortDate: { $dateToString: { format: "%Y-%m-%d", date: "$leadDate", timezone: "Asia/Kolkata", onNull: "" } },
       __leadSortTime: { $cond: [{ $ne: [{ $ifNull: ["$leadTime", ""] }, ""] }, "$leadTime",
@@ -64,7 +56,28 @@ export const getManagedLeads = asyncHandler(async (req, res) => {
   for (const row of rows) row.leadOwner = userReference(row.leadOwner);
   const visibleRows = await VercelLead.populate(rows, { path: "leadOwner", select: "fullName", match: { businessName: req.user.businessName } });
   res.set("Cache-Control", "no-store");
-  res.json({ success: true, data: visibleRows.map(serialize), pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) } });
+  const markers = await leadMarkers(req.user, rows);
+  res.json({ success: true, data: visibleRows.map(({ __own, ...row }) => ({ ...serialize(row), ...markers.get(String(row._id)) })), pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) } });
+});
+
+export const getLeadNotifications = asyncHandler(async (req, res) => {
+  if (Object.keys(req.query).some(key => key !== "limit")) throw new ApiError(400, "Invalid notification query parameter.");
+  const limit = positiveInteger(req.query.limit, 30, 50, "limit");
+  res.json({ success: true, ...await listNotifications(req.user, await leadManagementScope(req.user), limit) });
+});
+
+// Read state is personal, so viewing leads is enough to change it.
+export const markLeadNotificationsRead = asyncHandler(async (req, res) => {
+  const body = req.body, keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [];
+  if (keys.length !== 1 || !["lead", "all"].includes(keys[0]) || keys[0] === "all" && body.all !== true) throw new ApiError(400, "Choose one lead or all notifications.");
+  const scope = await leadManagementScope(req.user), lead = keys[0] === "lead" ? objectId(body.lead) : null;
+  if (lead) {
+    if (!await VercelLead.exists({ ...scope, _id: lead })) throw new ApiError(404, "Lead not found.");
+    await markLeadRead(req.user, lead);
+  } else await markAllRead(req.user);
+  const unread = await unreadCounts(req.user, scope), id = lead && String(lead);
+  announceRead(req.user._id, id, unread);
+  res.json({ success: true, lead: id, unread });
 });
 
 export const getLeadManagementOptions = asyncHandler(async (req, res) => {

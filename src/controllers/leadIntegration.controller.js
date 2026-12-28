@@ -1,8 +1,5 @@
-import User from "../models/user.model.js";
 import LeadEvent from "../models/leadIntegrationEvent.model.js";
 import ApiError from "../utils/ApiError.js";
-import { PERMISSIONS } from "../config/rbacPermissions.js";
-import { resolveUserPermissions } from "../services/permissionResolver.js";
 import { canManageBusinessLeads, positiveInteger, objectId, leadManagementScope } from "../services/leadManagement.service.js";
 import { LEAD_PROVIDERS, leadIntegrationConfig, publicIntegrationConfig } from "../integrations/config.js";
 import { ingestProviderEvent, receiptIndexReady, leadEventIndexesReady, resolveProviderReview } from "../integrations/lead-ingestion.service.js";
@@ -10,11 +7,12 @@ import { knowlarityLeads } from "../integrations/knowlarity.adapter.js";
 import { whatsappBusinessLeads, verifyMetaSignature } from "../integrations/whatsapp-business.adapter.js";
 import { watiLeads } from "../integrations/wati.adapter.js";
 import { equalSecret } from "../integrations/payload.js";
-import { leadSyncConfig, publicLeadSyncConfig, fetchLeadHistory } from "../integrations/lead-sync.service.js";
+import { leadSyncConfig, publicLeadSyncConfig, fetchLeadHistory, historyRange } from "../integrations/lead-sync.service.js";
 import { fetchWatiContacts, importWatiContacts } from "../integrations/wati-bulk-sync.service.js";
-import { autoSyncEnabled, shareAutoSync, syncNewCalls, syncNewContacts } from "../integrations/auto-sync.service.js";
-import { markChanged } from "../realtime/changeFeed.js";
-import { resolveRootCompanyId } from "../realtime/tenantResolution.js";
+import { autoSyncEnabled, autoSyncState, runAutoSync } from "../integrations/auto-sync.service.js";
+import { currentSyncJob, startHistorySync, stopHistorySync } from "../integrations/history-sync.service.js";
+import { ingestionUser, leadSyncTarget } from "../integrations/sync-target.service.js";
+import { isChangeStreamActive, markLeadsChanged } from "../realtime/changeFeed.js";
 import { adminIntegrationStatus, leadConnectionConfig, verifyLeadConnection, recordIntegrationHealth, webhookConfigKey, integrationFailure } from "../integrations/lead-status.service.js";
 
 const adapters = { knowlarity: knowlarityLeads, "knowlarity-new": knowlarityLeads,
@@ -36,15 +34,6 @@ export function requireLeadReceiver(req, res, next) {
   next();
 }
 
-async function ingestionUser(userId, businessName) {
-  const user = await User.findById(userId).select("role businessName accountStatus deletedAt permissionOverrides").lean();
-  if (businessName && user && user.businessName !== businessName) throw new ApiError(403, "Integration access is restricted to its business.");
-  if (!user || user.accountStatus !== "ACTIVE" || user.deletedAt || !user.businessName?.trim() || !canManageBusinessLeads(user)) throw new ApiError(503, "The ingestion user is unavailable.");
-  const access = await resolveUserPermissions(user, { fresh: true });
-  if (![PERMISSIONS.leads.view, PERMISSIONS.leads.create].every(key => access.effectivePermissions[key] === true)) throw new ApiError(503, "The ingestion user is not authorized.");
-  return user;
-}
-
 export async function leadIntegrationStatus(req, res) {
   if (!canManageBusinessLeads(req.user)) throw new ApiError(403, "Only lead managers can inspect integrations.");
   const configs = Object.keys(LEAD_PROVIDERS).map(provider => leadIntegrationConfig(provider));
@@ -60,7 +49,8 @@ export async function leadIntegrationStatus(req, res) {
     }
   }
   const needsReview = await LeadEvent.countDocuments({ kind: "event", businessName: req.user.businessName, status: "needs_review" });
-  res.json({ success: true, needsReview, autoSync: autoSyncEnabled() && [...syncs.values()].some(sync => sync.enabled && !sync.issues.length), data: configs.map(config => {
+  res.json({ success: true, needsReview, autoSync: autoSyncEnabled() && [...syncs.values()].some(sync => sync.enabled && !sync.issues.length),
+    autoSyncState: autoSyncState(req.user.businessName), historySync: await currentSyncJob(req.user.businessName), data: configs.map(config => {
     const status = publicIntegrationConfig(config);
     status.sync = publicLeadSyncConfig(syncs.get(config.provider));
     // History sync works without the callback receiver, but needs the same target.
@@ -94,26 +84,15 @@ export async function testLeadIntegrationConnection(req, res) {
   res.json({ success: true, data: { provider: config.provider, verified: result.verified, checkedAt: now } });
 }
 
-async function syncTarget(req, provider) {
-  if (!canManageBusinessLeads(req.user)) throw new ApiError(403, "Only lead managers can sync enquiries.");
-  const sync = leadSyncConfig(provider);
-  if (!sync.enabled) throw new ApiError(404, "History sync is disabled or unsupported for this provider.");
-  // Fetching is outbound: it needs no callback number, secret or enable flag.
-  const config = { provider, source: LEAD_PROVIDERS[provider].source,
-    ...(provider === "wati" ? {} : { number: sync.number, anyNumber: !sync.number }) };
-  if (sync.issues.length) throw new ApiError(503, "History sync is not configured.");
-  // Reuse any existing application-wide business binding. Wati does not require
-  // a receiver account setting; otherwise the authenticated manager owns the import.
-  const userId = provider === "wati" ? process.env.LEAD_INTEGRATION_USER_ID?.trim() || req.user._id : process.env.LEAD_INTEGRATION_USER_ID?.trim();
-  if (!/^[a-f\d]{24}$/i.test(String(userId || ""))) throw new ApiError(503, "The ingestion user is unavailable.");
-  const user = await ingestionUser(userId, req.user.businessName);
-  if (!(provider === "wati" ? await receiptIndexReady() : await leadEventIndexesReady())) throw new ApiError(503, "Lead indexes must be deployed before syncing.");
-  return { config, sync, user };
+// While the change stream runs it announces saved leads itself, with their data.
+// Activity awaiting review is not a lead, so it still needs a notice.
+async function announceLeads(user, { created = 0, attached = 0, imported = 0, needsReview = 0 }) {
+  if (needsReview || !isChangeStreamActive() && created + attached + imported) await markLeadsChanged(user._id);
 }
 
 export async function syncProviderLeads(req, res) {
   if (req.params.provider === "wati") return syncAllWatiLeads(req, res);
-  const { config, sync, user } = await syncTarget(req, req.params.provider);
+  const { config, sync, user } = await leadSyncTarget(req.params.provider, req.user);
   let page;
   try { page = await fetchLeadHistory(config, sync, req.body); }
   catch (error) {
@@ -153,52 +132,45 @@ export async function syncProviderLeads(req, res) {
     await recordIntegrationHealth(config, user, { lastError: integrationFailure("sync", "sync_failed") });
     throw error;
   } finally {
-    if (counts.created || counts.attached || counts.needsReview) markChanged(["leads"], await resolveRootCompanyId(req.user));
+    await announceLeads(req.user, counts);
   }
   res.json({ success: true, ...counts, pagination: page.pagination });
 }
 
-// Brings in calls and contacts that arrived since the last sync. The dashboard
-// calls this while it is open; it uses the same access rules as a manual sync.
+// "Sync new leads now". Joins the server's own schedule; a long run continues on
+// the server and reports through LEAD_SYNC_COMPLETED.
 export async function syncNewLeads(req, res) {
   if (!canManageBusinessLeads(req.user)) throw new ApiError(403, "Only lead managers can sync enquiries.");
   if (!autoSyncEnabled()) throw new ApiError(404, "Automatic lead sync is disabled.");
   if (Object.keys(req.query).length || Object.keys(req.body || {}).length) throw new ApiError(400, "Automatic lead sync accepts no parameters.");
-  const targets = [], providers = [];
-  const empty = provider => ({ provider, source: LEAD_PROVIDERS[provider].source, created: 0, attached: 0, needsReview: 0 });
-  for (const provider of ["knowlarity", "knowlarity-new", "wati"]) {
-    try { targets.push({ provider, ...await syncTarget(req, provider) }); }
-    catch (error) {
-      if (error.statusCode === 503) providers.push({ ...empty(provider), state: "failed" });
-      else if (error.statusCode !== 404) throw error;
-    }
-  }
-  const result = await shareAutoSync(req.user.businessName, async () => {
-    const outcome = { partial: false, syncedAt: null, providers: [...providers] };
-    // One at a time: a caller saved first is then recognised as a known contact.
-    for (const { provider, ...target } of targets) {
-      try {
-        const { partial, ...counts } = await (provider === "wati" ? syncNewContacts(target) : syncNewCalls(target));
-        outcome.partial ||= partial;
-        outcome.providers.push({ ...empty(provider), ...counts, state: "synced" });
-        if (!partial) await recordIntegrationHealth(target.config, target.user, { lastSyncAt: new Date() });
-      } catch {
-        outcome.providers.push({ ...empty(provider), state: "failed" });
-        // Leads saved before the failure still need to reach open dashboards.
-        markChanged(["leads"], await resolveRootCompanyId(req.user));
-        await recordIntegrationHealth(target.config, target.user, { lastError: integrationFailure("sync", "sync_failed") });
-      }
-    }
-    if (outcome.providers.some(item => item.created || item.attached || item.needsReview)) markChanged(["leads"], await resolveRootCompanyId(req.user));
-    outcome.syncedAt = new Date();
-    return outcome;
-  });
-  res.json({ success: true, ...result });
+  let timer;
+  const run = runAutoSync(req.user);
+  const result = await Promise.race([run, new Promise(resolve => { timer = setTimeout(resolve, 20000); })]).finally(() => clearTimeout(timer));
+  if (!result) run.catch(() => console.error("[lead-sync] Sync could not be completed."));
+  res.json({ success: true, partial: !result, ...(result || { state: "syncing", syncedAt: null, providers: [] }) });
+}
+
+// Call history is imported on the server. The dashboard only starts, stops and
+// watches it; the import continues when the page is closed.
+export async function startLeadHistorySync(req, res) {
+  const { provider, ...range } = req.body || {};
+  if (typeof provider !== "string" || !["knowlarity", "knowlarity-new"].includes(provider) || Object.keys(range).some(key => !["from", "to"].includes(key))) throw new ApiError(400, "Invalid sync details.");
+  historyRange(range);
+  const { started, job } = await startHistorySync(await leadSyncTarget(provider, req.user), range, req.user);
+  res.status(started ? 202 : 200).json({ success: true, started, job });
+}
+export async function leadHistorySyncStatus(req, res) {
+  if (!canManageBusinessLeads(req.user)) throw new ApiError(403, "Only lead managers can sync enquiries.");
+  res.json({ success: true, job: await currentSyncJob(req.user.businessName) });
+}
+export async function stopLeadHistorySync(req, res) {
+  if (!canManageBusinessLeads(req.user)) throw new ApiError(403, "Only lead managers can sync enquiries.");
+  res.json({ success: true, job: await stopHistorySync(req.user.businessName) });
 }
 
 // Imports every eligible Wati customer, one page per request, without a phone number.
 export async function syncAllWatiLeads(req, res) {
-  const { config, sync, user } = await syncTarget(req, "wati");
+  const { config, sync, user } = await leadSyncTarget("wati", req.user);
   const failure = () => recordIntegrationHealth(config, user, { lastError: integrationFailure("sync", "sync_failed") });
   let page;
   try { page = await fetchWatiContacts(sync, req.body); }
@@ -210,7 +182,7 @@ export async function syncAllWatiLeads(req, res) {
   let counts;
   try { counts = await importWatiContacts(page.contacts, user, sync); }
   catch (error) { await failure(); throw error; }
-  if (counts.imported) markChanged(["leads"], await resolveRootCompanyId(req.user));
+  await announceLeads(req.user, counts);
   if (counts.failed) await failure();
   else if (!page.pagination.hasMore) await recordIntegrationHealth(config, user, { lastSyncAt: new Date() });
   res.json({ success: true, ...counts, pagination: page.pagination });
@@ -262,7 +234,7 @@ async function processLeadWebhook(req, res) {
       }
       await recordIntegrationHealth(config, req.user, { lastWebhookConfigKey: webhookConfigKey(config), lastWebhookAt: new Date() });
     } finally {
-      if (counts.created || counts.attached || counts.needsReview) markChanged(["leads"], await resolveRootCompanyId(req.user));
+      await announceLeads(req.user, counts);
     }
   }
   // Acknowledge only after persistence. Retry after partial failure is safe
@@ -301,6 +273,6 @@ export async function resolveLeadIntegrationReview(req, res) {
     Boolean(body.leadId) === (body.createNew === true) || body.createNew !== undefined && typeof body.createNew !== "boolean") throw new ApiError(400, "Choose one existing enquiry or create a new enquiry.");
   const targetId = body.leadId ? objectId(body.leadId) : null;
   const result = await resolveProviderReview(objectId(req.params.id, "activity ID"), targetId, req.user);
-  if (!result.replayed) markChanged(["leads"], await resolveRootCompanyId(req.user));
+  if (!result.replayed) await markLeadsChanged(req.user._id);
   res.json({ success: true, ...result });
 }

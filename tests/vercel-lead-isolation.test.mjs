@@ -186,12 +186,12 @@ test("Fleet details, writes, history and webhooks stay isolated from all legacy 
     const replay = await api("POST", "/leads/manage/ingest", payload);
     assert.equal(replay.status, 200); assert.equal(replay.json.replayed, true); assert.equal(replay.json.data.id, newId);
     assert.equal(await FleetLead.countDocuments({ source: "wati", externalLeadId: payload.externalLeadId }), 1);
-    const reviewed = await fetch(`${ctx.base}/leads/integrations/webhooks/knowlarity?token=isolation-fixture-receiver-secret-000001`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ type: "CDR", Call_Type: "Incoming",
-        uuid: "isolation-review-call", caller_id: "+919876543210", dispnumber: "+919876500001", start_time: new Date().toISOString(),
-        business_call_type: "Agent Missed", call_duration: 0 }),
-    });
-    assert.equal(reviewed.status, 200); assert.equal((await reviewed.json()).needsReview, 1);
+    // Only messages can await review; calls always become their own lead.
+    const candidates = await FleetLead.find({ mobileNumber: "+919876543210", isDeleted: false }).select("_id createdBy").lean();
+    const { businessName } = await Event.findOne({ kind: "event" }).lean();
+    await Event.create({ kind: "event", businessName, provider: "wati", source: "wati", externalEventId: "isolation-review-message",
+      phoneNumber: "+919876543210", eventType: "incoming_message", eventTimestamp: new Date(), status: "needs_review",
+      reviewReason: "multiple_active_enquiries", candidateLeads: candidates.map(lead => lead._id), createdBy: candidates[0].createdBy });
     const reviews = await api("GET", "/leads/integrations/reviews");
     assert.equal(reviews.status, 200); assert.equal(reviews.json.pagination.total, 1);
     const review = reviews.json.data[0]; assert.equal(review.candidateLeads.length, 2);

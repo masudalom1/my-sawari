@@ -88,10 +88,10 @@ test("calls reach the lead list and activity with only API settings, and a repea
     do { const { status, json } = await request("POST", `${root}/sync/knowlarity`, { ...day, limit: 2, ...(cursor ? { cursor } : {}) });
       assert.equal(status, 200, JSON.stringify(json)); for (const key of Object.keys(total)) total[key] += json[key]; cursor = json.pagination.cursor; } while (cursor);
     return total; };
-  assert.deepEqual(await run(), { created: 3, attached: 1, replayed: 0 });
+  assert.deepEqual(await run(), { created: 4, attached: 0, replayed: 0 });
   assert.deepEqual(await run(), { created: 0, attached: 0, replayed: 4 });
-  const list = await request("GET", "/leads/manage"); assert.equal(list.status, 200); assert.equal(list.json.data.length, 3);
-  const lead = list.json.data.find(item => JSON.stringify(item).includes("+919876540001")); assert.equal(lead.source, "knowlarity");
+  const list = await request("GET", "/leads/manage"); assert.equal(list.status, 200); assert.equal(list.json.data.length, 4);
+  const lead = list.json.data.find(item => JSON.stringify(item).includes("+919876540001") && item.missedCall); assert.equal(lead.source, "knowlarity");
   const detail = await request("GET", `/leads/manage/${lead._id || lead.id}`);
-  assert.equal(detail.json.data.integrationActivity.length, 2); assert.equal(detail.json.data.missedCalls, 1); assert.equal(detail.json.data.needsCallAgain, true);
+  assert.equal(detail.json.data.integrationActivity.length, 1); assert.equal(detail.json.data.missedCalls, 1); assert.equal(detail.json.data.needsCallAgain, true);
 });

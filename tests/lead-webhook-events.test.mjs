@@ -96,11 +96,12 @@ test("durable provider events handle matching, retries, conversations, cross-pro
     const lead = await Lead.findOne({ mobileNumber: number }).lean();
     assert.equal(lead.missedCalls, 1); assert.equal(lead.needsCallAgain, true); assert.equal(lead.lastContactedDate, null); assert.equal(lead.whatsapp, null);
     assert.equal((await post("knowlarity", cdr("missed", number))).json.replayed, 1);
-    assert.equal((await post("knowlarity", cdr("connected", number, { business_call_type: "Phone", call_duration: "42", start_time: "2026-12-26 11:00:00+05:30" }))).json.attached, 1);
-    const stored = await Lead.findById(lead._id).lean(); assert.equal(stored.missedCalls, 1); assert.equal(stored.lastContactedDate.toISOString(), "2026-12-26T05:30:00.000Z");
+    assert.equal((await post("knowlarity", cdr("connected", number, { business_call_type: "Phone", call_duration: "42", start_time: "2026-12-26 11:00:00+05:30" }))).json.created, 1);
+    assert.deepEqual(await Lead.findById(lead._id).lean(), lead, "a later call never changes the earlier lead");
+    const stored = await Lead.findOne({ externalLeadId: "connected" }).lean(); assert.equal(stored.missedCalls, 0); assert.equal(stored.lastContactedDate.toISOString(), "2026-12-26T05:30:00.000Z");
     const event = (await eventsFor(number)).find(item => item.externalEventId === "connected"); assert.equal(event.callStatus, "Phone"); assert.equal(event.callDuration, 42);
-    assert.equal((await post("knowlarity", cdr("unknown", number, { business_call_type: "Voicemail", start_time: "2026-12-26 12:00:00+05:30" }))).json.attached, 1);
-    assert.equal((await Lead.findById(lead._id).lean()).lastContactedDate.toISOString(), stored.lastContactedDate.toISOString());
+    assert.equal((await post("knowlarity", cdr("unknown", number, { business_call_type: "Voicemail", start_time: "2026-12-26 12:00:00+05:30" }))).json.created, 1);
+    assert.equal((await Lead.findOne({ externalLeadId: "unknown" }).lean()).lastContactedDate, null); assert.equal(await Lead.countDocuments({ mobileNumber: number }), 3);
   });
 
   await t.test("Meta and Wati common WAMIDs deduplicate in either order and during a race", async () => {

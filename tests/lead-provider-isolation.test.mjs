@@ -152,21 +152,22 @@ test("all four Fleet providers create, match and deduplicate VercelLead document
       assert.equal(update.status, 200, JSON.stringify(update.json));
       const beforeEvent = await VercelLead.findById(id).lean();
       const result = await post(provider, fixture(provider, "second", phone(index)));
-      assert.equal(result.status, 200, JSON.stringify(result.json)); assert.equal(result.json.attached, 1);
+      const call = provider.startsWith("knowlarity"); // Every call is its own lead; a message joins the open one.
+      assert.equal(result.status, 200, JSON.stringify(result.json)); assert.equal(result.json[call ? "created" : "attached"], 1);
       const afterEvent = await VercelLead.findById(id).lean();
       for (const field of ["customerName", "source", "status", "priority", "leadOwner", "strategyPreparedBy", "vehicleName", "fromDate",
         "toDate", "totalDays", "residents", "whatsapp", "strategyForClosing", "conversationSummary", "detailedConversation", "remarksFeedback",
         "externalLeadId", "externalContactId", "leadDate", "leadTime"]) assert.deepEqual(afterEvent[field], beforeEvent[field], field);
       const detail = await api("GET", `/leads/manage/${id}`);
-      assert.equal(detail.status, 200); assert.equal(detail.json.data.integrationActivity.length, 2);
-      assert.equal(await VercelLead.countDocuments({ mobileNumber: phone(index) }), 1); assert.deepEqual(forbidden, []);
+      assert.equal(detail.status, 200); assert.equal(detail.json.data.integrationActivity.length, call ? 1 : 2);
+      assert.equal(await VercelLead.countDocuments({ mobileNumber: phone(index) }), call ? 2 : 1); assert.deepEqual(forbidden, []);
     });
     await t.test(`${provider}: a closed enquiry stays closed and a separate enquiry may share its phone`, async () => {
       const id = fleetIds.get(provider), lead = await VercelLead.findById(id).lean();
       assert.equal((await api("PATCH", `/leads/manage/${id}`, { version: lead.__v, status: "Booking Confirmed" })).status, 200);
       const result = await post(provider, fixture(provider, "new-enquiry", phone(index)));
       assert.equal(result.status, 200, JSON.stringify(result.json)); assert.equal(result.json.created, 1);
-      assert.equal(await VercelLead.countDocuments({ mobileNumber: phone(index) }), 2);
+      assert.equal(await VercelLead.countDocuments({ mobileNumber: phone(index) }), provider.startsWith("knowlarity") ? 3 : 2);
       assert.equal((await VercelLead.findById(id).lean()).status, "Booking confirmed");
       assert.deepEqual(forbidden, []);
     });

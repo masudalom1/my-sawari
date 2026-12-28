@@ -21,6 +21,18 @@ export const LEAD_EDIT_FIELDS = Object.freeze([
   "vehicleType", "mobileNumber", "leadTime", "leadOwner", "strategyPreparedBy",
   "residentCount", "quotationAmount", "assigned", "detailedConversation",
 ]);
+// One list row, in the shape shared by the list endpoint and live events.
+export const LEAD_LIST_FIELDS = Object.freeze("leadId customerName mobileNumber vehicleType vehicleName leadDate leadTime fromDate toDate totalDays residents residency whatsapp source priority status leadOwner nextFollowupDate needsCallAgain missedCall missedCalls lastActivityAt createdAt updatedAt __v".split(" "));
+export const serializeLead = lead => {
+  const result = { ...lead, id: String(lead._id), version: lead.__v ?? 0 };
+  for (const [alias, field] of Object.entries(LEAD_FIELD_ALIASES)) if (Object.hasOwn(lead, field)) result[alias] = lead[field];
+  if (Object.hasOwn(lead, "residents")) {
+    result.residents = normalizeLeadChoice("residents", lead.residents) || normalizeLeadChoice("residents", lead.residency);
+    if (typeof lead.residents === "number") result.residentCount = lead.residents;
+    result.residency = result.residents?.toLowerCase() || null;
+  }
+  return result;
+};
 const BUSINESS_LEAD_ROLES = new Set(LEAD_MANAGER_ROLES);
 export const canManageBusinessLeads = user => BUSINESS_LEAD_ROLES.has(user?.role);
 

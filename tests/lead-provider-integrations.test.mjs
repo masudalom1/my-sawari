@@ -205,16 +205,16 @@ test("real provider receivers persist through the shared ingestion service and e
   await t.test("Knowlarity accounts stay separate, flag missed calls and support configured JSON/form/GET hooks", async () => {
     const first = await post("knowlarity", cdr("same")); assert.equal(first.status, 200); assert.equal(first.json.created, 1);
     assert.equal((await post("knowlarity-new", cdr("same"))).status, 403);
-    assert.equal((await post("knowlarity-new", cdr("same", { dispnumber: env.KNOWLARITY_NEW_NUMBER }))).json.attached, 1);
+    assert.equal((await post("knowlarity-new", cdr("same", { dispnumber: env.KNOWLARITY_NEW_NUMBER }))).json.created, 1);
     assert.equal(await LeadEvent.countDocuments({ kind: "event", externalEventId: "call-same" }), 2);
     const missed = await Lead.findOne({ source: "knowlarity", externalLeadId: "call-same" }).lean();
-    assert.equal(missed.missedCall, true); assert.equal(missed.missedCalls, 2); assert.equal(missed.needsCallAgain, true); assert.equal(missed.customerName, null);
+    assert.equal(missed.missedCall, true); assert.equal(missed.missedCalls, 1); assert.equal(missed.needsCallAgain, true); assert.equal(missed.customerName, null);
     assert.equal((await post("knowlarity", cdr("same"))).json.replayed, 1);
-    assert.equal((await Lead.findById(missed._id).lean()).missedCalls, 2);
+    assert.equal((await Lead.findById(missed._id).lean()).missedCalls, 1);
     const form = new URLSearchParams(cdr("form"));
-    assert.equal((await post("knowlarity", null, { raw: form.toString(), contentType: "application/x-www-form-urlencoded" })).json.attached, 1);
+    assert.equal((await post("knowlarity", null, { raw: form.toString(), contentType: "application/x-www-form-urlencoded" })).json.created, 1);
     const query = new URLSearchParams({ ...cdr("get"), token: env.KNOWLARITY_WEBHOOK_SECRET });
-    const get = await fetch(`${callback("knowlarity")}?${query}`); assert.equal(get.status, 200); assert.equal((await get.json()).attached, 1);
+    const get = await fetch(`${callback("knowlarity")}?${query}`); assert.equal(get.status, 200); assert.equal((await get.json()).created, 1);
     assert.equal((await fetch(`${callback("knowlarity")}?${query}`, { method: "HEAD" })).status, 405);
   });
 

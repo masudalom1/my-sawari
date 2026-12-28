@@ -6,6 +6,7 @@ import { PERMISSIONS } from "../config/rbacPermissions.js";
 import {
   getManagedLeads, getManagedLead, getLeadManagementOptions, getManagedLeadStats, getLeadSalesExecutives,
   createManagedLead, updateManagedLead, addManagedFollowup, ingestManagedLead, markManagedLeadContacted,
+  getLeadNotifications, markLeadNotificationsRead,
 } from "../controllers/leadManagement.controller.js";
 
 import {
@@ -55,6 +56,8 @@ router.use("/manage", (req, res, next) => { res.set("Cache-Control", "no-store")
 router.get("/manage/options", ...leadRead, getLeadManagementOptions);
 router.get("/manage/stats", ...leadRead, getManagedLeadStats);
 router.get("/manage/sales-executives", ...leadRead, getLeadSalesExecutives);
+router.get("/manage/notifications", ...leadRead, getLeadNotifications);
+router.post("/manage/notifications/read", ...leadRead, markLeadNotificationsRead);
 router.get("/manage", ...leadRead, getManagedLeads);
 router.post("/manage", ...leadRead, requirePermission(PERMISSIONS.leads.create), createManagedLead);
 router.post("/manage/ingest", ...leadRead, requirePermission(PERMISSIONS.leads.create), ingestManagedLead);

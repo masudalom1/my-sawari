@@ -15,9 +15,9 @@ const call = (n, extra = {}) => ({ customer_number: phone(n), uuid: `call-${n}`,
   Call_Type: 0, knowlarity_number: "+919876500001", start_time: india(base + n * 1000), timezone_offset: "+0530", ...extra });
 const contact = (n, phoneNumber = phone(n)) => ({ id: `contact-${n}`, fullName: `Contact ${n}`, phone: phoneNumber.slice(1), wAid: phoneNumber.slice(1), created: "Dec-28-2026", lastUpdated: "2026-12-28T00:00:00Z" });
 
-test("automatic sync adds only new leads, newest first, once per customer and once per business", async t => {
+test("automatic sync adds every new call once, newest first, and each new contact once", async t => {
   const ctx = await startTestApp(env); t.after(() => ctx.stop());
-  const { resetAutoSync, syncNewCalls } = await import("../src/integrations/auto-sync.service.js");
+  const { resetAutoSync } = await import("../src/integrations/auto-sync.service.js");
   const { default: Lead } = await import("../src/models/vercelLead.model.js");
   await applyLeadManagementIndexes(ctx.mongoose.connection.db); await applyLeadEventIndexes(ctx.mongoose.connection.db);
   const owner = await createUserAndLogin(ctx.base, { businessName: "Auto Fleet" }), sales = await createUserAndLogin(ctx.base, { businessName: "Auto Fleet", role: "SALES_EXECUTIVE" });
@@ -33,7 +33,7 @@ test("automatic sync adds only new leads, newest first, once per customer and on
     return { data: { objects: calls.slice(offset, offset + 100), meta: { total_count: calls.length, next: offset + 100 < calls.length ? `/api/kcdr-sr?offset=${offset + 100}` : "" } } };
   };
   const api = client(ctx.base, owner.token), path = "/leads/integrations/sync/new";
-  const run = async () => { const { status, json } = await api("POST", path, {}); assert.equal(status, 200, JSON.stringify(json)); return Object.fromEntries(json.providers.map(item => [item.provider, [item.state, item.created, item.attached]])); };
+  const run = async () => { const { status, json } = await api("POST", path, {}); assert.equal(status, 200, JSON.stringify(json)); return Object.fromEntries(json.providers.map(item => [item.provider, [item.state, item.created]])); };
   const top = async () => (await api("GET", "/leads/manage?sort=created")).json.data.map(item => item.phoneNumber || item.mobileNumber);
 
   assert.equal((await api("GET", "/leads/integrations/status")).json.autoSync, true);
@@ -42,30 +42,29 @@ test("automatic sync adds only new leads, newest first, once per customer and on
   assert.equal((await client(ctx.base, foreign.token)("POST", path, {})).status, 403);
   assert.equal((await api("POST", path, { from: "2020-01-01" })).status, 400); assert.equal(requests.length, 0);
 
+  const { onInvalidate } = await import("../src/realtime/changeFeed.js"); let announced = 0;
+  t.after(onInvalidate((topics, meta) => { if (!meta && topics?.includes("leads")) announced += 1; }));
   // Contact 1 already became a lead through their call, so it is not added twice.
   const both = await Promise.all([run(), run()]);
-  assert.deepEqual(both[0], { knowlarity: ["synced", 3, 0], wati: ["synced", 1, 0] }); assert.deepEqual(both[0], both[1]);
+  assert.deepEqual(both[0], { knowlarity: ["synced", 3], wati: ["synced", 1] }); assert.deepEqual(both[0], both[1]);
   assert.equal(requests.length, 2, "simultaneous dashboards share one run");
+  assert.equal(announced, 1, "saved leads are announced once without a change stream");
   assert.deepEqual(await top(), [phone(20), phone(3), phone(2), phone(1)]);
-  assert.deepEqual(await run(), { knowlarity: ["synced", 0, 0], wati: ["synced", 0, 0] }); assert.equal(requests.length, 2, "minimum interval");
+  assert.deepEqual(await run(), { knowlarity: ["synced", 0], wati: ["synced", 0] }); assert.equal(requests.length, 2, "minimum interval"); assert.equal(announced, 1);
 
   resetAutoSync(); calls = [call(5), call(4, { customer_number: phone(2) }), ...calls]; contacts = [contact(21), ...contacts];
-  assert.deepEqual(await run(), { knowlarity: ["synced", 1, 1], wati: ["synced", 1, 0] });
-  assert.deepEqual((await top()).slice(0, 2), [phone(21), phone(5)]);
-  assert.equal(await Lead.countDocuments(), 6); assert.equal((await Lead.distinct("mobileNumber")).length, 6);
-  resetAutoSync(); assert.deepEqual(await run(), { knowlarity: ["synced", 0, 0], wati: ["synced", 0, 0] }); assert.equal(await Lead.countDocuments(), 6);
+  assert.deepEqual(await run(), { knowlarity: ["synced", 2], wati: ["synced", 1] });
+  assert.deepEqual((await top()).slice(0, 3), [phone(21), phone(5), phone(2)]);
+  assert.equal(await Lead.countDocuments(), 7); assert.equal((await Lead.distinct("mobileNumber")).length, 6);
+  resetAutoSync(); assert.deepEqual(await run(), { knowlarity: ["synced", 0], wati: ["synced", 0] }); assert.equal(await Lead.countDocuments(), 7);
 
   // One provider's outage neither blocks the other nor exposes its response.
   resetAutoSync(); fail = "kpi.knowlarity.com"; contacts = [contact(22), ...contacts];
-  assert.deepEqual(await run(), { knowlarity: ["failed", 0, 0], wati: ["synced", 1, 0] });
+  assert.deepEqual(await run(), { knowlarity: ["failed", 0], wati: ["synced", 1] });
 
-  // A long backlog is saved oldest first over several short requests.
+  // The next run catches up on everything missed, newest on top.
   fail = null; resetAutoSync(); calls = [call(9), call(8), call(7), ...calls];
-  const user = { _id: owner.user.id, role: "SUPER_ADMIN", businessName: "Auto Fleet" }, { leadSyncConfig } = await import("../src/integrations/lead-sync.service.js");
-  const target = { user, sync: leadSyncConfig("knowlarity"), config: { provider: "knowlarity", source: "knowlarity", number: null, anyNumber: true } };
-  const before = requests.length, passes = [];
-  for (let i = 0; i < 3; i++) passes.push(await syncNewCalls(target, { budgetMs: 0 }));
-  assert.deepEqual(passes.map(pass => [pass.created, pass.partial]), [[1, true], [1, true], [1, false]]); assert.equal(requests.length, before + 1);
+  assert.deepEqual(await run(), { knowlarity: ["synced", 3], wati: ["synced", 0] });
   assert.deepEqual((await top()).slice(0, 3), [phone(9), phone(8), phone(7)]);
 
   process.env.LEAD_AUTO_SYNC_ENABLED = "false"; assert.equal((await api("POST", path, {})).status, 404);

@@ -63,15 +63,18 @@ const pageOffset = url => {
   return /^\d{1,9}$/.test(offset || "") ? Number(offset) : null;
 };
 const nearbyDay = (date, days) => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
-// One bounded page per authorized request; no background worker or queue.
+export function historyRange(body) {
+  for (const key of ["from", "to"]) if (typeof body[key] !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(body[key])) throw new ApiError(400, "Choose the call history date range.");
+  const start = parseLeadDate(body.from, "from date"), end = parseLeadDate(body.to, "to date");
+  if (start > end || end - start > 90 * DAY_MS) throw new ApiError(400, "Sync a date range of up to 90 days.");
+}
+// One bounded page per call.
 export async function fetchLeadHistory(config, sync, body, http = axios) {
   if (config.provider === "wati") throw new ApiError(400, "Use the Wati contacts import; message history is not imported.");
   const allowed = ["from", "to", "cursor", "limit"];
   if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some(key => !allowed.includes(key))) throw new ApiError(400, "Invalid sync details.");
   const limit = integer(body.limit, 25, 100);
-  for (const key of ["from", "to"]) if (typeof body[key] !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(body[key])) throw new ApiError(400, "Choose the call history date range.");
-  const start = parseLeadDate(body.from, "from date"), end = parseLeadDate(body.to, "to date");
-  if (start > end || end - start > 90 * DAY_MS) throw new ApiError(400, "Sync a date range of up to 90 days.");
+  historyRange(body);
   const path = `/${sync.channel}/v1/account/calllog`;
   const url = new URL(path, sync.baseUrl);
   let offset = 0;

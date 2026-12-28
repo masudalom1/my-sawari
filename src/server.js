@@ -30,6 +30,7 @@ import {
 } from "./controllers/dashboard.controller.js";
 import { warmRevenueReportCache } from "./services/revenueReport.service.js";
 import { reportHrConstraintReadiness } from "./services/hrConstraints.service.js";
+import { startLeadSync } from "./integrations/lead-sync-scheduler.js";
 import { startMonthlyOwnerRent } from "./services/vehicleOwnerRent.service.js";
 
 validateEnv();
@@ -74,6 +75,8 @@ const server = app.listen(PORT, () => {
 // Socket.IO on the same port: pushes "data changed" events to the dashboards
 startRealtime(server);
 const stopMonthlyOwnerRent = process.env.NODE_ENV !== "test" ? startMonthlyOwnerRent() : async () => {};
+// Fetches new provider leads on the server, whether or not a dashboard is open.
+const stopLeadSync = process.env.NODE_ENV !== "test" ? startLeadSync() : async () => {};
 
 if (process.env.NODE_ENV !== "test") {
   // Serialize background cache warmers after HTTP + Socket.IO are listening so
@@ -117,12 +120,13 @@ const shutdown = createGracefulShutdown({
   timeoutMs: shutdownTimeoutMs(),
   disconnectClients: () => {
     void stopMonthlyOwnerRent();
+    void stopLeadSync();
     clearWarmQueue();
     disconnectRealtimeSockets();
   },
   stopRealtime,
   closeCache: closeRedisReadCache,
-  closeDatabase: async () => { await stopMonthlyOwnerRent(); await mongoose.connection.close(false); },
+  closeDatabase: async () => { await stopMonthlyOwnerRent(); await stopLeadSync(); await mongoose.connection.close(false); },
 });
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));
