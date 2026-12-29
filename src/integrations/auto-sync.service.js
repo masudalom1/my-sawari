@@ -33,9 +33,9 @@ export async function syncNewCalls({ config, sync, user }, { http } = {}) {
     // Pages are newest first, so a fully known page means the rest is known too.
     if (!cursor || events.length && !fresh.length) break;
   }
-  const { imported, retryable } = await saveCalls(oldestFirst([...unseen.values()]), user);
+  const { imported, created, retryable } = await saveCalls(oldestFirst([...unseen.values()]), user);
   if (retryable) throw new Error("Some calls could not be saved.");
-  return { created: imported };
+  return { created, saved: imported };
 }
 
 export async function syncNewContacts({ sync, user }, { http } = {}) {
@@ -44,12 +44,12 @@ export async function syncNewContacts({ sync, user }, { http } = {}) {
   for (let pageNumber = 1; pageNumber <= MAX_CONTACT_PAGES; pageNumber++) {
     const { contacts, pagination } = await fetchWatiContacts(sync, { pageNumber }, http);
     const addedAt = contact => watiContactDate(contact?.created)?.date.getTime() || 0;
-    const result = await importWatiContacts([...contacts].reverse().sort((a, b) => addedAt(a) - addedAt(b)), user, sync, { skipKnownPhones: true });
+    const result = await importWatiContacts([...contacts].reverse().sort((a, b) => addedAt(a) - addedAt(b)), user, sync);
     created += result.imported;
     if (result.failed) throw new Error("Some Wati contacts could not be saved.");
     if (!result.imported || !pagination.hasMore) break;
   }
-  return { created };
+  return { created, saved: created };
 }
 
 const runs = new Map(); // business -> { promise } while running, then { result }
@@ -77,12 +77,14 @@ export async function runAutoSync(requester = null, { providers = ["knowlarity",
   if (previous && requester && Date.now() - previous.finishedAt < MIN_INTERVAL_MS) return { ...previous.result, providers: previous.result.providers.map(item => ({ ...item, created: 0 })) };
 
   const run = async () => {
+    let saved = 0;
     // One at a time: a caller saved first is then recognised as a known contact.
     for (const target of targets) {
       const { provider } = target.config;
       try {
-        const { created } = await (provider === "wati" ? syncNewContacts(target) : syncNewCalls(target));
-        outcome.push(entry(provider, "synced", created));
+        const result = await (provider === "wati" ? syncNewContacts(target) : syncNewCalls(target));
+        saved += result.saved;
+        outcome.push(entry(provider, "synced", result.created));
         await recordIntegrationHealth(target.config, target.user, { lastSyncAt: new Date() });
       } catch {
         outcome.push(entry(provider, "failed"));
@@ -95,7 +97,7 @@ export async function runAutoSync(requester = null, { providers = ["knowlarity",
     const result = { state: failed ? "failed" : "synced", syncedAt: failed ? previous?.result?.syncedAt || null : new Date(), providers: all };
     runs.set(businessName, { result, finishedAt: Date.now() });
     // Without a change stream nothing else announces leads saved in the background.
-    if (!isChangeStreamActive() && outcome.some(item => item.created)) await markLeadsChanged(user._id);
+    if (!isChangeStreamActive() && saved) await markLeadsChanged(user._id);
     if (user) await emitLeadSync(user, failed ? "LEAD_SYNC_FAILED" : "LEAD_SYNC_COMPLETED", { kind: "auto", ...result });
     return result;
   };

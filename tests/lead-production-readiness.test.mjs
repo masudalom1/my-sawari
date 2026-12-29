@@ -218,7 +218,7 @@ test("Lead production boundaries accept valid large notes, protect identifiers a
     }
   });
 
-  await t.test("later calls become their own leads without reopening an earlier lead's resolved reminders", async () => {
+  await t.test("a delayed call joins the history without reopening resolved reminders; a newer missed call does", async () => {
     const record = await Lead.create({ company: owner.user.id, createdBy: owner.user.id, source: "manual", mobileNumber: "+919876543214",
       missedCall: true, needsCallAgain: true, missedCalls: 1 });
     const detail = await api("GET", `${root}/${record.id}`);
@@ -229,12 +229,13 @@ test("Lead production boundaries accept valid large notes, protect identifiers a
     const response = await fetch(`${ctx.base}/leads/integrations/webhooks/knowlarity?token=audit-fixture-receiver-secret-00000001`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
     assert.equal(response.status, 200);
     const updated = await Lead.findById(record.id).lean();
-    assert.deepEqual(updated, contacted);
+    assert.deepEqual([updated.missedCall, updated.needsCallAgain, updated.missedCalls, updated.status], [false, false, 2, contacted.status]);
+    assert.deepEqual(updated.lastContactedDate, contacted.lastContactedDate); assert.deepEqual(updated.lastActivityAt, contacted.lastActivityAt);
     assert.equal(await Event.countDocuments({ provider: "knowlarity", externalEventId: "audit-late-call", status: "processed" }), 1);
     payload.uuid = "audit-new-call"; payload.start_time = new Date(Date.now() + 1000).toISOString();
     const fresh = await fetch(`${ctx.base}/leads/integrations/webhooks/knowlarity?token=audit-fixture-receiver-secret-00000001`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-    assert.equal(fresh.status, 200); assert.deepEqual(await Lead.findById(record.id).lean(), contacted);
-    assert.equal(await Lead.countDocuments({ mobileNumber: "+919876543214", missedCall: true }), 2);
+    assert.equal(fresh.status, 200); const missed = await Lead.findById(record.id).lean(); assert.deepEqual([missed.missedCall, missed.needsCallAgain, missed.missedCalls], [true, true, 3]);
+    assert.equal(await Lead.countDocuments({ mobileNumber: "+919876543214" }), 1);
   });
 
   await t.test("out-of-order operational observations cannot replace newer verification, receipt or error evidence", async () => {

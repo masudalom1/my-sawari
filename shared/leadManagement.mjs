@@ -2,7 +2,7 @@
 export const LEAD_SALES_ROLE = "SALES_EXECUTIVE";
 export const LEAD_MANAGER_ROLES = Object.freeze(["SUPER_ADMIN", "ADMIN", "BRANCH_MANAGER", "SALES_MANAGER", "FLEET_MANAGER"]);
 export const LEAD_QUICK_VIEWS = Object.freeze([
-  ["all", "All Leads"], ["today", "Today's Leads"], ["mine", "My Leads"], ["unassigned", "Unassigned Leads"],
+  ["all", "All Leads"], ["new", "New Leads"], ["today", "Today's Leads"], ["mine", "My Leads"], ["unassigned", "Unassigned Leads"],
   ["due", "Follow-ups Today"], ["overdue", "Overdue Follow-ups"], ["missed", "Missed Calls"],
   ["booked", "Booking Confirmed"], ["lost", "Deal Lost"],
 ]);

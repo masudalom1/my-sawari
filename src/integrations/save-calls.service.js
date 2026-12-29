@@ -20,17 +20,22 @@ export async function unsavedCalls(events, provider, user) {
 // same second also stay oldest first and the latest caller is saved last.
 export const oldestFirst = events => [...events].reverse().sort((a, b) => a.eventTimestamp.localeCompare(b.eventTimestamp));
 
-// Saves calls a few at a time, retrying brief database problems. Every outcome is
+// Saves calls a few at a time, retrying brief database problems. `created`
+// counts the customers those calls added. Every call ends as
 // "imported", "alreadyProcessed" (same call ID) or "failed"; none is dropped.
 export async function saveCalls(events, user, { onResult = () => {}, shouldStop = () => false, wait = pause } = {}) {
-  const counts = { imported: 0, alreadyProcessed: 0, failed: 0 }, callers = new Map();
+  const counts = { imported: 0, created: 0, alreadyProcessed: 0, failed: 0 }, callers = new Map();
   if (!events.length) return { ...counts, retryable: 0 };
   if (!await leadEventIndexesReady()) throw new ApiError(503, "Lead event indexes must be deployed before ingestion.");
   const scope = await leadManagementScope(user);
   let next = 0, inARow = 0, stopped = null, retryable = 0;
   async function save(event, savedAt) {
     for (let attempt = 1; ; attempt++) {
-      try { return (await ingestProviderEvent(event, user, { savedAt, scope })).replayed ? "alreadyProcessed" : "imported"; }
+      try {
+        const result = await ingestProviderEvent(event, user, { savedAt, scope });
+        if (result.created) counts.created++;
+        return result.replayed ? "alreadyProcessed" : "imported";
+      }
       catch (error) {
         if (error.statusCode === 400) return "failed";
         if (attempt === ATTEMPTS) { retryable++; if (++inARow >= MAX_FAILURES_IN_A_ROW) stopped = error; return "failed"; }

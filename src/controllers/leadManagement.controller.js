@@ -9,7 +9,7 @@ import { normalizeLeadChoice } from "../../shared/leadValidation.mjs";
 import {
   boundedText, objectId, leadManagementScope, validateLeadInput, leadVersion,
   positiveInteger, leadListFilter, parseLeadDate, LEAD_EDIT_FIELDS, leadInputAliases,
-  activeLeadExecutives, leadListSort, indiaLeadDay, LEAD_LIST_FIELDS, serializeLead as serialize,
+  activeLeadExecutives, leadListSort, LEAD_CONTACT_ORDER, latestContactRows, indiaLeadDay, LEAD_LIST_FIELDS, serializeLead as serialize,
 } from "../services/leadManagement.service.js";
 import { leadMarkers, listNotifications, markAllRead, markLeadRead, unreadCounts } from "../services/leadNotifications.service.js";
 import User from "../models/user.model.js";
@@ -33,14 +33,14 @@ export const getManagedLeads = asyncHandler(async (req, res) => {
   const limit = positiveInteger(req.query.limit, 25, 100);
   const filter = leadListFilter(req.query, scope, new Date(), req.user);
   const order = leadListSort(req.query.sort);
-  const chronological = Object.hasOwn(order, "leadDate");
+  const chronological = Object.hasOwn(order, "leadDate"), byContact = Object.hasOwn(order, "__contactOrder");
   const sort = Object.fromEntries(Object.entries(order).map(([field, direction]) => [
     chronological && field === "leadDate" ? "__leadSortDate" : chronological && field === "leadTime" ? "__leadSortTime" : field, direction,
   ]));
   // Manual forms store a calendar date; providers store the full event instant.
   // Compare their IST calendar date and recorded clock time before pagination.
   const pipeline = [
-    { $match: filter }, { $project: { ...LIST_PROJECTION,
+    ...(byContact ? latestContactRows(filter, page * limit) : [{ $match: filter }]), { $project: { ...LIST_PROJECTION, ...(byContact ? { __contactOrder: 1 } : {}),
       __own: { $and: [{ $eq: ["$createdBy", req.user._id] }, { $ne: [{ $type: "$externalLeadId" }, "string"] }] } } },
     ...(chronological ? [{ $set: {
       __leadSortDate: { $dateToString: { format: "%Y-%m-%d", date: "$leadDate", timezone: "Asia/Kolkata", onNull: "" } },
@@ -49,6 +49,7 @@ export const getManagedLeads = asyncHandler(async (req, res) => {
     } }] : []),
     { $sort: sort }, { $skip: (page - 1) * limit }, { $limit: limit },
     ...(chronological ? [{ $unset: ["__leadSortDate", "__leadSortTime"] }] : []),
+    ...(byContact ? [{ $unset: "__contactOrder" }] : []),
   ];
   const [rows, total] = await Promise.all([
     VercelLead.aggregate(pipeline).allowDiskUse(true).option({ maxTimeMS: 10000 }),
@@ -76,7 +77,8 @@ export const exportManagedLeads = asyncHandler(async (req, res) => {
   const { sort, page: _page, limit: _limit, ...query } = req.query;
   const filter = leadListFilter(query, await leadManagementScope(req.user), new Date(), req.user), order = leadListSort(sort);
   const names = new Map((await User.find({ businessName: req.user.businessName }).select("fullName").lean()).map(user => [String(user._id), user.fullName]));
-  const rows = VercelLead.collection.find(filter, { projection: Object.fromEntries(EXPORT_COLUMNS.map(([, field]) => [field, 1])), maxTimeMS: 60000, allowDiskUse: true }).sort(order);
+  const rows = VercelLead.collection.aggregate([{ $match: filter },
+    { $project: { ...Object.fromEntries(EXPORT_COLUMNS.map(([, field]) => [field, 1])), __contactOrder: LEAD_CONTACT_ORDER } }, { $sort: order }], { maxTimeMS: 60000, allowDiskUse: true });
   try {
     let first = await rows.next(); // A failed query is still a normal error response.
     res.set({ "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="leads-${indiaStamp(new Date())}.csv"`, "Cache-Control": "no-store" });
@@ -152,7 +154,9 @@ export const getManagedLeadStats = asyncHandler(async (req, res) => {
     { $ne: [{ $ifNull: ["$nextFollowupDate", null] }, null] },
   ] };
   const countIf = condition => ({ $sum: { $cond: [condition, 1, 0] } });
-  const [stats] = await VercelLead.aggregate([
+  // The New Leads tab keeps the other filters, so its badge must apply them too.
+  const newLeads = VercelLead.countDocuments(leadListFilter({ ...req.query, view: "new" }, scope, now, req.user)).maxTimeMS(10000);
+  const [[stats], newCount] = await Promise.all([VercelLead.aggregate([
     { $match: filter },
     { $group: {
       _id: null, totalLeads: { $sum: 1 },
@@ -167,9 +171,9 @@ export const getManagedLeadStats = asyncHandler(async (req, res) => {
       dealLost: countIf({ $eq: ["$status", "Deal lost"] }),
     } },
     { $project: { _id: 0 } },
-  ]).option({ maxTimeMS: 10000 });
-  res.json({ success: true, data: stats || { totalLeads: 0, todaysLeads: 0, bookingConfirmed: 0,
-    pendingFollowUps: 0, overdueFollowUps: 0, missedCalls: 0, dealLost: 0 } });
+  ]).option({ maxTimeMS: 10000 }), newLeads]);
+  res.json({ success: true, data: { ...(stats || { totalLeads: 0, todaysLeads: 0, bookingConfirmed: 0,
+    pendingFollowUps: 0, overdueFollowUps: 0, missedCalls: 0, dealLost: 0 }), newLeads: newCount } });
 });
 
 export const getManagedLead = asyncHandler(async (req, res) => {

@@ -8,6 +8,7 @@ import { LEAD_PROVIDERS } from "./config.js";
 import { providerEventId } from "./payload.js";
 import ApiError from "../utils/ApiError.js";
 import { CLOSED_LEAD_STATUSES } from "../../shared/leadManagement.mjs";
+import { phoneForms, customerRecord, customerRecords, contactDates, customerHistory, lockCustomers, incomingContactAt } from "../services/leadContacts.service.js";
 import { boundedText, leadManagementScope, validateLeadInput, leadAccess, canSeeLead } from "../services/leadManagement.service.js";
 
 const receipt = lead => ({ _id: lead._id, id: String(lead._id), leadId: lead.leadId, __v: lead.__v, version: lead.__v ?? 0 });
@@ -42,10 +43,16 @@ export async function ingestLead(input, user, { acknowledgeArchived = false } = 
   const existing = await readReplay();
   if (existing) return existing;
   try {
-    const lead = await VercelLead.create({ ...fields, ...key, createdBy: user._id, updatedBy: user._id, lastActivityAt: fields.leadDate,
+    const lead = await mongoose.connection.transaction(async session => {
+      await lockCustomers([fields.mobileNumber], user.businessName, session);
+      const { company } = await leadManagementScope(user);
+      const known = await customerHistory(fields.mobileNumber, { businessName: user.businessName, company, session });
+      const [created] = await VercelLead.create([{ ...fields, ...key, ...contactDates({ ...known, at: fields.leadDate }), createdBy: user._id, updatedBy: user._id, lastActivityAt: fields.leadDate, lastIncomingContactAt: incomingContactAt(fields.leadDate),
       missedCalls: input.missedCall === true ? 1 : 0,
       ...(input.missedCall === true && !CLOSED_LEAD_STATUSES.includes(fields.status) ? { needsCallAgain: true } : {}),
-      notes: [{ type: "system", message: `Lead received through ${fields.source}.`, missedCall: input.missedCall === true, addedBy: user._id }] });
+      notes: [{ type: "system", message: `Lead received through ${fields.source}.`, missedCall: input.missedCall === true, addedBy: user._id }] }], { session });
+      return created;
+    }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" } });
     return { replayed: false, data: receipt(lead) };
   } catch (error) {
     if (error.code !== 11000) throw error;
@@ -66,10 +73,7 @@ const messageKey = id => typeof id === "string" && id.startsWith("wamid.")
   ? createHash("sha256").update(id).digest("hex") : null;
 const eventReceipt = event => ({ replayed: true, review: event.status === "needs_review", leadId: event.lead });
 const activeEnquiry = scope => ({ ...scope, status: { $nin: CLOSED_LEAD_STATUSES }, isBookingCreated: { $ne: true }, bookingId: null });
-const MATCH_FIELDS = { _id: 1, __v: 1, lastActivityAt: 1, lastContactedDate: 1 };
-// New leads store +<country><number>. Older records may hold the same number
-// without the plus sign or, for Indian numbers only, without the country code.
-export const phoneForms = phone => [phone, phone.slice(1), ...(/^\+91[1-9]\d{9}$/.test(phone) ? [phone.slice(3), `0${phone.slice(3)}`] : [])];
+const MATCH_FIELDS = { _id: 1, __v: 1, lastActivityAt: 1, lastContactedDate: 1, status: 1, fromDate: 1, toDate: 1, newLeadAt: 1 };
 // Mongoose applies the phone setter to query operands too, collapsing every
 // variant back to E.164. Literal collection reads preserve existing stored forms;
 // callers still supply the same business, active-lead and assignment restrictions.
@@ -91,26 +95,10 @@ export async function settledPhones(phones, provider, user, session = null) {
   return new Set([...recorded, ...imported, ...known.filter(phone => !active.has(phone))]);
 }
 
-// Every call is its own lead, so one customer can have several. For matching a
-// message, repeat calls stand for the enquiry that was already open.
-async function withoutRepeatCalls(candidates, user, session) {
-  if (candidates.length < 2) return candidates;
-  const repeats = new Set((await LeadEvent.distinct("lead", { businessName: user.businessName, kind: "event", eventType: "incoming_call",
-    lead: { $in: candidates.map(lead => lead._id) }, "candidateLeads.0": { $exists: true } }).session(session)).map(String));
-  const enquiries = candidates.filter(lead => !repeats.has(String(lead._id)));
-  return enquiries.length ? enquiries : candidates.slice(-1);
-}
-
-// Earlier leads for a caller: recorded as related, never merged with or changed.
-async function knownCaller(event, scope, session) {
-  const leads = await VercelLead.collection.find({ ...scope, mobileNumber: { $in: phoneForms(event.phoneNumber) } },
-    { session, projection: { customerName: 1, status: 1, isBookingCreated: 1, bookingId: 1 } }).sort({ _id: -1 }).limit(100).toArray();
-  return { customerName: leads.find(lead => lead.customerName)?.customerName || null,
-    openLeads: leads.filter(lead => !CLOSED_LEAD_STATUSES.includes(lead.status) && lead.isBookingCreated !== true && lead.bookingId == null).slice(0, 20).map(lead => lead._id) };
-}
-
-async function matchEnquiry(event, user, scope, session) {
-  const active = { ...activeEnquiry(scope), mobileNumber: { $in: phoneForms(event.phoneNumber) } };
+// The customer's record this message belongs to, or several to review. Only
+// records still being worked on can compete for a message.
+async function matchMessage(event, user, scope, session, leads) {
+  const active = { ...activeEnquiry(scope), _id: { $in: customerRecords(leads).map(lead => lead._id) } };
   // A reply references a message, not a conversation. Resolve it through our
   // ledger rather than treating Meta context.id as a conversation identifier.
   const identities = [];
@@ -118,19 +106,21 @@ async function matchEnquiry(event, user, scope, session) {
   if (messageKey(event.replyToMessageId)) identities.push({ canonicalMessageKey: messageKey(event.replyToMessageId) });
   if (identities.length) {
     const linkedIds = await LeadEvent.distinct("lead", { businessName: user.businessName, kind: "event", lead: { $ne: null }, $or: identities }).session(session);
-    const linked = await findEnquiries({ ...active, _id: { $in: linkedIds } }, session, 2);
-    if (linked.length) return { candidates: linked };
+    const linked = await findEnquiries({ $and: [active, { _id: { $in: linkedIds } }] }, session, 2);
+    if (linked.length) return linked;
   }
-  if (!event.conversationId) return { candidates: await withoutRepeatCalls(await findEnquiries(active, session), user, session) };
-  const known = await LeadEvent.distinct("lead", { businessName: user.businessName, kind: "event", provider: event.provider,
-    phoneNumber: event.phoneNumber, lead: { $ne: null }, conversationId: { $type: "string" } }).session(session);
-  // A different known thread on this provider denotes an independent enquiry.
-  return { candidates: await withoutRepeatCalls(await findEnquiries({ ...active, _id: { $nin: known } }, session), user, session) };
+  const open = await findEnquiries(active, session);
+  if (!event.conversationId || open.length < 2) return open;
+  // Records already tied to another thread on this provider are less likely.
+  const known = new Set((await LeadEvent.distinct("lead", { businessName: user.businessName, kind: "event", provider: event.provider,
+    phoneNumber: event.phoneNumber, lead: { $ne: null }, conversationId: { $type: "string" } }).session(session)).map(String));
+  const rest = open.filter(lead => !known.has(String(lead._id)));
+  return rest.length ? rest : open;
 }
 
-async function appendEventToLead(lead, event, user, session) {
+async function appendEventToLead(lead, event, user, session, dates) {
   const when = new Date(event.lastActivityAt || event.eventTimestamp);
-  const set = { updatedBy: user._id, lastActivityAt: new Date(Math.max(lead.lastActivityAt?.getTime() || 0, when.getTime())) };
+  const set = { ...dates, updatedBy: user._id, lastActivityAt: new Date(Math.max(lead.lastActivityAt?.getTime() || 0, when.getTime())) };
   if (event.contactMade) set.lastContactedDate = new Date(Math.max(lead.lastContactedDate?.getTime() || 0, when.getTime()));
   // Delayed call logs remain historical activity. They must not undo a more
   // recent successful contact or re-arm its resolved callback reminder.
@@ -139,6 +129,8 @@ async function appendEventToLead(lead, event, user, session) {
   // untouched on existing leads. The separate ledger records every source.
   const result = await VercelLead.updateOne({ _id: lead._id, __v: lead.__v }, {
     $set: set,
+    // A late or repeated delivery of an older contact never moves the lead back.
+    $max: { lastIncomingContactAt: incomingContactAt(when) },
     ...(event.isMissedCall === true ? { $inc: { missedCalls: 1 } } : {}),
   }, { session });
   if (result.matchedCount !== 1) throw new ApiError(503, "Lead changed during ingestion. Retry later.");
@@ -146,8 +138,8 @@ async function appendEventToLead(lead, event, user, session) {
 
 // Provider ingestion uses the existing MongoDB transaction architecture. Event
 // receipt, match/create and activity commit together with majority durability.
-// Calls: every unique provider call ID becomes its own lead, whoever is calling.
-// Messages: a conversation continues on the customer's open enquiry.
+// One record per customer: a returning caller or sender is added to the history of
+// their existing record, whatever its status. Only an unknown number creates one.
 export async function ingestProviderEvent(event, user, { bulk = false, savedAt = null, scope: verifiedScope = null } = {}) {
   if (!(await leadAccess(user)).all) throw new ApiError(403, "Access to all leads is required for provider ingestion.");
   const source = LEAD_PROVIDERS[event?.provider]?.source;
@@ -173,8 +165,7 @@ export async function ingestProviderEvent(event, user, { bulk = false, savedAt =
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       return await mongoose.connection.transaction(async session => {
-        await LeadEvent.updateOne({ kind: "phone_fence", businessName: user.businessName, phoneNumber: fields.mobileNumber },
-          { $inc: { revision: 1 } }, { upsert: true, session });
+        await lockCustomers([fields.mobileNumber], user.businessName, session);
         const replay = await LeadEvent.findOne(key).session(session).lean();
         if (replay) return eventReceipt(replay);
         // Decided again under the phone fence: a webhook or another import may
@@ -221,24 +212,29 @@ export async function ingestProviderEvent(event, user, { bulk = false, savedAt =
           await LeadEvent.create([{ ...data, status: "ignored", reviewReason: "legacy_receipt", lead: priorLead._id }], { session });
           return { replayed: true, leadId: priorLead._id };
         }
-        const isCall = event.eventType === "incoming_call";
-        const caller = isCall ? await knownCaller({ phoneNumber: fields.mobileNumber }, scope, session) : null;
-        const { candidates } = isCall ? { candidates: [] } : await matchEnquiry(event, user, scope, session);
+        const known = await customerHistory(fields.mobileNumber, { businessName: user.businessName, company: scope.company, session });
+        const candidates = event.eventType === "incoming_call" ? [] : await matchMessage(event, user, scope, session, known.leads);
         if (candidates.length > 1) {
           await LeadEvent.create([{ ...data, status: "needs_review", reviewReason: "multiple_active_enquiries",
             candidateLeads: candidates.slice(0, 20).map(lead => lead._id) }], { session });
+          // The customer did contact us: their latest enquiry moves up while a
+          // manager decides. Nothing else changes, so open edits stay valid.
+          const ids = new Set(candidates.map(lead => String(lead._id)));
+          await VercelLead.collection.updateOne({ _id: customerRecord(known.leads.filter(lead => ids.has(String(lead._id))))._id },
+            { $max: { lastIncomingContactAt: incomingContactAt(latestTime) } }, { session });
           return { replayed: false, review: true };
         }
-        let lead = candidates[0], created = false;
+        let lead = candidates[0] || customerRecord(known.leads), created = false;
+        const dates = contactDates({ ...known, target: lead, at: fields.leadDate });
         if (!lead) {
-          [lead] = await VercelLead.create([{ ...fields, ...(caller && !fields.customerName ? { customerName: caller.customerName } : {}),
+          [lead] = await VercelLead.create([{ ...fields, ...dates,
             externalLeadId: externalEventId, company: user._id, createdBy: user._id, updatedBy: user._id, ...(savedAt ? { createdAt: savedAt } : {}),
-            lastActivityAt: new Date(latestTime), missedCalls: event.isMissedCall === true ? 1 : 0,
+            lastActivityAt: new Date(latestTime), lastIncomingContactAt: incomingContactAt(latestTime), missedCalls: event.isMissedCall === true ? 1 : 0,
             ...(event.isMissedCall === true ? { needsCallAgain: true } : {}) }], { session });
           created = true;
         // Imported history must not move a manual lead's last-contacted date.
-        } else await appendEventToLead(lead, bulk ? { ...event, contactMade: false } : event, user, session);
-        await LeadEvent.create([{ ...data, status: "processed", lead: lead._id, ...(caller ? { candidateLeads: caller.openLeads } : {}) }], { session });
+        } else await appendEventToLead(lead, bulk ? { ...event, contactMade: false } : event, user, session, dates);
+        await LeadEvent.create([{ ...data, status: "processed", lead: lead._id }], { session });
         return { replayed: false, created, attached: !created, leadId: lead._id };
       }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" }, maxCommitTimeMS: 10000 });
     } catch (error) {
@@ -284,24 +280,24 @@ export async function resolveProviderReview(eventId, targetLeadId, user) {
     const current = await LeadEvent.findOne(filter).session(session).lean();
     if (!current) throw new ApiError(404, "Incoming activity not found.");
     if (current.status !== "needs_review") return { replayed: true };
-    await LeadEvent.updateOne({ kind: "phone_fence", businessName: user.businessName, phoneNumber: current.phoneNumber },
-      { $inc: { revision: 1 } }, { upsert: true, session });
+    await lockCustomers([current.phoneNumber], user.businessName, session);
     // Re-read after the phone fence. MongoDB retries concurrent resolutions.
     const event = await LeadEvent.findOne({ ...filter, status: "needs_review" }).session(session).lean();
     if (!event) return { replayed: true };
+    const known = await customerHistory(event.phoneNumber, { businessName: user.businessName, company: scope.company, session, exceptEvent: event._id });
     let lead;
     if (targetLeadId) {
       [lead] = await findEnquiries({ ...activeEnquiry(scope), _id: targetLeadId, mobileNumber: { $in: phoneForms(event.phoneNumber) } }, session, 1);
       if (!lead) throw new ApiError(400, "Choose an active enquiry for this phone number in your business.");
-      await appendEventToLead(lead, event, user, session);
+      await appendEventToLead(lead, event, user, session, contactDates({ ...known, target: lead, at: event.eventTimestamp }));
     } else {
       const fields = await validateLeadInput({ source: event.source, phoneNumber: event.phoneNumber, name: event.customerName,
         externalContactId: event.externalContactId, eventTime: event.eventTimestamp.toISOString(), missedCall: event.isMissedCall,
         ...(event.contactMade ? { lastContactedDate: event.eventTimestamp.toISOString() } : {}),
         ...(event.provider === "wati" ? { whatsapp: "Wati" } : event.provider === "whatsapp-business" ? { whatsapp: "Yes" } : {}),
       }, { scope: user, ingestion: true });
-      [lead] = await VercelLead.create([{ ...fields, externalLeadId: event.externalEventId, company: user._id,
-        createdBy: user._id, updatedBy: user._id, lastActivityAt: event.eventTimestamp,
+      [lead] = await VercelLead.create([{ ...fields, ...contactDates({ ...known, at: event.eventTimestamp }), externalLeadId: event.externalEventId, company: user._id,
+        createdBy: user._id, updatedBy: user._id, lastActivityAt: event.eventTimestamp, lastIncomingContactAt: incomingContactAt(event.eventTimestamp),
         missedCalls: event.isMissedCall === true ? 1 : 0, ...(event.isMissedCall === true ? { needsCallAgain: true } : {}) }], { session });
     }
     await LeadEvent.updateOne(filter, { $set: { status: "processed", lead: lead._id, resolvedBy: user._id, resolvedAt: new Date() } }, { session });

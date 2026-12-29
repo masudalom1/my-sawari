@@ -96,12 +96,11 @@ test("durable provider events handle matching, retries, conversations, cross-pro
     const lead = await Lead.findOne({ mobileNumber: number }).lean();
     assert.equal(lead.missedCalls, 1); assert.equal(lead.needsCallAgain, true); assert.equal(lead.lastContactedDate, null); assert.equal(lead.whatsapp, null);
     assert.equal((await post("knowlarity", cdr("missed", number))).json.replayed, 1);
-    assert.equal((await post("knowlarity", cdr("connected", number, { business_call_type: "Phone", call_duration: "42", start_time: "2026-12-26 11:00:00+05:30" }))).json.created, 1);
-    assert.deepEqual(await Lead.findById(lead._id).lean(), lead, "a later call never changes the earlier lead");
-    const stored = await Lead.findOne({ externalLeadId: "connected" }).lean(); assert.equal(stored.missedCalls, 0); assert.equal(stored.lastContactedDate.toISOString(), "2026-12-26T05:30:00.000Z");
+    assert.equal((await post("knowlarity", cdr("connected", number, { business_call_type: "Phone", call_duration: "42", start_time: "2026-12-26 11:00:00+05:30" }))).json.attached, 1);
+    const stored = await Lead.findById(lead._id).lean(); assert.equal(stored.missedCalls, 1); assert.equal(stored.lastContactedDate.toISOString(), "2026-12-26T05:30:00.000Z");
     const event = (await eventsFor(number)).find(item => item.externalEventId === "connected"); assert.equal(event.callStatus, "Phone"); assert.equal(event.callDuration, 42);
-    assert.equal((await post("knowlarity", cdr("unknown", number, { business_call_type: "Voicemail", start_time: "2026-12-26 12:00:00+05:30" }))).json.created, 1);
-    assert.equal((await Lead.findOne({ externalLeadId: "unknown" }).lean()).lastContactedDate, null); assert.equal(await Lead.countDocuments({ mobileNumber: number }), 3);
+    assert.equal((await post("knowlarity", cdr("unknown", number, { business_call_type: "Voicemail", start_time: "2026-12-26 12:00:00+05:30" }))).json.attached, 1);
+    assert.deepEqual((await Lead.findById(lead._id).lean()).lastContactedDate, stored.lastContactedDate); assert.equal(await Lead.countDocuments({ mobileNumber: number }), 1);
   });
 
   await t.test("Meta and Wati common WAMIDs deduplicate in either order and during a race", async () => {
@@ -140,23 +139,28 @@ test("durable provider events handle matching, retries, conversations, cross-pro
   });
 
   await t.test("provider threads disambiguate independent enquiries; Meta reply context resolves a known message", async () => {
-    const number = phone(8);
-    await post("wati", wati("thread-a-1", number, { conversationId: "thread-a" }));
-    assert.equal((await post("wati", wati("thread-b-1", number, { conversationId: "thread-b" }))).json.created, 1);
+    const number = phone(8), a = await manual(number), other = await manual(number);
+    assert.equal((await post("wati", wati("thread-a-1", number, { conversationId: "thread-a" }))).json.needsReview, 1);
+    const [review] = await eventsFor(number); assert.equal((await api("POST", `${root}/reviews/${review._id}/resolve`, { leadId: String(a._id) })).status, 200);
+    assert.equal((await post("wati", wati("thread-b-1", number, { conversationId: "thread-b" }))).json.attached, 1);
     assert.equal(await Lead.countDocuments({ mobileNumber: number }), 2);
     assert.equal((await post("wati", wati("thread-a-2", number, { conversationId: "thread-a" }))).json.attached, 1);
     assert.equal((await post("whatsapp-business", meta("reply-b", number, { context: { from: env.WATI_PHONE_NUMBER.slice(1), id: "wamid.thread-b-1" } }))).json.attached, 1);
     const events = await eventsFor(number), b = events.find(event => event.externalEventId === "wamid.thread-b-1");
+    assert.equal(String(b.lead), String(other._id)); assert.equal(String(events.find(event => event.externalEventId === "wamid.thread-a-2").lead), String(a._id));
     assert.equal(String(events.find(event => event.externalEventId === "wamid.reply-b").lead), String(b.lead));
     await Lead.updateOne({ _id: b.lead }, { $set: { status: "Booking confirmed" } });
-    assert.equal((await post("wati", wati("thread-b-later", number, { conversationId: "thread-b" }))).json.created, 1);
+    assert.equal((await post("wati", wati("thread-b-later", number, { conversationId: "thread-b" }))).json.attached, 1);
+    assert.equal(await Lead.countDocuments({ mobileNumber: number }), 2);
     assert.equal((await Lead.findById(b.lead).lean()).status, "Booking confirmed");
   });
 
   await t.test("closed, booked and archived leads are never reopened; historical receiver IDs seed receipts safely", async () => {
     const number = phone(9), closed = await manual(number, { status: "Deal lost" });
-    const first = await post("wati", wati("closed-new", number)); assert.equal(first.json.created, 1);
-    const active = await Lead.findOne({ mobileNumber: number, status: "Enquiry" }); await Lead.updateOne({ _id: active._id }, { $set: { isDeleted: true } });
+    const first = await post("wati", wati("closed-new", number)); assert.equal(first.json.attached, 1); assert.equal((await Lead.findById(closed._id).lean()).status, "Deal lost");
+    // An archived record stays archived; the customer gets a visible one, not counted as new.
+    await Lead.updateOne({ _id: closed._id }, { $set: { isDeleted: true } }); assert.equal((await post("wati", wati("after-archive", number))).json.created, 1);
+    const visible = await Lead.findOne({ mobileNumber: number, isDeleted: false }).lean(); assert.equal(visible.newLeadAt, null); assert.ok(visible.firstContactAt);
     assert.equal((await post("wati", wati("closed-new", number))).json.replayed, 1); assert.equal(await Lead.countDocuments({ mobileNumber: number }), 2);
     assert.equal((await Lead.findById(closed._id).lean()).status, "Deal lost");
     const legacy = await Lead.create({ mobileNumber: phone(10), company: owner.user.id, createdBy: owner.user.id, source: "wati", externalLeadId: "wamid.legacy", status: "Booking confirmed", conversationSummary: "Already received" });

@@ -53,10 +53,11 @@ test("automatic sync adds every new call once, newest first, and each new contac
   assert.deepEqual(await run(), { knowlarity: ["synced", 0], wati: ["synced", 0] }); assert.equal(requests.length, 2, "minimum interval"); assert.equal(announced, 1);
 
   resetAutoSync(); calls = [call(5), call(4, { customer_number: phone(2) }), ...calls]; contacts = [contact(21), ...contacts];
-  assert.deepEqual(await run(), { knowlarity: ["synced", 2], wati: ["synced", 1] });
-  assert.deepEqual((await top()).slice(0, 3), [phone(21), phone(5), phone(2)]);
-  assert.equal(await Lead.countDocuments(), 7); assert.equal((await Lead.distinct("mobileNumber")).length, 6);
-  resetAutoSync(); assert.deepEqual(await run(), { knowlarity: ["synced", 0], wati: ["synced", 0] }); assert.equal(await Lead.countDocuments(), 7);
+  // Call 4 is a known customer calling again: saved, but not another lead.
+  assert.deepEqual(await run(), { knowlarity: ["synced", 1], wati: ["synced", 1] });
+  assert.deepEqual((await top()).slice(0, 3), [phone(21), phone(5), phone(20)]);
+  assert.equal(await Lead.countDocuments(), 6); assert.equal((await Lead.distinct("mobileNumber")).length, 6);
+  resetAutoSync(); assert.deepEqual(await run(), { knowlarity: ["synced", 0], wati: ["synced", 0] }); assert.equal(await Lead.countDocuments(), 6);
 
   // One provider's outage neither blocks the other nor exposes its response.
   resetAutoSync(); fail = "kpi.knowlarity.com"; contacts = [contact(22), ...contacts];

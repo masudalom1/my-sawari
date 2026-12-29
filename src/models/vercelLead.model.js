@@ -80,6 +80,10 @@ const schema = new mongoose.Schema({
   externalLeadId: { type: String, trim: true, maxlength: 150 },
   externalContactId: { type: String, trim: true, maxlength: 150, default: null },
   lastActivityAt: { type: Date, default: null },
+  // Set by the server from incoming contacts only; see leadContacts.service.js.
+  firstContactAt: { type: Date, default: null },
+  newLeadAt: { type: Date, default: null },
+  lastIncomingContactAt: { type: Date, default: null },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
   updatedBy: userId(),
   company: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },

@@ -151,7 +151,7 @@ test("fleet lead APIs cover CRUD, filters, statistics, permissions and assignmen
       if (leadOwner) assert.equal((await salesApi("POST", root, { phoneNumber: "9999999999", source: "Manual", leadOwner })).status, 403);
     }
     const foreignStats = await foreignApi("GET", `${root}/stats`);
-    assert.deepEqual(Object.values(foreignStats.json.data), [0, 0, 0, 0, 0, 0, 0]);
+    assert.deepEqual(Object.values(foreignStats.json.data), [0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
   await t.test("every requested filter intersects scope; name and normalized international phone search work", async () => {
@@ -248,9 +248,9 @@ test("fleet lead APIs cover CRUD, filters, statistics, permissions and assignmen
     }
     const response = await api("GET", `${root}/stats?customerName=Stats`);
     assert.equal(response.status, 200); assert.equal(response.headers.get("cache-control"), "no-store");
-    assert.deepEqual(response.json.data, { totalLeads: 8, todaysLeads: 7, bookingConfirmed: 1, pendingFollowUps: 3, overdueFollowUps: 2, missedCalls: 2, dealLost: 1 });
+    assert.deepEqual(response.json.data, { totalLeads: 8, todaysLeads: 7, bookingConfirmed: 1, pendingFollowUps: 3, overdueFollowUps: 2, missedCalls: 2, dealLost: 1, newLeads: 0 });
     const own = await salesApi("GET", `${root}/stats?customerName=Stats`);
-    assert.deepEqual(own.json.data, { totalLeads: 3, todaysLeads: 3, bookingConfirmed: 0, pendingFollowUps: 3, overdueFollowUps: 2, missedCalls: 2, dealLost: 0 });
+    assert.deepEqual(own.json.data, { totalLeads: 3, todaysLeads: 3, bookingConfirmed: 0, pendingFollowUps: 3, overdueFollowUps: 2, missedCalls: 2, dealLost: 0, newLeads: 0 });
     assert.equal((await salesApi("GET", `${root}/stats?customerName=Stats&leadOwner=${secondSales.user.id}`)).json.data.totalLeads, 0);
     await Lead.collection.updateOne({ _id: new ctx.mongoose.Types.ObjectId(ids[0]) }, { $set: { isDeleted: true } });
     assert.equal((await api("GET", `${root}/stats?customerName=Stats`)).json.data.totalLeads, 7);

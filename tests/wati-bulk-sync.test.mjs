@@ -97,10 +97,10 @@ test("contact imports are atomic, repeatable, company-scoped and never update an
   const manualBefore = await Lead.collection.findOne({ _id: manual._id });
   const items = [...Array.from({ length: 215 }, (_, n) => contact(n + 1)), contact(1), contact(500, { phone: "", wAid: "" }), contact(501, { created: "", lastUpdated: "", fullName: "", firstName: "" })];
   const results = await Promise.all([importWatiContacts(items, user, sync), importWatiContacts(items, user, sync)]);
-  assert.equal(results.reduce((sum, result) => sum + result.imported, 0), 216);
+  assert.equal(results.reduce((sum, result) => sum + result.imported, 0), 215, "the manual customer is not added again");
   assert.ok(results.every(result => result.fetched === result.imported + result.duplicates + result.skipped + result.failed && result.failed === 0));
   assert.deepEqual(await Lead.collection.findOne({ _id: manual._id }), manualBefore);
-  const lead = await Lead.findOne({ externalContactId: "contact-1" }).lean();
+  const lead = await Lead.findOne({ externalContactId: "contact-2" }).lean(); assert.deepEqual(lead.newLeadAt, lead.leadDate); assert.deepEqual(lead.firstContactAt, lead.leadDate);
   assert.match(lead.leadId, /^LD\d+$/); assert.equal(lead.status, "Enquiry"); assert.equal(lead.priority, "medium"); assert.equal(lead.leadOwner, null);
   assert.equal(lead.lastContactedDate, null); assert.equal(lead.conversationSummary, null); assert.deepEqual(lead.detailedConversation, []);
   const empty = await Lead.findOne({ externalContactId: "contact-501" }).lean();
@@ -111,13 +111,13 @@ test("contact imports are atomic, repeatable, company-scoped and never update an
   assert.deepEqual([again.imported, again.duplicates, again.skipped, again.failed], [0, 217, 1, 0]);
   assert.deepEqual(await Lead.collection.find({}).sort({ _id: 1 }).toArray(), snapshot);
   assert.equal((await importWatiContacts([contact(1)], { ...user, _id: foreign.user.id, businessName: "Foreign Contacts" }, sync)).imported, 1);
-  assert.equal(await Lead.countDocuments({ externalContactId: "contact-1" }), 2);
-  assert.equal((await importWatiContacts([contact(1)], user, { ...sync, baseUrl: "https://workspace.wati.invalid/second-account" })).imported, 1);
-  assert.equal(await Lead.countDocuments({ externalContactId: "contact-1", company: owner.user.id }), 2);
+  assert.equal(await Lead.countDocuments({ externalContactId: "contact-1" }), 1);
+  assert.equal((await importWatiContacts([contact(1)], user, { ...sync, baseUrl: "https://workspace.wati.invalid/second-account" })).duplicates, 1);
+  assert.equal(await Lead.countDocuments({ externalContactId: "contact-1", company: owner.user.id }), 0);
   assert.equal(Lead.collection.name, "vercelLeads");
   const ownApi = client(ctx.base, owner.token), foreignApi = client(ctx.base, foreign.token);
-  assert.equal((await ownApi("GET", "/leads/manage?source=wati")).json.pagination.total, 217);
-  assert.equal((await ownApi("GET", "/leads/manage/stats?source=wati")).json.data.totalLeads, 217);
+  assert.equal((await ownApi("GET", "/leads/manage?source=wati")).json.pagination.total, 215);
+  assert.equal((await ownApi("GET", "/leads/manage/stats?source=wati")).json.data.totalLeads, 215);
   assert.equal((await foreignApi("GET", `/leads/manage/${lead._id}?historyPage=1`)).status, 404);
 });
 

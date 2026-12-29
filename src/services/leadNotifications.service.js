@@ -13,7 +13,7 @@ const RECENT_MS = 36 * HOUR_MS;
 const MAX_UNREAD = 100; // Counted up to here; the dashboard shows "99+".
 const PREVIEW_LENGTH = 160;
 const EVENT_SOURCES = ["knowlarity", "knowlarity_new", "whatsapp_business"];
-const LEAD_FIELDS = { leadId: 1, customerName: 1, mobileNumber: 1, source: 1 };
+const LEAD_FIELDS = { leadId: 1, customerName: 1, mobileNumber: 1, source: 1, newLeadAt: 1 };
 
 const recent = (happened, saved) => Boolean(happened && saved) && new Date(happened) >= new Date(saved) - RECENT_MS;
 const recentExpr = field => ({ $expr: { $gte: [field, { $subtract: ["$createdAt", RECENT_MS] }] } });
@@ -26,7 +26,8 @@ export const isNewLead = (lead, userId) => recent(lead.leadDate, lead.createdAt)
 
 const about = lead => ({ lead: String(lead._id), leadId: lead.leadId || null, customerName: lead.customerName || null, phoneNumber: lead.mobileNumber || null });
 export const eventNotification = (event, lead) => ({ id: `event:${event._id}`,
-  type: event.eventType === "incoming_message" ? "message" : event.isMissedCall ? "missed_call" : "lead",
+  type: event.eventType === "incoming_message" ? "message" : event.isMissedCall ? "missed_call"
+    : lead.newLeadAt && new Date(lead.newLeadAt).getTime() === new Date(event.eventTimestamp).getTime() ? "lead" : "call",
   ...about(lead), customerName: event.customerName || lead.customerName || null, source: event.source, time: event.eventTimestamp, at: event.createdAt,
   preview: event.eventType === "incoming_message" ? event.message?.slice(0, PREVIEW_LENGTH) || null : null });
 export const leadNotification = lead => ({ id: `lead:${lead._id}`, type: "lead", ...about(lead), source: lead.source, time: lead.createdAt, at: lead.createdAt, preview: null });

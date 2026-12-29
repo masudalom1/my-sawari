@@ -59,8 +59,8 @@ test("Lead follow-up workflow keeps filters, permissions, reminders and history 
       ...(specification.leadOwner ? { leadOwner: new ctx.mongoose.Types.ObjectId(specification.leadOwner) } : {}) } }); ids.push(String(lead._id));
   }
 
-  await t.test("all nine tabs, list statistics and assigned visibility share the same query rules", async () => {
-    const expected = { all: ids, today: [1, 2, 3, 4, 7].map(i => ids[i]), mine: [], unassigned: [2, 4, 7].map(i => ids[i]),
+  await t.test("every tab, list statistics and assigned visibility share the same query rules", async () => {
+    const expected = { all: ids, new: [], today: [1, 2, 3, 4, 7].map(i => ids[i]), mine: [], unassigned: [2, 4, 7].map(i => ids[i]),
       due: [0, 7].map(i => ids[i]), overdue: [1, 6].map(i => ids[i]), missed: [0, 2, 6].map(i => ids[i]), booked: [ids[3]], lost: [ids[4]] };
     for (const [view] of LEAD_QUICK_VIEWS) {
       const result = await api("GET", `${root}?q=Workflow%20fixture&view=${view}&limit=100`); assert.equal(result.status, 200);
@@ -68,7 +68,7 @@ test("Lead follow-up workflow keeps filters, permissions, reminders and history 
     }
     const pending = await api("GET", `${root}?q=Workflow%20fixture&view=pending`); assert.equal(pending.json.pagination.total, 5);
     const stats = await api("GET", `${root}/stats?q=Workflow%20fixture`);
-    assert.deepEqual(stats.json.data, { totalLeads: 8, todaysLeads: 5, bookingConfirmed: 1, pendingFollowUps: 5, overdueFollowUps: 2, missedCalls: 3, dealLost: 1 });
+    assert.deepEqual(stats.json.data, { totalLeads: 8, todaysLeads: 5, bookingConfirmed: 1, pendingFollowUps: 5, overdueFollowUps: 2, missedCalls: 3, dealLost: 1, newLeads: 0 });
     const mine = await own("GET", `${root}?q=Workflow%20fixture&view=mine`);
     assert.deepEqual(mine.json.data.map(row => row.id).sort(), [0, 3, 5, 6].map(i => ids[i]).sort());
     assert.equal((await own("GET", `${root}?view=unassigned`)).json.pagination.total, 0);

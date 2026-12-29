@@ -10,6 +10,8 @@ import {
   LEAD_RESIDENT_OPTIONS,
   LEAD_FIELD_ALIASES, LEAD_SALES_ROLE, LEAD_MANAGER_ROLES, LEAD_VIEWS,
 } from "../../shared/leadManagement.mjs";
+import { VERCEL_LEADS_COLLECTION } from "../models/vercelLead.indexes.js";
+import { newLeadCondition } from "./leadContacts.service.js";
 import { normalizeLeadChoice, normalizeLeadPhone, indiaLeadTime, leadCalendarDays } from "../../shared/leadValidation.mjs";
 
 const TEXT_FIELDS = {
@@ -26,7 +28,7 @@ export const LEAD_EDIT_FIELDS = Object.freeze([
   "residentCount", "quotationAmount", "assigned", "detailedConversation",
 ]);
 // One list row, in the shape shared by the list endpoint and live events.
-export const LEAD_LIST_FIELDS = Object.freeze("leadId customerName mobileNumber vehicleType vehicleName leadDate leadTime fromDate toDate totalDays residents residency whatsapp source priority status leadOwner nextFollowupDate needsCallAgain missedCall missedCalls lastActivityAt createdAt updatedAt __v".split(" "));
+export const LEAD_LIST_FIELDS = Object.freeze("leadId customerName mobileNumber vehicleType vehicleName leadDate leadTime fromDate toDate totalDays residents residency whatsapp source priority status leadOwner nextFollowupDate needsCallAgain missedCall missedCalls lastActivityAt firstContactAt newLeadAt lastIncomingContactAt createdAt updatedAt __v".split(" "));
 export const serializeLead = lead => {
   const result = { ...lead, id: String(lead._id), version: lead.__v ?? 0 };
   for (const [alias, field] of Object.entries(LEAD_FIELD_ALIASES)) if (Object.hasOwn(lead, field)) result[alias] = lead[field];
@@ -248,10 +250,23 @@ export function missedLeadCondition() {
   // Old leads recorded only a counter. An explicit current result takes precedence.
   return { status: { $nin: CLOSED_LEAD_STATUSES }, $or: [{ missedCall: true }, { missedCall: null, missedCalls: { $gt: 0 } }] };
 }
+// Leads that never contacted us, such as ones staff just added, take their place
+// by the time they were added.
+export const LEAD_CONTACT_ORDER = Object.freeze({ $ifNull: ["$lastIncomingContactAt", "$createdAt"] });
+// The first `count` leads in that order, and at most as many others. Each half is
+// read in index order, so a page does not sort every lead of the business.
+export const latestContactRows = (filter, count) => {
+  const half = (condition, order) => [{ $match: { ...filter, lastIncomingContactAt: condition } }, { $sort: order }, { $limit: count },
+    { $set: { __contactOrder: LEAD_CONTACT_ORDER } }];
+  return [...half({ $ne: null }, { lastIncomingContactAt: -1, createdAt: -1, _id: -1 }),
+    { $unionWith: { coll: VERCEL_LEADS_COLLECTION, pipeline: half(null, { createdAt: -1, _id: -1 }) } }];
+};
 export function leadListSort(value = "newest") {
   if (value === "followup" || value === "followup_desc") return { nextFollowupDate: value === "followup" ? 1 : -1, _id: -1 };
   // When the record was added here, unlike the enquiry's own (possibly older) date.
   if (value === "created") return { createdAt: -1, _id: -1 };
+  // Whoever contacted us last. See LEAD_CONTACT_ORDER.
+  if (value === "contact") return { __contactOrder: -1, createdAt: -1, _id: -1 };
   if (!["newest", "oldest"].includes(value)) throw new ApiError(400, "Invalid lead sort.");
   const direction = value === "oldest" ? 1 : -1;
   return { leadDate: direction, leadTime: direction, _id: direction };
@@ -291,6 +306,11 @@ export function leadListFilter(query, base, now = new Date(), user = null) {
   const view = query.view || "all";
   if (!LEAD_VIEWS.some(([key]) => key === view)) throw new ApiError(400, "Invalid lead view.");
   if (view === "today") { const { start, end } = indiaLeadDay(now); and({ createdAt: { $gte: start, $lt: end } }); }
+  // Without dates: today's New Leads. With dates: the New Leads of those days.
+  if (view === "new") {
+    const { start, end } = indiaLeadDay(now);
+    and(newLeadCondition(query.from || query.to ? dateRange(query.from, query.to, "lead date") : { $gte: start, $lt: end }));
+  }
   if (view === "mine") {
     if (!user?._id) throw new ApiError(401, "Authentication required for My Leads.");
     and({ leadOwner: user._id });
@@ -306,7 +326,7 @@ export function leadListFilter(query, base, now = new Date(), user = null) {
   }
   if (view === "missed") and(missedLeadCondition());
   if (view === "call_again") filter.needsCallAgain = true;
-  if (query.from || query.to) {
+  if (view !== "new" && (query.from || query.to)) {
     filter.leadDate = dateRange(query.from, query.to, "lead date");
   }
   return filter;

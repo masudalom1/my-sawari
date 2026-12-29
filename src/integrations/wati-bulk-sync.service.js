@@ -1,11 +1,13 @@
 import axios from "axios";
+import mongoose from "mongoose";
 import { createHash } from "node:crypto";
 import VercelLead from "../models/vercelLead.model.js";
+import LeadEvent from "../models/leadIntegrationEvent.model.js";
 import ApiError from "../utils/ApiError.js";
 import { normalizeLeadPhone, indiaLeadTime } from "../../shared/leadValidation.mjs";
 import { leadAccess, leadManagementScope } from "../services/leadManagement.service.js";
 import { providerPhone } from "./payload.js";
-import { phoneForms } from "./lead-ingestion.service.js";
+import { phoneForms, contactDates, firstIncomingContactAt, lockCustomers } from "../services/leadContacts.service.js";
 
 const PAGE_SIZE = 1000, BATCH_SIZE = 100, CONCURRENCY = 10;
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -98,11 +100,31 @@ export function watiContactLead(contact, tenant) {
     leadDate: created?.date || null, leadTime: created?.time || null, lastActivityAt: updated?.date || null } };
 }
 
-// Existing save hooks generate the lead ID and status/priority defaults. Unique
+// Saves a batch or nothing, and returns how many were new. A call or message from
+// one of these customers may be saved at the same moment, so numbers are checked
+// again under the same phone fence that incoming activity uses.
+const saveContacts = (items, { user, company }) => mongoose.connection.transaction(async session => {
+  const phones = items.map(item => item.mobileNumber);
+  await lockCustomers(phones, user.businessName, session);
+  const known = new Set(await VercelLead.collection.distinct("mobileNumber", { company, mobileNumber: { $in: phones.flatMap(phoneForms) } }, { session }));
+  const events = new Map((await LeadEvent.aggregate([{ $match: { businessName: user.businessName, phoneNumber: { $in: phones }, kind: "event" } },
+    { $group: { _id: "$phoneNumber", first: { $min: "$eventTimestamp" } } }]).session(session)).map(row => [row._id, row.first]));
+  const stamp = Date.now(), start = Math.floor(Math.random() * 9000);
+  const documents = items.filter(item => !phoneForms(item.mobileNumber).some(phone => known.has(phone))).map((item, index) => new VercelLead({ ...item,
+    // A contact has no message time, only the day Wati first heard from them.
+    ...(item.leadDate ? contactDates({ leads: [], firstEventAt: events.get(item.mobileNumber), at: item.leadDate }) : {}),
+    lastIncomingContactAt: firstIncomingContactAt(item),
+    leadId: `LD${stamp}${1000 + (start + index) % 9000}`, company: user._id, createdBy: user._id, updatedBy: user._id }));
+  // bulkSave runs the same validation and save hooks as save() in one batch.
+  if (documents.length) await VercelLead.bulkSave(documents, { session });
+  return documents.length;
+}, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" } });
+
+// Existing save hooks set the status/priority defaults. Unique
 // (company, source, externalLeadId) makes concurrent/repeated imports atomic.
 // All writes are inserts; manual and previously imported records stay unchanged.
-// Automatic sync also skips customers who already have a lead from any source.
-export async function importWatiContacts(contacts, user, sync, { skipKnownPhones = false } = {}) {
+// A customer who already has a record from any source is never added again.
+export async function importWatiContacts(contacts, user, sync) {
   if (!(await leadAccess(user)).all) throw new ApiError(403, "Access to all leads is required to import Wati contacts.");
   const tenant = new URL(sync.baseUrl).pathname.replace(/^\/|\/$/g, "");
   // Match existing Fleet ingestion: company is the integration actor's User ID.
@@ -122,43 +144,32 @@ export async function importWatiContacts(contacts, user, sync, { skipKnownPhones
     ] }).select("externalContactId externalLeadId").lean() : [];
     const ids = new Set(existing.map(item => item.externalContactId)), externalIds = new Set(existing.map(item => item.externalLeadId));
     // Literal reads: the phone setter would collapse older stored number forms.
-    const knownPhones = new Set(skipKnownPhones && fields.length ? await VercelLead.collection.distinct("mobileNumber",
+    const knownPhones = new Set(fields.length ? await VercelLead.collection.distinct("mobileNumber",
       { company: scope.company, mobileNumber: { $in: fields.flatMap(item => phoneForms(item.mobileNumber)) } }) : []);
     const pending = [];
     for (const item of batch) {
       if (item.reason) { counts.skipped++; skippedReasons[item.reason] = (skippedReasons[item.reason] || 0) + 1; continue; }
       if (ids.has(item.fields.externalContactId) || externalIds.has(item.fields.externalLeadId)) { counts.duplicates++; continue; }
-      if (skipKnownPhones) {
-        if (phoneForms(item.fields.mobileNumber).some(phone => knownPhones.has(phone))) { counts.duplicates++; continue; }
-        knownPhones.add(item.fields.mobileNumber);
-      }
+      if (phoneForms(item.fields.mobileNumber).some(phone => knownPhones.has(phone))) { counts.duplicates++; continue; }
+      knownPhones.add(item.fields.mobileNumber);
       ids.add(item.fields.externalContactId); externalIds.add(item.fields.externalLeadId);
       pending.push(item.fields);
     }
     if (!pending.length) continue;
-    const documents = pending.map(fields => new VercelLead({ ...fields, company, createdBy: user._id, updatedBy: user._id }));
+    const save = items => saveContacts(items, { user, company: scope.company });
     try {
-      // bulkSave runs the same validation and save hooks as save(), including
-      // lead ID generation, while issuing one database batch instead of 100.
-      await VercelLead.bulkSave(documents, { ordered: false, w: "majority" });
-      counts.imported += documents.length;
+      const saved = await save(pending);
+      counts.imported += saved; counts.duplicates += pending.length - saved;
       continue;
-    } catch {
-      // Unordered batches can partially succeed. Reconcile our own MongoDB IDs
-      // durably, then retry each remaining record to classify its exact outcome.
-      const saved = await VercelLead.find({ _id: { $in: documents.map(doc => doc._id) } }).select("_id").readConcern("majority").lean();
-      const savedIds = new Set(saved.map(doc => String(doc._id)));
-      counts.imported += savedIds.size;
-      for (let index = documents.length - 1; index >= 0; index--) if (savedIds.has(String(documents[index]._id))) pending.splice(index, 1);
-    }
+    } catch { /* Nothing was saved. Retry one by one to classify each contact. */ }
     let cursor = 0;
     await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
       while (cursor < pending.length) {
         const lead = pending[cursor++];
         for (let attempt = 0; ; attempt++) {
           try {
-            await new VercelLead({ ...lead, company, createdBy: user._id, updatedBy: user._id }).save({ w: "majority" });
-            counts.imported++; break;
+            if (await save([lead])) counts.imported++; else counts.duplicates++;
+            break;
           } catch (error) {
             if (error.code === 11000 && error.keyPattern?.leadId && attempt < 3) continue;
             if (error.code === 11000 && (error.keyPattern?.externalLeadId || await VercelLead.exists({ company, source: "wati", externalLeadId: lead.externalLeadId }))) counts.duplicates++;

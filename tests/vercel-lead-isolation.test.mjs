@@ -50,7 +50,7 @@ test("Fleet details, writes, history and webhooks stay isolated from all legacy 
 
   await t.test("empty Fleet list and details never fall back to existing website leads", async () => {
     const zeroStats = { totalLeads: 0, todaysLeads: 0, bookingConfirmed: 0, pendingFollowUps: 0,
-      overdueFollowUps: 0, missedCalls: 0, dealLost: 0 };
+      overdueFollowUps: 0, missedCalls: 0, dealLost: 0, newLeads: 0 };
     for (const query of ["", "?q=Legacy", "?phoneNumber=9876543210", "?source=website&status=Enquiry&priority=high",
       "?source=knowlarity", "?status=Enquiry", "?priority=high", `?leadOwner=${executive.user.id}`, "?leadOwner=unassigned",
       "?from=2026-12-01&to=2026-12-31", "?createdFrom=2026-12-01&createdTo=2026-12-31", "?followUpDate=2026-12-27",

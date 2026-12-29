@@ -16,7 +16,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check, message, ms = 15000) { const end = Date.now() + ms; while (Date.now() < end) { const value = await check(); if (value) return value; await sleep(30); } assert.fail(message); }
 const india = time => new Date(time + 19800000).toISOString().slice(0, 19).replace("T", " ") + "+05:30";
 
-test("every unique call is its own lead, pushed live to authorized users only; history imports run on the server", async t => {
+test("every caller is one lead with every unique call in its history, pushed live to authorized users only; history imports run on the server", async t => {
   const ctx = await startTestApp(env), sockets = [];
   const db = ctx.mongoose.connection.db;
   await applyLeadManagementIndexes(db); await applyLeadEventIndexes(db);
@@ -42,8 +42,8 @@ test("every unique call is its own lead, pushed live to authorized users only; h
 
   const listen = async token => {
     const socket = connectSocket(`http://127.0.0.1:${ctx.server.address().port}`, { transports: ["websocket"], auth: { token }, reconnection: false });
-    sockets.push(socket); const seen = { leads: [], syncs: [], changed: [] };
-    socket.on("NEW_LEAD_RECEIVED", payload => seen.leads.push(["received", payload])); socket.on("LEAD_CREATED", payload => seen.leads.push(["created", payload]));
+    sockets.push(socket); const seen = { leads: [], syncs: [], changed: [], contacted: [] };
+    socket.on("NEW_LEAD_RECEIVED", payload => seen.leads.push(["received", payload])); socket.on("LEAD_CREATED", payload => seen.leads.push(["created", payload])); socket.on("LEAD_CONTACTED", payload => seen.contacted.push(payload));
     for (const name of ["STARTED", "PROGRESS", "COMPLETED", "FAILED"]) socket.on(`LEAD_SYNC_${name}`, payload => seen.syncs.push([name, payload.sync]));
     socket.on("dashboard:changed", payload => { if (payload.topics.includes("leads")) seen.changed.push(payload); });
     await new Promise((resolve, reject) => { socket.once("realtime:ready", resolve); socket.once("connect_error", reject); });
@@ -58,23 +58,26 @@ test("every unique call is its own lead, pushed live to authorized users only; h
   const call = (uuid, number, at = Date.now(), extra = {}) => post("knowlarity", { type: "CDR", Call_Type: "Incoming", uuid, caller_id: number, dispnumber: line, start_time: india(at), business_call_type: "Agent Missed", call_duration: 0, ...extra });
   const rows = async () => (await api("GET", "/leads/manage?sort=created&limit=100")).json;
 
-  await t.test("the same number calling five times makes five leads; the same call ID only one", async () => {
-    for (let n = 1; n <= 5; n++) assert.equal((await call(`repeat-${n}`, phone(1), base + n * 1000)).created, 1);
+  await t.test("the same number calling five times is one lead with five calls; the same call ID counts once", async () => {
+    for (let n = 1; n <= 5; n++) assert.equal((await call(`repeat-${n}`, phone(1), base + n * 1000))[n === 1 ? "created" : "attached"], 1);
     const twice = await Promise.all([call("repeat-5", phone(1)), call("repeat-5", phone(1)), call("at-once", phone(2)), call("at-once", phone(2))]);
     assert.equal(twice.reduce((sum, item) => sum + item.created, 0), 1); assert.equal(twice.reduce((sum, item) => sum + item.replayed, 0), 3);
-    assert.equal(await Lead.countDocuments({ mobileNumber: phone(1) }), 5); assert.equal(await Lead.countDocuments({ mobileNumber: phone(2) }), 1);
-    const together = await Promise.all([call("race-a", phone(3)), call("race-b", phone(3))]); assert.ok(together.every(item => item.created === 1));
+    assert.equal(await Lead.countDocuments({ mobileNumber: phone(1) }), 1); assert.equal(await Lead.countDocuments({ mobileNumber: phone(2) }), 1);
+    const together = await Promise.all([call("race-a", phone(3)), call("race-b", phone(3))]); assert.equal(together.reduce((sum, item) => sum + item.created, 0), 1); assert.equal(await Lead.countDocuments({ mobileNumber: phone(3) }), 1);
     assert.equal(await Event.countDocuments({ kind: "event" }), 8);
-    const last = await Event.findOne({ externalEventId: "repeat-5" }).lean(); assert.equal(last.candidateLeads.length, 4, "earlier leads stay linked");
-    const first = await Lead.findOne({ externalLeadId: "repeat-1" }).lean(); assert.equal(first.missedCalls, 1); assert.equal(first.__v, 0, "earlier leads are not changed");
+    const first = await Lead.findOne({ externalLeadId: "repeat-1" }).lean(); assert.equal(first.missedCalls, 5); assert.equal(first.status, "Enquiry");
+    assert.equal(await Event.countDocuments({ kind: "event", lead: first._id }), 5); assert.equal(first.newLeadAt.getTime(), Math.floor((base + 1000) / 1000) * 1000);
   });
 
-  await t.test("each saved lead is pushed once, newest on top, without a list re-fetch notice", async () => {
-    await until(() => manager.leads.length >= 8, "live leads"); await sleep(600);
-    assert.equal(manager.leads.length, 8); assert.equal(second.leads.length, 8); assert.equal(second.leads[0][1].companyId, partner.user.id); assert.equal(manager.changed.length, 0);
-    const ids = manager.leads.map(([, payload]) => payload.lead._id); assert.equal(new Set(ids).size, 8);
-    const list = await rows(); assert.equal(list.pagination.total, 8); assert.deepEqual(list.data.map(lead => lead._id).sort(), [...ids].sort());
-    const [kind, payload] = manager.leads[0], row = list.data.find(lead => lead._id === payload.lead._id);
+  await t.test("each new lead is pushed once to those who may read it", async () => {
+    await until(() => manager.leads.length >= 3, "live leads"); await sleep(600);
+    assert.equal(manager.leads.length, 3); assert.equal(second.leads.length, 3); assert.equal(second.leads[0][1].companyId, partner.user.id); assert.ok(manager.changed.length, "repeat calls ask open lists to re-read");
+    await until(() => manager.contacted.some(item => item.lead.phoneNumber === phone(1) && item.lead.missedCalls === 5), "returning caller");
+    assert.ok(second.contacted.length); assert.equal(executive.contacted.length + blind.contacted.length + outsider.contacted.length, 0, "only those who may read the lead");
+    assert.ok(manager.contacted.every(item => item.lead.lastIncomingContactAt && !("externalLeadId" in item.lead)));
+    const ids = manager.leads.map(([, payload]) => payload.lead._id); assert.equal(new Set(ids).size, 3);
+    const list = await rows(); assert.equal(list.pagination.total, 3); assert.deepEqual(list.data.map(lead => lead._id).sort(), [...ids].sort());
+    const [kind, payload] = manager.leads.find(([, item]) => item.lead.phoneNumber === phone(2)), row = list.data.find(lead => lead._id === payload.lead._id);
     assert.equal(kind, "received"); assert.equal(payload.companyId, owner.user.id); assert.deepEqual(payload.lead, row, "the event is the stored list row");
     for (const hidden of ["externalLeadId", "notes", "company", "createdBy"]) assert.equal(Object.hasOwn(payload.lead, hidden), false);
     assert.equal(executive.leads.length, 0, "unowned lead"); assert.equal(blind.leads.length, 0, "no leads.view"); assert.equal(outsider.leads.length, 0, "other business");
@@ -82,11 +85,11 @@ test("every unique call is its own lead, pushed live to authorized users only; h
 
   await t.test("a manual lead reaches its owner; access changes apply to the next lead", async () => {
     const made = await api("POST", "/leads/manage", { phoneNumber: phone(20), name: "Known Customer", source: "manual", leadOwner: sales.user.id }); assert.equal(made.status, 201);
-    await until(() => executive.leads.length === 1 && manager.leads.length === 9, "manual lead"); assert.equal(executive.leads[0][0], "created"); assert.equal(blind.leads.length, 0);
+    await until(() => executive.leads.length === 1 && manager.leads.length === 4, "manual lead"); assert.equal(executive.leads[0][0], "created"); assert.equal(blind.leads.length, 0);
     await allow("ADMIN", { [PERMISSIONS.leads.view]: true }); await sleep(400);
-    // A repeat caller keeps the known name on the new entry; the old one is untouched.
-    assert.equal((await call("known-1", phone(20))).created, 1); await until(() => blind.leads.length === 1, "newly granted access");
-    assert.equal(blind.leads[0][1].lead.customerName, "Known Customer"); assert.equal(await Lead.countDocuments({ mobileNumber: phone(20) }), 2); assert.equal(executive.leads.length, 1);
+    // A call from a customer staff already added joins that record.
+    assert.equal((await call("known-1", phone(20))).attached, 1); assert.equal((await call("unknown-1", phone(21))).created, 1); await until(() => blind.leads.length === 1, "newly granted access");
+    assert.equal(blind.leads[0][1].lead.phoneNumber, phone(21)); assert.equal(await Lead.countDocuments({ mobileNumber: phone(20) }), 1); assert.equal(executive.leads.length, 1);
   });
 
   await t.test("a Wati message still joins the open enquiry of a customer with several calls", async () => {
@@ -115,12 +118,12 @@ test("every unique call is its own lead, pushed live to authorized users only; h
     assert.deepEqual([a.status, b.status].sort(), [200, 202], "a second request joins the first"); gate = null; open();
     const job = await finished();
     assert.deepEqual([job.state, job.total, job.fetched, job.processed, job.imported, job.alreadyProcessed, job.ignored, job.failed], ["completed", 231, 231, 231, 225, 5, 1, 0]);
-    assert.equal(await Lead.countDocuments(), before + 225); assert.equal(await Lead.countDocuments({ mobileNumber: phone(100) }), 23);
-    assert.deepEqual((await rows()).data.slice(0, 50).map(lead => lead.phoneNumber), Array.from({ length: 50 }, (_, i) => phone(100 + i % 10)));
+    assert.equal(await Lead.countDocuments(), before + 10); assert.equal(await Event.countDocuments({ kind: "event", phoneNumber: phone(100) }), 23);
+    assert.deepEqual((await rows()).data.slice(0, 10).map(lead => lead.phoneNumber), Array.from({ length: 10 }, (_, i) => phone(100 + (i + 5) % 10)));
     await until(() => manager.syncs.some(([name]) => name === "COMPLETED"), "completion event");
     const names = manager.syncs.map(([name]) => name); assert.equal(names[0], "STARTED"); assert.ok(names.includes("PROGRESS")); assert.equal(names.filter(name => name === "COMPLETED").length, 1);
     assert.equal(JSON.stringify(manager.syncs).includes("98765"), false, "progress has counts only"); assert.equal(executive.syncs.length + outsider.syncs.length, 0); assert.ok(second.syncs.length);
-    await until(() => manager.leads.length + (manager.changed.length ? 225 : 0) >= 225, "imported leads announced");
+    await until(() => manager.leads.length >= 10 || manager.changed.length, "imported leads announced");
     const status = (await api("GET", `${root}/status`)).json; assert.equal(status.historySync.imported, 225);
     // A repeat import recognises the same call IDs only.
     await api("POST", `${root}/sync/history`, body); const again = await finished(); assert.deepEqual([again.imported, again.alreadyProcessed], [0, 230]);
@@ -135,15 +138,15 @@ test("every unique call is its own lead, pushed live to authorized users only; h
     await Job.updateOne({ _id: "Call Fleet" }, { $set: { state: "running", stopRequested: false, heartbeatAt: new Date(Date.now() - history.ABANDONED_MS - 1000) } });
     assert.match((await api("GET", `${root}/sync/history`)).json.job.error, /interrupted/); failures = 2;
     const resumed = await history.resumeHistorySync({ wait: async () => {} }); await resumed.promise;
-    const job = await finished(); assert.equal(job.state, "completed"); assert.equal(await Lead.countDocuments({ mobileNumber: phone(200) }), 60); assert.equal(await history.resumeHistorySync(), null);
+    const job = await finished(); assert.equal(job.state, "completed"); assert.equal(await Lead.countDocuments({ mobileNumber: phone(200) }), 1); assert.equal(await Event.countDocuments({ kind: "event", phoneNumber: phone(200) }), 60); assert.equal(await history.resumeHistorySync(), null);
   });
 
   await t.test("the server's own schedule saves and pushes new calls with no dashboard request", async () => {
-    calls = [record("auto-2", phone(1), Date.now()), record("auto-1", phone(1), Date.now()), ...calls]; await sleep(400); manager.leads.length = 0; manager.syncs.length = 0;
+    calls = [record("auto-2", phone(202), Date.now()), record("auto-1", phone(201), Date.now()), ...calls]; await sleep(400); manager.leads.length = 0; manager.syncs.length = 0;
     const [one, two] = await Promise.all([auto.runAutoSync(null, { providers: ["knowlarity"] }), auto.runAutoSync(null, { providers: ["knowlarity"] })]);
     assert.equal(one, two); assert.deepEqual(one.providers.map(item => [item.state, item.created]), [["synced", 2]]);
     await until(() => manager.leads.length === 2 && manager.syncs.length === 1, "automatic leads"); assert.equal(manager.syncs[0][1].kind, "auto");
-    const top = (await rows()).data; assert.deepEqual(top.slice(0, 2).map(lead => lead._id), manager.leads.map(([, payload]) => payload.lead._id).reverse());
+    const top = (await rows()).data; assert.deepEqual(top.slice(0, 2).map(lead => lead._id).sort(), manager.leads.map(([, payload]) => payload.lead._id).sort());
     assert.equal((await api("GET", `${root}/status`)).json.autoSyncState.state, "synced");
   });
 
@@ -153,21 +156,4 @@ test("every unique call is its own lead, pushed live to authorized users only; h
     await until(() => manager.changed.length && second.changed.length, "re-fetch notice"); assert.ok(manager.leads.length < 300); assert.equal(outsider.changed.length, 0);
     await sleep(2500); second.changed.length = 0; const [row] = (await rows()).data; await Lead.updateOne({ _id: row._id }, { $set: { priority: "high" } }); await until(() => second.changed.length, "an edit reaches the whole business"); assert.equal(outsider.changed.length, 0);
   });
-});
-
-test("calls merged by the earlier rule can be split into their own leads, once, without touching existing leads", async t => {
-  const ctx = await startTestApp({ LEAD_INTEGRATION_USER_ID: "" }); t.after(() => ctx.stop());
-  const { splitRepeatCalls } = await import("../scripts/split-repeat-calls.mjs");
-  const { default: Lead } = await import("../src/models/vercelLead.model.js"), { default: Event } = await import("../src/models/leadIntegrationEvent.model.js");
-  const company = new ctx.mongoose.Types.ObjectId(), number = phone(900);
-  const lead = await Lead.create({ mobileNumber: number, source: "knowlarity", externalLeadId: "old-1", customerName: "Kept", status: "Negotiation", missedCalls: 3, company, createdBy: company });
-  const at = n => new Date(Date.now() - 86400000 + n * 1000), event = (n, extra = {}) => ({ kind: "event", businessName: "Old Fleet", provider: "knowlarity", source: "knowlarity", externalEventId: `old-${n}`,
-    phoneNumber: number, eventType: "incoming_call", eventTimestamp: at(n), createdAt: at(n), isMissedCall: true, status: "processed", lead: lead._id, createdBy: company, ...extra });
-  await Event.create([event(1), event(2), event(3), event(4, { resolvedBy: company }), event(5, { eventType: "incoming_message", provider: "wati", source: "wati" })]);
-  const before = await Lead.findById(lead._id).lean(), plan = { calls: 4, alreadySeparate: 1, linkedByHand: 1, toSplit: 2, created: 0, skipped: 0 };
-  assert.deepEqual(await splitRepeatCalls(ctx.mongoose), plan); assert.equal(await Lead.countDocuments(), 1);
-  assert.equal((await splitRepeatCalls(ctx.mongoose, { apply: true })).created, 2); assert.equal((await splitRepeatCalls(ctx.mongoose, { apply: true })).toSplit, 0);
-  assert.deepEqual(await Lead.findById(lead._id).lean(), before); const made = await Lead.findOne({ externalLeadId: "old-3" }).lean();
-  assert.deepEqual([made.customerName, made.missedCalls, made.needsCallAgain], ["Kept", 1, null]);
-  const moved = await Event.findOne({ externalEventId: "old-3" }).lean(); assert.equal(String(moved.lead), String(made._id)); assert.deepEqual(moved.candidateLeads.map(String), [String(lead._id)]); assert.equal(made.createdAt.getTime(), moved.createdAt.getTime());
 });

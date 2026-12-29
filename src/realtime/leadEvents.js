@@ -2,6 +2,7 @@
 //
 //   NEW_LEAD_RECEIVED   { companyId, lead }  a provider call, message or contact was saved
 //   LEAD_CREATED        { companyId, lead }  a lead was added in the dashboard
+//   LEAD_CONTACTED      { companyId, lead }  an existing lead's customer called or wrote again
 //   LEAD_NOTIFICATION   { companyId, notification }  a call, message or lead for the bell
 //   LEAD_NOTIFICATIONS_READ  { companyId, lead, unread }  to the same user's other pages
 //   LEAD_SYNC_STARTED / _PROGRESS / _COMPLETED / _FAILED   { companyId, sync }
@@ -66,6 +67,9 @@ export async function notifyLeadReaders(ownerId) {
   catch (error) { console.error("[realtime] lead notice failed:", error?.name || "Error"); }
 }
 
+// A list row as the list endpoint returns it, without the personal markers.
+const liveRow = document => JSON.parse(JSON.stringify(serializeLead(Object.fromEntries(["_id", ...LEAD_LIST_FIELDS]
+  .filter(key => document[key] !== undefined).map(key => [key, document[key]])))));
 const mayRead = ({ access }, lead) => canSeeLead(access, lead);
 const notifySocket = (socket, notification) => socket.emit("LEAD_NOTIFICATION", { companyId: socket.data.companyId, notification: { ...notification, unread: true } });
 
@@ -78,8 +82,7 @@ async function flush() {
       const readers = await leadReaders(await businessOf(ownerId));
       if (leads.length > MAX_LEADS_PER_FLUSH) { askToRefetch(readers); continue; }
       for (const document of leads) {
-        const row = serializeLead(Object.fromEntries(["_id", ...LEAD_LIST_FIELDS].filter(key => document[key] !== undefined).map(key => [key, document[key]])));
-        const lead = JSON.parse(JSON.stringify(row));
+        const lead = liveRow(document);
         const event = typeof document.externalLeadId === "string" ? "NEW_LEAD_RECEIVED" : "LEAD_CREATED";
         for (const reader of readers) {
           if (!mayRead(reader, document)) continue;
@@ -96,10 +99,18 @@ async function flush() {
       if (!readers.length) continue;
       if (saved.length > MAX_LEADS_PER_FLUSH) { askToRefetch(readers); continue; }
       const leads = new Map((await VercelLead.find({ _id: { $in: saved.map(event => event.lead) }, isDeleted: false })
-        .select("leadId customerName mobileNumber source leadOwner").lean()).map(lead => [String(lead._id), lead]));
+        .select(["externalLeadId", ...LEAD_LIST_FIELDS].join(" ")).lean()).map(lead => [String(lead._id), lead]));
       for (const event of saved) {
         const lead = leads.get(String(event.lead));
-        if (lead) for (const reader of readers) if (mayRead(reader, lead)) notifySocket(reader.socket, eventNotification(event, lead));
+        if (!lead) continue;
+        // The contact that created a lead already sent it as NEW_LEAD_RECEIVED.
+        const contacted = lead.externalLeadId === event.externalEventId ? null : liveRow(lead);
+        for (const reader of readers) {
+          if (!mayRead(reader, lead)) continue;
+          const { socket } = reader;
+          if (contacted) socket.emit("LEAD_CONTACTED", { companyId: socket.data.companyId, lead: contacted });
+          notifySocket(socket, eventNotification(event, lead));
+        }
       }
     } catch (error) { console.error("[realtime] lead notification failed:", error?.name || "Error"); }
   }
