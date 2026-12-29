@@ -193,8 +193,8 @@ export const getManagedLead = asyncHandler(async (req, res) => {
   // Inactive executives stay visible here, but never in new-assignment options.
   lead.leadOwner = userReference(lead.leadOwner);
   lead.strategyPreparedBy = userReference(lead.strategyPreparedBy);
-  const assignments = { leadOwner: lead.leadOwner, strategyPreparedBy: lead.strategyPreparedBy };
-  await VercelLead.populate(assignments, ["leadOwner", "strategyPreparedBy"].map(path => ({
+  const people = { leadOwner: lead.leadOwner, strategyPreparedBy: lead.strategyPreparedBy, createdBy: userReference(lead.createdBy), updatedBy: userReference(lead.updatedBy) };
+  await VercelLead.populate(people, Object.keys(people).map(path => ({
     path, select: "fullName", match: { businessName: req.user.businessName },
   })));
   const eventFilter = { lead: lead._id, businessName: req.user.businessName, kind: "event", status: "processed" };
@@ -204,7 +204,8 @@ export const getManagedLead = asyncHandler(async (req, res) => {
     LeadEvent.countDocuments(eventFilter),
   ]);
   res.set("Cache-Control", "no-store");
-  res.json({ success: true, data: { ...serialize(lead), leadOwnerName: assignments.leadOwner?.fullName || null, strategyPreparedByName: assignments.strategyPreparedBy?.fullName || null, notes, integrationActivity, detailedConversation: history[0]?.legacyConversation || [], legacyConversation: history[0]?.legacyConversation || [], history: { page, pages: Math.max(1, Math.ceil((history[0]?.count || 0) / 20), Math.ceil(eventCount / 20)), total: (history[0]?.count || 0) + eventCount } } });
+  res.json({ success: true, data: { ...serialize(lead), leadOwnerName: people.leadOwner?.fullName || null, strategyPreparedByName: people.strategyPreparedBy?.fullName || null,
+    createdByName: people.createdBy?.fullName || null, updatedByName: people.updatedBy?.fullName || null, notes, integrationActivity, detailedConversation: history[0]?.legacyConversation || [], legacyConversation: history[0]?.legacyConversation || [], history: { page, pages: Math.max(1, Math.ceil((history[0]?.count || 0) / 20), Math.ceil(eventCount / 20)), total: (history[0]?.count || 0) + eventCount } } });
 });
 
 export const createManagedLead = asyncHandler(async (req, res) => {

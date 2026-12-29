@@ -42,6 +42,8 @@ test("Edit Lead serves MongoDB IDs, complete Sheet data and correct HTTP errors"
       assert.equal(lead.source, "manual"); assert.equal(lead.priority, "high"); assert.equal(lead.days, 2);
       assert.equal(lead.leadOwner, executive.user.id); assert.equal(lead.strategyPreparedBy, executive.user.id);
       assert.equal(lead.detailedConversation[0].message, values.detailedConversation);
+      const creator = await ctx.mongoose.model("User").findById(owner.user.id).select("fullName").lean();
+      assert.equal(lead.createdBy, owner.user.id); assert.ok(creator.fullName); assert.equal(lead.createdByName, creator.fullName);
       assert.equal(lead.whatsappMessageToBeSent, values.whatsappMessageToBeSent);
       assert.equal(lead.assigned, null);
     }
