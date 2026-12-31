@@ -4,7 +4,7 @@ import User from "../models/user.model.js";
 import Employee from "../models/employee.model.js";
 import { PERMISSIONS } from "../config/rbacPermissions.js";
 import { resolveUserPermissions } from "./permissionResolver.js";
-import { authCacheGeneration } from "../realtime/authCache.js";
+import { authCacheGeneration, findBusinessPeople } from "../realtime/authCache.js";
 import {
   LEAD_STATUSES, LEAD_SOURCES, LEGACY_LEAD_SOURCES, LEAD_PRIORITIES, CLOSED_LEAD_STATUSES,
   LEAD_RESIDENT_OPTIONS,
@@ -109,9 +109,25 @@ export function leadInputAliases(body) {
   }
   return result;
 }
-const businessLeads = async user => ({ company: { $in: await User.distinct("_id", { businessName: user.businessName }) }, isDeleted: false });
+const businessPeople = businessName => findBusinessPeople(businessName, () => User.find({ businessName }).select("fullName").lean());
+const businessLeads = async user => ({ company: { $in: (await businessPeople(user.businessName)).map(person => person._id) }, isDeleted: false });
+// Names for stored references, limited to the business like the leads themselves.
+export async function leadPeople(businessName) {
+  const people = new Map((await businessPeople(businessName)).map(person => [String(person._id), person]));
+  return id => { const person = id && people.get(String(id)); return person ? { _id: person._id, fullName: person.fullName } : null; };
+}
+// Names by ID. People outside the business, such as a moved colleague, are looked up.
+export async function personNames(businessName, ids, session = null) {
+  const wanted = [...new Set(ids.filter(Boolean).map(String))];
+  if (!wanted.length) return new Map();
+  const known = await leadPeople(businessName), names = new Map(), missing = [];
+  for (const id of wanted) { const person = known(id); if (person) names.set(id, person.fullName); else missing.push(id); }
+  if (missing.length) for (const person of await User.find({ _id: { $in: missing } }).select("fullName").session(session).lean()) names.set(String(person._id), person.fullName);
+  return names;
+}
 export async function leadManagementScope(user) {
-  const access = await leadAccess(user), scope = await businessLeads(user);
+  // Without a business leadAccess refuses, so nothing is looked up.
+  const [access, scope] = await Promise.all([leadAccess(user), user?.businessName?.trim() ? businessLeads(user) : null]);
   if (access.all) return scope;
   return { ...scope, $and: [{ leadOwner: { $in: access.unassigned ? [...access.owners, null] : access.owners } }] };
 }
@@ -222,8 +238,8 @@ const LIST_QUERY_FIELDS = new Set([
   "missedCall", "needToCallAgain", "unassigned", "followUpDate", "followUpFrom", "followUpTo", "createdFrom", "createdTo",
   "vehicleType", "view", "from", "to", "sort",
 ]);
-const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const phoneSearch = value => /^[+\d\s().-]+$/.test(value) && /\d/.test(value)
+export const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export const phoneSearch = value => /^[+\d\s().-]+$/.test(value) && /\d/.test(value)
   ? normalizeLeadPhone(value) || value.replace(/\D/g, "") : value;
 function filterBoolean(value, label) {
   if (!["true", "false"].includes(value)) throw new ApiError(400, "Invalid " + label + " filter. Use true or false.");
@@ -261,6 +277,36 @@ export const latestContactRows = (filter, count) => {
   return [...half({ $ne: null }, { lastIncomingContactAt: -1, createdAt: -1, _id: -1 }),
     { $unionWith: { coll: VERCEL_LEADS_COLLECTION, pipeline: half(null, { createdAt: -1, _id: -1 }) } }];
 };
+// Every lead index starts with the company, so MongoDB tries each of them before
+// it answers, which can take far longer than the read itself. Naming the right one
+// skips that. Only an index this database really has is named; until that is
+// known, MongoDB chooses.
+const LIST_INDEX = "lead_management_list", SEARCH_KEYS = new Set(["company", "isDeleted", "$or", "customerName", "mobileNumber"]);
+let listIndex = { at: 0, ready: false };
+export function listHint() {
+  if (Date.now() - listIndex.at > 600_000) {
+    listIndex.at = Date.now(); // Checked in the background; no request waits for it.
+    mongoose.connection.db.collection(VERCEL_LEADS_COLLECTION).indexExists(LIST_INDEX)
+      .then(ready => { listIndex.ready = ready; }, () => { listIndex = { at: 0, ready: false }; });
+  }
+  return listIndex.ready ? LIST_INDEX : null;
+}
+// A text search over a whole business reads every lead whichever index is used.
+// Narrower searches are left to MongoDB, which may know a better index.
+export function searchHint(filter) {
+  const keys = Object.keys(filter);
+  return keys.some(key => ["$or", "customerName", "mobileNumber"].includes(key)) && keys.every(key => SEARCH_KEYS.has(key)) ? listHint() : null;
+}
+// Runs `read` with that hint, and again without it if the index has just gone.
+export async function readWithHint(hint, read) {
+  if (!hint) return read({});
+  try { return await read({ hint }); }
+  catch (error) {
+    if (!/\bhint\b/i.test(error?.message || "")) throw error;
+    listIndex = { at: 0, ready: false };
+    return read({});
+  }
+}
 export function leadListSort(value = "newest") {
   if (value === "followup" || value === "followup_desc") return { nextFollowupDate: value === "followup" ? 1 : -1, _id: -1 };
   // When the record was added here, unlike the enquiry's own (possibly older) date.

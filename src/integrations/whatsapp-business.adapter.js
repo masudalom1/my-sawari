@@ -2,6 +2,11 @@ import { createHmac } from "node:crypto";
 import ApiError from "../utils/ApiError.js";
 import { equalSecret, objectPayload, providerEventId, providerPhone, providerText, providerMessage, unixEventTime } from "./payload.js";
 import { normalizedEvent } from "./normalized-event.js";
+import { metaContent } from "./message-content.js";
+
+// The business number, so one number connected to two providers is one inbox thread.
+export const metaAccount = metadata => providerPhone(String(metadata?.display_phone_number || "").replace(/[^\d+]/g, "")) ||
+  providerPhone(process.env.WHATSAPP_PHONE_NUMBER || "") || `meta:${metadata?.phone_number_id}`;
 
 export function verifyMetaSignature(rawBody, signature, secret) {
   if (!Buffer.isBuffer(rawBody) || typeof signature !== "string" || !/^sha256=[a-f\d]{64}$/i.test(signature) || !secret) return false;
@@ -37,7 +42,7 @@ export function whatsappBusinessLeads(payload, config) {
         events.push(normalizedEvent(config, { externalEventId: providerEventId(message.id),
           externalContactId: providerText(message.from_user_id || contact?.user_id || message.from, 150),
           phoneNumber, customerName: providerText(contact?.profile?.name, 150), eventTimestamp: eventTime,
-          eventType: "incoming_message", message: text, contactMade: true,
+          eventType: "incoming_message", message: text, contactMade: true, account: metaAccount(value.metadata), content: metaContent(message),
           whatsappMessageId: message.id, replyToMessageId: providerText(message.context?.id, 2048) }));
       }
     }

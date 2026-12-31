@@ -15,6 +15,7 @@ import { isLeadWebhookRequest } from "./integrations/config.js";
 import {
   isMembershipRequest,
   isLeadManagementRequest,
+  isLeadConversationRequest,
   safeRequestLogPath,
   trustedBrowserOrigin,
 } from "./utils/requestLogging.js";
@@ -206,14 +207,26 @@ const permissionsLimiter = rateLimit({
   },
 });
 
+// An open inbox reads each message as it arrives. Its routes also limit each
+// signed-in user, so colleagues behind one office IP do not block each other.
+const conversationLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 6000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => ipKeyGenerator(req.ip),
+  message: { success: false, message: "Too many requests, please try again shortly." },
+});
+
 // Apply upload limiter ONLY to the image upload route
 app.use("/api/v1/handover/image", uploadLimiter);
 app.use("/api/v1/auth/permissions/me", permissionsLimiter);
+app.use("/api/v1/leads/manage/conversations", conversationLimiter);
 
 // Apply general limiter to everything else
 app.use((req, res, next) => {
   if (
-    isLeadWebhookRequest(req) || req.path.startsWith("/api/v1/handover/image") ||
+    isLeadWebhookRequest(req) || isLeadConversationRequest(req) || req.path.startsWith("/api/v1/handover/image") ||
     req.path === "/api/v1/auth/permissions/me"
   ) {
     return next(); // handled by dedicated limiter above

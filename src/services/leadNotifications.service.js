@@ -2,7 +2,7 @@ import VercelLead from "../models/vercelLead.model.js";
 import LeadEvent from "../models/leadIntegrationEvent.model.js";
 import LeadRead from "../models/leadRead.model.js";
 import { CLOSED_LEAD_STATUSES } from "../../shared/leadManagement.mjs";
-import { indiaLeadDay } from "./leadManagement.service.js";
+import { indiaLeadDay, listHint, readWithHint } from "./leadManagement.service.js";
 
 // Notifications are read from the saved leads, provider events and follow-up
 // dates themselves; only what each user has read is stored.
@@ -36,7 +36,7 @@ const followUpNotification = lead => ({ id: `followup:${lead._id}:${lead.nextFol
 export const eventIsNews = event => event.kind === "event" && event.status === "processed" && Boolean(event.lead) && recent(event.eventTimestamp, event.createdAt);
 
 const readId = (userId, leadId) => `${userId}:${leadId}`;
-async function readFloor(user, now = Date.now()) {
+export async function readFloor(user, now = Date.now()) {
   const _id = String(user._id);
   let state = await LeadRead.findById(_id).lean();
   if (!state) {
@@ -54,26 +54,30 @@ const markUnread = (user, floor, leadField, timeField) => [
   { $set: { __unread: { $gt: [timeField, { $max: [floor, { $first: "$__read.at" }] }] } } },
 ];
 const unread = { $match: { __unread: true } };
+// Read state is looked up for the shown rows only, unless it decides which are shown.
+const page = (user, floor, timeField, onlyUnread, limit) => onlyUnread ? [...markUnread(user, floor, "$_id", timeField), unread, { $limit: limit }]
+  : [{ $limit: limit }, ...markUnread(user, floor, "$_id", timeField)];
 
 function source(user, scope, floor, now) {
-  const read = (model, pipeline) => model.aggregate(pipeline).option({ maxTimeMS: 10000 });
+  const read = (model, pipeline, options) => model.aggregate(pipeline).option({ maxTimeMS: 10000, ...options });
   const events = (match, since, onlyUnread, limit) => read(LeadEvent, [
     { $match: { businessName: user.businessName, status: "processed", createdAt: { $gt: since }, kind: "event", ...match } },
     { $sort: { createdAt: -1 } }, { $match: recentExpr("$eventTimestamp") },
-    ...markUnread(user, floor, "$lead", "$createdAt"), ...(onlyUnread ? [unread] : []),
+    ...(onlyUnread ? [...markUnread(user, floor, "$lead", "$createdAt"), unread] : []),
     { $lookup: { from: VercelLead.collection.name, localField: "lead", foreignField: "_id", as: "__lead", pipeline: [{ $match: scope }, { $project: LEAD_FIELDS }] } },
     { $match: { "__lead.0": { $exists: true } } }, { $limit: limit },
+    ...(onlyUnread ? [] : markUnread(user, floor, "$lead", "$createdAt")),
   ]);
-  const leads = (since, onlyUnread, limit) => read(VercelLead, [
+  const leads = (since, onlyUnread, limit) => readWithHint(listHint(), options => read(VercelLead, [
     { $match: { $and: [scope, withoutProviderEvent, { $or: [{ externalLeadId: { $type: "string" } }, { createdBy: { $ne: user._id } }] }],
       createdAt: { $gt: since }, leadDate: { $gt: new Date(since - RECENT_MS) } } },
     { $sort: { createdAt: -1, _id: -1 } }, { $match: recentExpr("$leadDate") }, { $project: { ...LEAD_FIELDS, createdAt: 1 } },
-    ...markUnread(user, floor, "$_id", "$createdAt"), ...(onlyUnread ? [unread] : []), { $limit: limit },
-  ]);
+    ...page(user, floor, "$createdAt", onlyUnread, limit),
+  ], options));
   const followUps = (since, onlyUnread, limit) => read(VercelLead, [
     { $match: { $and: [scope], status: { $nin: CLOSED_LEAD_STATUSES }, nextFollowupDate: { $gt: since, $lte: new Date(now) } } },
     { $sort: { nextFollowupDate: -1 } }, { $project: { ...LEAD_FIELDS, nextFollowupDate: 1 } },
-    ...markUnread(user, floor, "$_id", "$nextFollowupDate"), ...(onlyUnread ? [unread] : []), { $limit: limit },
+    ...page(user, floor, "$nextFollowupDate", onlyUnread, limit),
   ]);
   return { events, leads, followUps };
 }
@@ -102,9 +106,9 @@ export async function listNotifications(user, scope, limit) {
 }
 
 // NEW and unread-message markers for one page of the lead list. rows carry __own.
-export async function leadMarkers(user, rows) {
+export async function leadMarkers(user, rows, floor) {
   if (!rows.length) return new Map();
-  const floor = await readFloor(user), ids = rows.map(row => row._id);
+  const ids = rows.map(row => row._id);
   const [reads, messages] = await Promise.all([
     LeadRead.find({ _id: { $in: ids.map(id => readId(user._id, id)) } }).lean(),
     LeadEvent.find({ lead: { $in: ids }, businessName: user.businessName, kind: "event", status: "processed", ...MESSAGES, createdAt: { $gt: floor } })
@@ -116,8 +120,8 @@ export async function leadMarkers(user, rows) {
   return new Map(rows.map(row => [String(row._id), { isNew: !row.__own && recent(row.leadDate, row.createdAt) && row.createdAt > since(row._id), unreadMessages: counts.get(String(row._id)) || 0 }]));
 }
 
-export async function markLeadRead(user, leadId) {
-  await readFloor(user);
+export async function markLeadRead(user, leadId, floor = null) {
+  if (!floor) await readFloor(user);
   await LeadRead.updateOne({ _id: readId(user._id, leadId) }, { $max: { at: new Date() } }, { upsert: true });
 }
 export async function markAllRead(user) {

@@ -29,6 +29,8 @@ const users = new Map(); // userId -> { bytes, gen, at }
 const policies = new Map(); // businessName + role -> { value, gen, at }
 const pendingUsers = new Map();
 const pendingPolicies = new Map();
+const people = new Map(); // businessName -> { value: [{ _id, fullName }], gen, at }
+const pendingPeople = new Map();
 let generation = 0;
 export const authCacheGeneration = () => generation;
 
@@ -38,6 +40,8 @@ export function invalidateAuthCache() {
   policies.clear();
   pendingUsers.clear();
   pendingPolicies.clear();
+  people.clear();
+  pendingPeople.clear();
 }
 
 // Registered on first use, not at import: changeFeed.js -> socketAuth.js ->
@@ -136,6 +140,19 @@ export async function findRolePolicy(businessName, role, load) {
     return stored;
   });
   return stored === null ? null : structuredClone(stored);
+}
+
+// Everyone in a business. Lead ownership is stored per account, so every lead
+// read starts with this list. Same rules as above; callers must not change it.
+export async function findBusinessPeople(businessName, load) {
+  if (!enabled()) return load();
+  const hit = getFresh(people, businessName);
+  if (hit) return hit.value;
+  return singleFlight(pendingPeople, businessName, async () => {
+    const gen = generation, value = await load();
+    put(people, businessName, { value }, gen);
+    return value;
+  });
 }
 
 export function authCacheStats() {

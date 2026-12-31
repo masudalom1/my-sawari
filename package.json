@@ -10,6 +10,8 @@
     "lead:indexes:apply": "node scripts/migrate-lead-indexes.mjs --apply",
     "lead:events:plan": "node scripts/migrate-lead-event-indexes.mjs",
     "lead:events:apply": "node scripts/migrate-lead-event-indexes.mjs --apply",
+    "lead:conversations:plan": "node scripts/migrate-lead-conversations.mjs",
+    "lead:conversations:apply": "node scripts/migrate-lead-conversations.mjs --apply",
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
     "verify:rental-transactions": "node scripts/verify-rental-transactions.mjs",

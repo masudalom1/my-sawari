@@ -5,6 +5,12 @@
 //   LEAD_CONTACTED      { companyId, lead }  an existing lead's customer called or wrote again
 //   LEAD_NOTIFICATION   { companyId, notification }  a call, message or lead for the bell
 //   LEAD_NOTIFICATIONS_READ  { companyId, lead, unread }  to the same user's other pages
+//   LEAD_CONVERSATION   { companyId, conversation }  an inbox row changed (message, status, owner, ...)
+//   LEAD_MESSAGE        { companyId, message }  a WhatsApp message was added or its status changed
+//   LEAD_CONVERSATION_REMOVED  { companyId, conversation }  a lead change took it out of this user's reach
+//   LEAD_CONVERSATION_READ     { companyId, conversation, unread }  to the same user's other pages
+//   LEAD_CONVERSATIONS_CHANGED { companyId }  too many changes at once: re-fetch
+//   LEAD_ACTIVITY       { companyId, lead }  the lead's history has a new entry
 //   LEAD_SYNC_STARTED / _PROGRESS / _COMPLETED / _FAILED   { companyId, sync }
 //
 // New leads come from the MongoDB change stream: only committed inserts, from any
@@ -18,6 +24,9 @@
 import User from "../models/user.model.js";
 import VercelLead from "../models/vercelLead.model.js";
 import { LEAD_LIST_FIELDS, canSeeLead, leadAccess, serializeLead } from "../services/leadManagement.service.js";
+import { LEAD_FIELDS, conversationRows, messageRows, unreadFor } from "../services/leadConversation.service.js";
+import Conversation from "../models/leadConversation.model.js";
+import LeadMessage from "../models/leadMessage.model.js";
 import { eventIsNews, eventNotification, hasProviderEvent, isNewLead, leadNotification } from "../services/leadNotifications.service.js";
 
 const FLUSH_MS = 100;
@@ -27,10 +36,13 @@ const MAX_LEADS_PER_FLUSH = 50;
 let io = null, refetch = () => {}, timer = null, version = 0;
 const pending = new Map(); // owning user ID -> leads waiting to be sent
 const activities = new Map(); // business name -> provider events waiting to be sent
+const threads = new Map(); // business name -> conversations, messages and histories that changed
+const changedLeads = new Map(); // lead ID -> owning user ID
+let threadTimer = null;
 const readers = new Map(); // user ID -> verified lead access
 
 export function startLeadEvents(server, onRefetch) { io = server; refetch = onRefetch; }
-export function stopLeadEvents() { clearTimeout(timer); timer = null; io = null; pending.clear(); activities.clear(); clearLeadAudience(); }
+export function stopLeadEvents() { clearTimeout(timer); timer = null; io = null; pending.clear(); activities.clear(); clearTimeout(threadTimer); threadTimer = null; threads.clear(); changedLeads.clear(); clearLeadAudience(); }
 export function clearLeadAudience() { version += 1; readers.clear(); }
 
 async function readerAccess(ids) {
@@ -136,6 +148,67 @@ export function announceActivity(event) {
 export function announceRead(userId, lead, unread) {
   for (const socket of io?.sockets.sockets.values() || []) {
     if (socket.data.companyId && socket.data.userId === String(userId)) socket.emit("LEAD_NOTIFICATIONS_READ", { companyId: socket.data.companyId, lead, unread });
+  }
+}
+
+// ---------- WhatsApp conversations ----------
+const MAX_THREADS_PER_FLUSH = 50;
+function threadChanges(businessName) {
+  if (!threads.has(businessName)) threads.set(businessName, { conversations: new Set(), messages: new Set(), leads: new Set(), histories: new Set() });
+  threadTimer ||= setTimeout(flushThreads, FLUSH_MS);
+  return threads.get(businessName);
+}
+export function announceThread(businessName, conversation, message = null) {
+  if (!io) return;
+  const changes = threadChanges(businessName);
+  changes.conversations.add(conversation);
+  if (message) changes.messages.add(message);
+}
+export function announceTimeline({ businessName, lead }) { if (io && lead) threadChanges(businessName).histories.add(String(lead)); }
+// An edited, reassigned or deleted lead changes its inbox rows and who may see them.
+export function announceLeadChange(ownerId, lead) {
+  if (!io || !lead) return;
+  changedLeads.set(String(lead), String(ownerId));
+  threadTimer ||= setTimeout(flushThreads, FLUSH_MS);
+}
+export function announceConversationRead(userId, conversation, unread) {
+  for (const socket of io?.sockets.sockets.values() || []) {
+    if (socket.data.companyId && socket.data.userId === String(userId)) socket.emit("LEAD_CONVERSATION_READ", { companyId: socket.data.companyId, conversation, unread });
+  }
+}
+// Rows are read when sent, so every event holds the latest saved state.
+async function flushThreads() {
+  threadTimer = null;
+  const edited = [...changedLeads]; changedLeads.clear();
+  try { if (io?.sockets.sockets.size) for (const [lead, owner] of edited) { const business = await businessOf(owner); if (business) threadChanges(business).leads.add(lead); } }
+  catch (error) { console.error("[realtime] lead change failed:", error?.name || "Error"); }
+  clearTimeout(threadTimer); threadTimer = null;
+  const batches = [...threads]; threads.clear();
+  if (!io?.sockets.sockets.size) return;
+  for (const [businessName, changes] of batches) {
+    try {
+      const readers = await leadReaders(businessName);
+      if (!readers.length) continue;
+      const rows = await Conversation.find({ businessName, $or: [{ _id: { $in: [...changes.conversations] } }, { lead: { $in: [...changes.leads] } }] }).limit(MAX_THREADS_PER_FLUSH + 1).lean();
+      if (rows.length > MAX_THREADS_PER_FLUSH) { for (const { socket } of readers) socket.emit("LEAD_CONVERSATIONS_CHANGED", { companyId: socket.data.companyId }); continue; }
+      const users = [...new Set(readers.map(({ socket }) => socket.data.userId))];
+      const [found, messages, unread] = await Promise.all([
+        VercelLead.find({ _id: { $in: [...rows.map(row => row.lead).filter(Boolean), ...changes.histories] }, isDeleted: false }).select(LEAD_FIELDS).lean(),
+        LeadMessage.find({ _id: { $in: [...changes.messages] } }).sort({ sentAt: 1, _id: 1 }).lean(), unreadFor(users, rows)]);
+      const leads = new Map(found.map(lead => [String(lead._id), lead])), sees = (reader, id) => id ? leads.has(String(id)) && mayRead(reader, leads.get(String(id))) : reader.access.all;
+      const [inbox, bubbles] = [await conversationRows(rows.map(row => ({ ...row, lead: leads.get(String(row.lead)) })), () => 0), messages.length ? await messageRows(messages) : []];
+      for (const reader of readers) {
+        const { socket } = reader, companyId = socket.data.companyId, visible = new Set();
+        rows.forEach((row, index) => {
+          if (sees(reader, row.lead)) {
+            visible.add(String(row._id));
+            socket.emit("LEAD_CONVERSATION", { companyId, conversation: { ...inbox[index], unread: unread.get(`${socket.data.userId}:${row._id}`) || 0 } });
+          } else if (changes.leads.has(String(row.lead))) socket.emit("LEAD_CONVERSATION_REMOVED", { companyId, conversation: String(row._id) });
+        });
+        for (const message of bubbles) if (visible.has(message.conversation)) socket.emit("LEAD_MESSAGE", { companyId, message });
+        for (const lead of changes.histories) if (sees(reader, lead)) socket.emit("LEAD_ACTIVITY", { companyId, lead });
+      }
+    } catch (error) { console.error("[realtime] conversation event failed:", error?.name || "Error"); }
   }
 }
 

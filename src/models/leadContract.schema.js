@@ -6,6 +6,16 @@ import { nullableLeadText, normalizeLeadChoice, normalizeLeadPhone, indiaLeadTim
 const textFields = ["customerName", "vehicleName", "conversationSummary", "strategyForClosing", "effortsToday", "whatsappMessage", "remarksFeedback", "feedbackBy", "campaignName", "externalContactId"];
 const choiceFields = ["source", "status", "priority", "residents", "whatsapp", "objections", "nextActionItem", "reasonNotClosedToday", "reasonForDealLoss"];
 
+// Mongoose runs validators together, but one transaction allows one operation at
+// a time. Checks that share a session therefore wait for each other.
+const checks = new WeakMap();
+function inTurn(session, check) {
+  if (!session) return check();
+  const result = (checks.get(session) || Promise.resolve()).then(check);
+  checks.set(session, result.catch(() => {}));
+  return result;
+}
+
 export function configureLeadContract(schema) {
   // Aliases give the Sheet/API contract its names without renaming fields used by bookings.
   for (const [alias, field] of Object.entries(LEAD_FIELD_ALIASES)) schema.alias(field, alias);
@@ -30,7 +40,19 @@ export function configureLeadContract(schema) {
       const query = this instanceof mongoose.Query;
       if (!query && !this.isNew && !this.isModified(field)) return true;
       const session = query ? this.getOptions().session : this.$session();
+      return inTurn(session, async () => {
       let company = this.company;
+      if (query && !this.getUpdate()?.$set?.company && !this.getUpdate()?.company) {
+        // The lead, its business and the executive in one read: this runs inside
+        // the transaction, where every extra read is another wait.
+        const person = (localField, filter) => ({ $lookup: { from: User.collection.name, localField, foreignField: "_id", as: localField, pipeline: [{ $match: filter }, { $project: { businessName: 1 } }] } });
+        const [found] = await this.model.aggregate([{ $match: this.model.find(this.getFilter()).cast(this.model) }, { $limit: 1 },
+          { $project: { current: `$${field}`, company: 1, next: { $literal: value } } }, person("company", {}),
+          person("next", { role: LEAD_SALES_ROLE, accountStatus: "ACTIVE", deletedAt: null })]).session(session || null);
+        if (!found) return false;
+        if (String(found.current || "") === String(value)) return true;
+        return Boolean(found.company[0] && found.next[0] && found.company[0].businessName === found.next[0].businessName);
+      }
       if (query) {
         const current = await this.model.findOne(this.getFilter()).select(`${field} company`).session(session || null).lean();
         if (current && String(current[field] || "") === String(value)) return true;
@@ -41,6 +63,7 @@ export function configureLeadContract(schema) {
       if (!employer) return false;
       return Boolean(await User.exists({ _id: value, businessName: employer.businessName, role: LEAD_SALES_ROLE,
         accountStatus: "ACTIVE", deletedAt: null }).session(session || null));
+      });
     }, message: `${field} must reference an active Sales Executive in the lead's business.`,
   });
   schema.pre("validate", function () {

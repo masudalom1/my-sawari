@@ -31,6 +31,7 @@ import {
 import { warmRevenueReportCache } from "./services/revenueReport.service.js";
 import { reportHrConstraintReadiness } from "./services/hrConstraints.service.js";
 import { startLeadSync } from "./integrations/lead-sync-scheduler.js";
+import { startConversationWorker } from "./services/leadConversation.service.js";
 import { startMonthlyOwnerRent } from "./services/vehicleOwnerRent.service.js";
 
 validateEnv();
@@ -77,6 +78,8 @@ startRealtime(server);
 const stopMonthlyOwnerRent = process.env.NODE_ENV !== "test" ? startMonthlyOwnerRent() : async () => {};
 // Fetches new provider leads on the server, whether or not a dashboard is open.
 const stopLeadSync = process.env.NODE_ENV !== "test" ? startLeadSync() : async () => {};
+// Stores received WhatsApp files and settles sends interrupted by a restart.
+const stopConversationWorker = process.env.NODE_ENV !== "test" ? startConversationWorker() : async () => {};
 
 if (process.env.NODE_ENV !== "test") {
   // Serialize background cache warmers after HTTP + Socket.IO are listening so
@@ -121,12 +124,13 @@ const shutdown = createGracefulShutdown({
   disconnectClients: () => {
     void stopMonthlyOwnerRent();
     void stopLeadSync();
+    void stopConversationWorker();
     clearWarmQueue();
     disconnectRealtimeSockets();
   },
   stopRealtime,
   closeCache: closeRedisReadCache,
-  closeDatabase: async () => { await stopMonthlyOwnerRent(); await stopLeadSync(); await mongoose.connection.close(false); },
+  closeDatabase: async () => { await stopMonthlyOwnerRent(); await stopLeadSync(); await stopConversationWorker(); await mongoose.connection.close(false); },
 });
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));

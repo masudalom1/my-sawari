@@ -1,6 +1,7 @@
 import ApiError from "../utils/ApiError.js";
 import { objectPayload, providerEventId, providerPhone, providerText, providerMessage, unixEventTime, ignoredEvent } from "./payload.js";
 import { normalizedEvent } from "./normalized-event.js";
+import { watiContent } from "./message-content.js";
 
 // docs.wati.io/reference/message-received and /message-received-bsuid.
 export function watiLeads(payload, config) {
@@ -22,7 +23,7 @@ export function watiLeads(payload, config) {
     externalContactId: providerText(body.bsuid || body.waId, 150), phoneNumber,
     customerName: providerText(body.senderName, 150), eventTimestamp: eventTime,
     eventType: "incoming_message", message: text, contactMade: true,
-    conversationId: providerText(body.conversationId, 150),
+    conversationId: providerText(body.conversationId, 150), account: config.number, content: watiContent(body),
     providerRecordId: providerText(body.id, 150),
     whatsappMessageId: providerText(body.whatsappMessageId, 2048),
     replyToMessageId: providerText(body.replyContextId, 2048) })], ignored: {} };

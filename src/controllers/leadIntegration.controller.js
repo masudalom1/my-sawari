@@ -4,7 +4,9 @@ import { leadAccess, positiveInteger, objectId, leadManagementScope } from "../s
 import { LEAD_PROVIDERS, leadIntegrationConfig, publicIntegrationConfig } from "../integrations/config.js";
 import { ingestProviderEvent, receiptIndexReady, leadEventIndexesReady, resolveProviderReview } from "../integrations/lead-ingestion.service.js";
 import { knowlarityLeads } from "../integrations/knowlarity.adapter.js";
-import { whatsappBusinessLeads, verifyMetaSignature } from "../integrations/whatsapp-business.adapter.js";
+import { metaReceipts, watiReceipts } from "../integrations/message-content.js";
+import { applyReceipts } from "../services/leadConversation.service.js";
+import { whatsappBusinessLeads, verifyMetaSignature, metaAccount } from "../integrations/whatsapp-business.adapter.js";
 import { watiLeads } from "../integrations/wati.adapter.js";
 import { equalSecret } from "../integrations/payload.js";
 import { leadSyncConfig, publicLeadSyncConfig, fetchLeadHistory, historyRange } from "../integrations/lead-sync.service.js";
@@ -219,6 +221,13 @@ async function processLeadWebhook(req, res) {
   }
   const { events, ignored } = adapters[config.provider](payload, config);
   const counts = { created: 0, attached: 0, needsReview: 0, replayed: 0, ignored: Object.values(ignored).reduce((sum, count) => sum + count, 0), ignoredReasons: { ...ignored } };
+  // Delivery receipts create no lead; they only update messages in conversations.
+  const receipts = config.provider === "wati" ? watiReceipts(payload, config) : config.provider === "whatsapp-business" ? metaReceipts(payload, config) : [];
+  if (receipts.length) {
+    req.user = await ingestionUser(config.userId);
+    const metadata = config.provider === "whatsapp-business" && payload.entry.flatMap(entry => entry.changes).find(change => change.value?.statuses)?.value.metadata;
+    counts.receipts = await applyReceipts(receipts, { provider: config.provider, account: metadata ? metaAccount(metadata) : config.number, businessName: req.user.businessName });
+  }
   if (events.length) {
     req.user = await ingestionUser(config.userId);
     try {

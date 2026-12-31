@@ -30,6 +30,8 @@ import {
   updateBooking,
   updateLead,
 } from "../controllers/lead.controller.js";
+import leadConversationRoutes from "./leadConversation.routes.js";
+import { getLeadActivity } from "../controllers/leadConversation.controller.js";
 import { createLeadActivity, getLeadActivities } from "../controllers/leadActivity.controller.js";
 import { getUserInterestAnalytics } from "../controllers/userInterestAnalytics.controller.js";
 import {
@@ -54,6 +56,7 @@ const router = express.Router();
 // Static management routes must precede the existing /:id booking/mobile routes.
 const leadRead = [protect, requirePermission(PERMISSIONS.leads.view)];
 router.use("/manage", (req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+router.use("/manage/conversations", leadConversationRoutes);
 router.get("/manage/options", ...leadRead, getLeadManagementOptions);
 router.get("/manage/stats", ...leadRead, getManagedLeadStats);
 router.get("/manage/sales-executives", ...leadRead, getLeadSalesExecutives);
@@ -66,6 +69,7 @@ router.get("/manage", ...leadRead, getManagedLeads);
 router.post("/manage", ...leadRead, requirePermission(PERMISSIONS.leads.create), createManagedLead);
 router.post("/manage/ingest", ...leadRead, requirePermission(PERMISSIONS.leads.create), ingestManagedLead);
 router.get("/manage/:id", ...leadRead, getManagedLead);
+router.get("/manage/:id/activity", ...leadRead, getLeadActivity);
 router.put("/manage/:id", ...leadRead, requirePermission(PERMISSIONS.leads.edit), updateManagedLead);
 router.patch("/manage/:id", ...leadRead, requirePermission(PERMISSIONS.leads.edit), updateManagedLead);
 router.delete("/manage/:id", ...leadRead, requirePermission(PERMISSIONS.leads.delete), deleteManagedLead);

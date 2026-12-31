@@ -10,6 +10,10 @@ export function isLeadManagementRequest(req) {
   return /^\/api\/v1\/leads\/manage(?:\/|$)/i.test(requestPath(req));
 }
 
+export function isLeadConversationRequest(req) {
+  return /^\/api\/v1\/leads\/manage\/conversations(?:\/|$)/i.test(requestPath(req));
+}
+
 export function isExpenseRequest(req) {
   return /^\/api\/v1\/expenses(?:\/|$)/i.test(requestPath(req));
 }
@@ -33,7 +37,11 @@ export function safeRequestLogPath(req) {
   if (isLeadManagementRequest(req)) {
     const suffix = path.replace(/^\/api\/v1\/leads\/manage\/?/i, "").replace(/\/$/, "").toLowerCase();
     if (!suffix || ["stats", "options", "sales-executives", "ingest"].includes(suffix)) return `/api/v1/leads/manage${suffix ? "/" + suffix : ""}`;
-    const action = /^[^/]+\/(followups|contacted)$/.exec(suffix)?.[1];
+    if (isLeadConversationRequest(req)) {
+      const action = /\/(messages|files|templates|read|archive|file|retry)$/.exec(suffix)?.[1];
+      return `/api/v1/leads/manage/conversations${suffix === "conversations" ? "" : suffix === "conversations/providers" ? "/providers" : `/:id${action ? "/" + action : ""}`}`;
+    }
+    const action = /^[^/]+\/(followups|contacted|activity)$/.exec(suffix)?.[1];
     return `/api/v1/leads/manage/:id${action ? "/" + action : ""}`;
   }
   if (/^\/api\/v1\/leads\/check(?:\/|$)/i.test(path)) return "/api/v1/leads/check/:phone";

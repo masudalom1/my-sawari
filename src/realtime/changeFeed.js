@@ -30,7 +30,8 @@ import mongoose from "mongoose";
 import { Server } from "socket.io";
 import { getRedisReadCache } from "./redisReadCache.js";
 import { LEAD_EVENT_COLLECTION } from "../integrations/event-indexes.js";
-import { announceActivity, announceLead, clearLeadAudience, notifyLeadReaders, startLeadEvents, stopLeadEvents } from "./leadEvents.js";
+import { ACTIVITY_COLLECTION, CONVERSATION_COLLECTION, MESSAGE_COLLECTION } from "../integrations/conversation-indexes.js";
+import { announceActivity, announceLead, announceLeadChange, announceThread, announceTimeline, clearLeadAudience, notifyLeadReaders, startLeadEvents, stopLeadEvents } from "./leadEvents.js";
 import {
   DASHBOARD_ROOM,
   applyRooms,
@@ -433,6 +434,8 @@ export function trackWriteRequests(req, res, next) {
     /^\/api\/v1\/handover\/rentals\/[^/]+\/quote\/?$/i.test(requestPath)
   )
     return next();
+  // Conversations send their own events and change no lead.
+  if (/^\/api\/v1\/leads\/manage\/conversations(?:\/|$)/i.test(requestPath)) return next();
   // Read markers are personal; no lead changes.
   if (req.method === "POST" && /^\/api\/v1\/leads\/manage\/notifications\/read\/?$/i.test(requestPath)) return next();
   const startedAt = Date.now();
@@ -563,6 +566,8 @@ async function runChangeStream() {
     { $match: { $or: [
       { "ns.coll": { $in: Object.keys(TOPIC_BY_COLLECTION) } },
       { "ns.coll": LEAD_EVENT_COLLECTION, operationType: "insert", "fullDocument.kind": "event" },
+      { "ns.coll": { $in: [CONVERSATION_COLLECTION, MESSAGE_COLLECTION] }, operationType: { $in: ["insert", "update", "replace"] } },
+      { "ns.coll": ACTIVITY_COLLECTION, operationType: "insert" },
     ] } },
     // Project only tenant-routing references and changed field names. Record
     // contents and customer/payment data are never sent to browsers, except
@@ -592,6 +597,8 @@ async function runChangeStream() {
           ],
         },
         activity: { $cond: [{ $eq: ["$ns.coll", LEAD_EVENT_COLLECTION] }, "$fullDocument", "$$REMOVE"] },
+        "fullDocument.conversation": 1,
+        "fullDocument.lead": 1,
         "fullDocument.company": 1,
         "fullDocument.createdBy": 1,
         "fullDocument.updatedBy": 1,
@@ -667,6 +674,15 @@ async function publishChange(change) {
     if (change.activity) announceActivity(change.activity);
     return;
   }
+  // WhatsApp conversations: rows are read, checked and sent by leadEvents.js.
+  const { businessName, conversation, lead: about } = change?.fullDocument || {};
+  if ([CONVERSATION_COLLECTION, MESSAGE_COLLECTION, ACTIVITY_COLLECTION].includes(change?.ns?.coll)) {
+    if (!businessName) return;
+    if (change.ns.coll === ACTIVITY_COLLECTION) announceTimeline({ businessName, lead: about });
+    else if (change.ns.coll === MESSAGE_COLLECTION) announceThread(businessName, String(conversation), String(change.documentKey._id));
+    else announceThread(businessName, String(change.documentKey._id));
+    return;
+  }
   if (HR_COLLECTIONS.has(change?.ns?.coll)) {
     markChanged(HR_TOPICS);
     return;
@@ -722,7 +738,10 @@ async function publishChange(change) {
       // Lead readers can be in other rooms than the lead's owner.
       invalidate(scopedTopics, detail);
       if (change.lead) announceLead(change.lead);
-      else void notifyLeadReaders(rawCompanyId);
+      else {
+        void notifyLeadReaders(rawCompanyId);
+        announceLeadChange(rawCompanyId, docId);
+      }
     } else markChanged(scopedTopics, companyId, detail);
     if (change.ns?.coll === "rolepermissions")
       announceAccess(change.fullDocument?.businessName, change.fullDocument?.role);

@@ -5,6 +5,8 @@ import mongoose from "mongoose";
 const schema = new mongoose.Schema({
   _id: String,
   at: { type: Date, required: true },
+  // Conversations only ("<user>:<conversation>"): put back to unread by hand.
+  markedUnread: Boolean,
 }, { collection: "vercelLeadReads", versionKey: false });
 
 export default mongoose.model("LeadRead", schema);

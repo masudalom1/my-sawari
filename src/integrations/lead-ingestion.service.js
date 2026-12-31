@@ -11,6 +11,10 @@ import { CLOSED_LEAD_STATUSES } from "../../shared/leadManagement.mjs";
 import { phoneForms, customerRecord, customerRecords, contactDates, customerHistory, lockCustomers, incomingContactAt } from "../services/leadContacts.service.js";
 import { boundedText, leadManagementScope, validateLeadInput, leadAccess, canSeeLead } from "../services/leadManagement.service.js";
 
+import { conversationStoreReady } from "./conversation-store.js";
+import { recordIncomingMessage, announceIncoming, linkReviewedMessage } from "../services/leadConversation.service.js";
+import { recordActivity, providerName } from "../services/leadActivity.service.js";
+
 const receipt = lead => ({ _id: lead._id, id: String(lead._id), leadId: lead.leadId, __v: lead.__v, version: lead.__v ?? 0 });
 const receiptIndexes = VercelLead.schema.indexes().filter(([, options]) => options.name === "unique_external_lead")
   .map(([key, options]) => ({ key, ...options }));
@@ -51,6 +55,7 @@ export async function ingestLead(input, user, { acknowledgeArchived = false } = 
       missedCalls: input.missedCall === true ? 1 : 0,
       ...(input.missedCall === true && !CLOSED_LEAD_STATUSES.includes(fields.status) ? { needsCallAgain: true } : {}),
       notes: [{ type: "system", message: `Lead received through ${fields.source}.`, missedCall: input.missedCall === true, addedBy: user._id }] }], { session });
+      await recordActivity([{ businessName: user.businessName, lead: created._id, category: "lead", type: "lead.created", actor: user._id, actorName: providerName(fields.source), source: fields.source, at: new Date() }], { session });
       return created;
     }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" } });
     return { replayed: false, data: receipt(lead) };
@@ -118,6 +123,14 @@ async function matchMessage(event, user, scope, session, leads) {
   return rest.length ? rest : open;
 }
 
+// The audit entries of one provider contact, saved in its own transaction.
+const contactActivities = (event, lead, created, user, conversation = null) => {
+  const common = { businessName: user.businessName, lead: lead._id, conversation, actorName: providerName(event.provider), source: event.provider, at: new Date(Math.min(Date.parse(event.eventTimestamp), Date.now())) };
+  return [...(created ? [{ ...common, category: "lead", type: "lead.created" }] : []), event.eventType === "incoming_message"
+    ? { ...common, category: "message", type: "message.received", detail: event.message?.slice(0, 160) || null }
+    : { ...common, category: "message", type: event.isMissedCall ? "call.missed" : "call.received" }];
+};
+
 async function appendEventToLead(lead, event, user, session, dates) {
   const when = new Date(event.lastActivityAt || event.eventTimestamp);
   const set = { ...dates, updatedBy: user._id, lastActivityAt: new Date(Math.max(lead.lastActivityAt?.getTime() || 0, when.getTime())) };
@@ -161,10 +174,16 @@ export async function ingestProviderEvent(event, user, { bulk = false, savedAt =
   const prior = verifiedScope ? null : await LeadEvent.findOne(key).readConcern("majority").lean();
   if (prior) return eventReceipt(prior);
   const canonicalMessageKey = messageKey(event.whatsappMessageId);
+  // Messages also join their conversation. Until that storage is deployed, leads
+  // are ingested exactly as before; the migration then adds the missed text.
+  const keepsThreads = event.eventType === "incoming_message" && await conversationStoreReady();
+  let thread = null;
   // Retry unique-key races after the competing transaction has committed.
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
-      return await mongoose.connection.transaction(async session => {
+      const result = await mongoose.connection.transaction(async session => {
+        thread = null;
+        const saveThread = async lead => { if (keepsThreads) thread = await recordIncomingMessage({ event, phoneNumber: fields.mobileNumber, lead, user, session }); };
         await lockCustomers([fields.mobileNumber], user.businessName, session);
         const replay = await LeadEvent.findOne(key).session(session).lean();
         if (replay) return eventReceipt(replay);
@@ -217,6 +236,7 @@ export async function ingestProviderEvent(event, user, { bulk = false, savedAt =
         if (candidates.length > 1) {
           await LeadEvent.create([{ ...data, status: "needs_review", reviewReason: "multiple_active_enquiries",
             candidateLeads: candidates.slice(0, 20).map(lead => lead._id) }], { session });
+          await saveThread(null);
           // The customer did contact us: their latest enquiry moves up while a
           // manager decides. Nothing else changes, so open edits stay valid.
           const ids = new Set(candidates.map(lead => String(lead._id)));
@@ -235,8 +255,12 @@ export async function ingestProviderEvent(event, user, { bulk = false, savedAt =
         // Imported history must not move a manual lead's last-contacted date.
         } else await appendEventToLead(lead, bulk ? { ...event, contactMade: false } : event, user, session, dates);
         await LeadEvent.create([{ ...data, status: "processed", lead: lead._id }], { session });
+        await saveThread(lead._id);
+        await recordActivity(contactActivities(event, lead, created, user, thread?.conversation), { session });
         return { replayed: false, created, attached: !created, leadId: lead._id };
       }, { readConcern: { level: "snapshot" }, writeConcern: { w: "majority" }, maxCommitTimeMS: 10000 });
+      if (thread) announceIncoming(user.businessName, thread);
+      return result;
     } catch (error) {
       if (error.code !== 11000 || attempt === 3) throw error;
     }
@@ -300,6 +324,8 @@ export async function resolveProviderReview(eventId, targetLeadId, user) {
         createdBy: user._id, updatedBy: user._id, lastActivityAt: event.eventTimestamp, lastIncomingContactAt: incomingContactAt(event.eventTimestamp),
         missedCalls: event.isMissedCall === true ? 1 : 0, ...(event.isMissedCall === true ? { needsCallAgain: true } : {}) }], { session });
     }
+    const conversation = event.eventType === "incoming_message" ? await linkReviewedMessage(event, lead._id, session) : null;
+    await recordActivity(contactActivities({ ...event, eventTimestamp: event.eventTimestamp.toISOString() }, lead, !targetLeadId, user, conversation), { session });
     await LeadEvent.updateOne(filter, { $set: { status: "processed", lead: lead._id, resolvedBy: user._id, resolvedAt: new Date() } }, { session });
     const related = event.relatedEvents || [];
     if (related.length) await LeadEvent.updateMany({ businessName: user.businessName, _id: { $in: related } },
