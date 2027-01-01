@@ -215,7 +215,7 @@ export async function unreadFor(userIds, conversations, floor = null) {
   if (!ids.length || !userIds.length) return counts;
   const floors = new Map(await Promise.all(userIds.map(async id => [id, floor || await readFloor({ _id: id })])));
   const [reads, messages] = await Promise.all([LeadRead.find({ _id: { $in: userIds.flatMap(user => ids.map(id => readId(user, id))) } }).lean(),
-    Message.find({ conversation: { $in: ids }, direction: "incoming", historical: { $ne: true }, createdAt: { $gt: new Date(Math.min(...floors.values())) } }).select("conversation createdAt").sort({ createdAt: -1 }).limit(5000).lean()]);
+    Message.find({ conversation: { $in: ids }, direction: "incoming", type: { $ne: "system" }, historical: { $ne: true }, createdAt: { $gt: new Date(Math.min(...floors.values())) } }).select("conversation createdAt").sort({ createdAt: -1 }).limit(5000).lean()]);
   const read = new Map(reads.map(row => [row._id, row]));
   for (const user of userIds) for (const id of ids) {
     const state = read.get(readId(user, id)), since = Math.max(floors.get(user), state?.at || 0);

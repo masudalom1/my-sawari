@@ -6,6 +6,7 @@ const count = () => ({ type: Number, default: 0 });
 const schema = new mongoose.Schema({
   _id: String,
   runId: { type: String, required: true },
+  leaseToken: String,
   provider: { type: String, required: true },
   source: String,
   kind: String,
@@ -16,7 +17,7 @@ const schema = new mongoose.Schema({
   conversation: { type: mongoose.Schema.Types.ObjectId, ref: "LeadConversation", default: null },
   from: String,
   to: String,
-  state: { type: String, enum: ["running", "completed", "stopped", "failed"], required: true },
+  state: { type: String, enum: ["running", "completed", "stopped", "failed", "queued", "stopping", "cancelled", "partially_completed"], required: true },
   phase: { type: String, enum: ["fetching", "saving"] },
   total: { type: Number, default: null },
   fetched: count(), processed: count(), imported: count(), alreadyProcessed: count(), ignored: count(), failed: count(),

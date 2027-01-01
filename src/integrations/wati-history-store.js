@@ -12,6 +12,7 @@ import { recordActivity } from "../services/leadActivity.service.js";
 import { announceThread } from "../realtime/leadEvents.js";
 import { historyDate, historyMessage, historyRecordIssue, historyFailure } from "./wati-history.client.js";
 import { CLOSED_LEAD_STATUSES } from "../../shared/leadManagement.mjs";
+import { historyLeaseFilter } from "./wati-history-job.js";
 
 const forms = phone => [phone, phone.slice(1), ...(/^\+91\d{10}$/.test(phone) ? [phone.slice(3), `0${phone.slice(3)}`] : [])];
 const scopeChannel = (row, config) => row && typeof row.channel_type === "string" && row.channel_type.toLowerCase() === "whatsapp" && row.channel_id === config.channelId && typeof row.id === "string" && row.id.length <= 150 && row.id;
@@ -47,7 +48,7 @@ export async function saveHistoryConversationIssue(target, row, progress) {
   try {
     await session.withTransaction(async () => {
       await retainHistoryIssue(target, row, row, reason, progress.checkpoint.listPage, session);
-      const saved = await Job.updateOne({ _id: progress.id, runId: progress.runId, state: "running" }, { $set: { checkpoint: progress.checkpoint, heartbeatAt: new Date() }, $inc: { [`breakdown.${reason === "unresolved_contact" ? "unresolvedConversations" : "unrelatedChannels"}`]: 1 } }, { session });
+      const saved = await Job.updateOne(historyLeaseFilter(progress), { $set: { checkpoint: progress.checkpoint, heartbeatAt: new Date() }, $inc: { [`breakdown.${reason === "unresolved_contact" ? "unresolvedConversations" : "unrelatedChannels"}`]: 1 } }, { session });
       if (saved.matchedCount !== 1) throw new Error("history_job_lease_lost");
     }, { writeConcern: { w: "majority" }, timeoutMS: 60000 });
   } finally { await session.endSession(); }
@@ -65,7 +66,7 @@ export async function saveHistoryPage(target, resolved, items, complete, progres
         result = { imported: 0, updated: 0, skipped: 0, breakdown: emptyHistoryBreakdown(), conversation: null };
         const checkpoint = async () => {
           if (!progress) return;
-          const saved = await Job.updateOne({ _id: progress.id, runId: progress.runId, state: "running" }, {
+          const saved = await Job.updateOne(historyLeaseFilter(progress), {
             $set: { checkpoint: progress.checkpoint, heartbeatAt: new Date() },
             $inc: { fetched: items.length, processed: items.length, imported: result.imported, updated: result.updated, skipped: result.skipped, ...Object.fromEntries(Object.entries(result.breakdown).map(([key, value]) => [`breakdown.${key}`, value])) },
           }, { session });
@@ -115,7 +116,14 @@ export async function saveHistoryPage(target, resolved, items, complete, progres
               actorName: "WATI", source: "wati-history", ref: `history:${message._id}`, at: fields.sentAt, detail: (fields.text || fields.template?.name || fields.type).slice(0, 2000) }], { session });
           }
           if (fields.direction === "incoming" && (!conversation.lastIncomingAt || fields.sentAt > conversation.lastIncomingAt)) conversation.lastIncomingAt = fields.sentAt;
-          if (!conversation.lastMessage?.id || String(conversation.lastMessage.id) === String(message._id) || message.sentAt >= conversation.lastMessageAt) { conversation.lastMessageAt = message.sentAt; conversation.lastMessage = summary(message); }
+          if (message.type !== "system" && (!conversation.lastMessage?.id || String(conversation.lastMessage.id) === String(message._id) || message.sentAt >= conversation.lastMessageAt)) { conversation.lastMessageAt = message.sentAt; conversation.lastMessage = summary(message); }
+        }
+        // Repair an older system-event preview using already stored messages;
+        // the system records remain available in the expandable timeline.
+        if (conversation.lastMessage?.type === "system") {
+          const latest = await Message.findOne({ conversation: conversation._id, type: { $ne: "system" }, direction: { $in: ["incoming", "outgoing"] } }).sort({ sentAt: -1, _id: -1 }).session(session).lean();
+          conversation.lastMessage = latest ? summary(latest) : undefined;
+          if (latest) conversation.lastMessageAt = latest.sentAt;
         }
         conversation.watiHistory = { workspace: channel.workspace, channelId: config.channelId, conversationId: row.id, contactId: row.contact_id || conversation.watiHistory?.contactId,
           lastSyncedAt: new Date(), providerUpdatedAt: historyDate(row.last_updated), complete };

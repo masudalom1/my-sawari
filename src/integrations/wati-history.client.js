@@ -62,7 +62,7 @@ export async function historyGet(config, path, params, http = axios, wait = paus
       if (!data || typeof data !== "object" || Array.isArray(data) || data.error || data.result === false) throw historyFailure("invalid_response");
       return data;
     } catch (error) {
-      if (error.historyCode) throw error;
+      if (error.historyCode || error.historyInterrupted) throw error;
       const status = error.response?.status, raw = error.response?.headers?.["retry-after"];
       const cooldown = raw ? (/^\d+(?:\.\d+)?$/.test(String(raw)) ? Number(raw) * 1000 : Math.max(0, Date.parse(raw) - Date.now())) : 0;
       if (attempt < 2 && (!status || status === 429 || status >= 500) && cooldown <= 10000) { await wait(Math.max([1000, 3000][attempt], cooldown || 0)); continue; }
@@ -99,7 +99,8 @@ export async function fetchHistoryConversations(config, page, http, wait) {
   if (!Array.isArray(data.conversation_list) || data.conversation_list.length > config.pageSize || data.page_number !== page || data.page_size !== config.pageSize) throw historyFailure("invalid_response");
   // WATI omits nullable channel_id on this account's Default WhatsApp rows.
   // Only the phone-verified Default selection accepts that documented case.
-  return { rows: data.conversation_list.map(row => config.defaultChannel && row && row.channel_id === undefined ? { ...row, channel_id: null } : row), more: data.conversation_list.length === config.pageSize };
+  const fingerprint = data.conversation_list.length ? createHash("sha256").update(JSON.stringify(data.conversation_list.map(row => row?.id).sort())).digest("hex") : null;
+  return { rows: data.conversation_list.map(row => config.defaultChannel && row && row.channel_id === undefined ? { ...row, channel_id: null } : row), more: data.conversation_list.length === config.pageSize, fingerprint };
 }
 export async function fetchHistoryMessages(config, conversation, page, http, wait) {
   const data = await historyGet(config, `conversations/${encodeURIComponent(conversation)}/messages`, { page_number: page, page_size: config.pageSize }, http, wait);

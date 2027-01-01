@@ -71,7 +71,7 @@ test("oversized-page jobs, durable invalid-record recovery, safe retries and rep
   failure=false;pages.length=0;
   await(await history.startConversationSync(user,{conversation:String(thread._id),resume:true},options)).promise;
   job=await Job.findById(job._id).lean();
-  assert.deepEqual(pages,[2,3,4]);assert.equal(job.state,"completed");assert.equal(job.imported,7);assert.equal(job.fetched,9);assert.equal(job.skipped,2);
+  assert.deepEqual(pages,[2,3,4]);assert.equal(job.state,"partially_completed");assert.equal(job.imported,7);assert.equal(job.fetched,9);assert.equal(job.skipped,2);
   assert.equal(job.breakdown.duplicates,1);assert.equal(job.breakdown.invalid,1);assert.equal(job.breakdown.unsupported,1);assert.equal(job.breakdown.systemEvents,1);
   const issue=await Event.findOne({status:"history_unresolved"}).lean();assert.equal(issue.historyIssue.reason,"invalid_identifier");assert.equal(issue.historyIssue.page,2);assert.equal(issue.historyIssue.record.id,null);
   assert.equal((await Conversation.findById(thread._id)).lastIncomingSavedAt,null);assert.ok((await Conversation.findById(thread._id)).archivedAt);
@@ -83,11 +83,11 @@ test("oversized-page jobs, durable invalid-record recovery, safe retries and rep
   job=await Job.findById(job._id).lean();assert.equal(job.state,"failed");assert.match(job.error,/repeated an earlier history page/);assert.equal(job.checkpoint.messagePage,2);
   await assert.rejects(history.startConversationSync(user,{conversation:String(thread._id)},options),{statusCode:409});
   assert.deepEqual((await Job.findById(job._id).lean()).checkpoint,job.checkpoint,"current sync cannot replace an interrupted global checkpoint");
-  repeated=false;pages.length=0;await(await history.startConversationSync(user,{resume:true},options)).promise;assert.equal(pages[0],2);assert.equal((await Job.findById(job._id)).state,"completed");
+  repeated=false;pages.length=0;await(await history.startConversationSync(user,{resume:true},options)).promise;assert.equal(pages[0],2);assert.equal((await Job.findById(job._id)).state,"partially_completed");
   assert.equal(await Message.countDocuments(),7);
   const unresolvedHttp={get:async(url,{params})=>url.endsWith('/channels')?http.get(url,{params}):({data:{conversation_list:[{...row,id:'c'.repeat(24),contact_id:'unmatched-contact'}],page_number:params.page_number,page_size:2}})};
   await(await history.startConversationSync(user,{}, {...options,http:unresolvedHttp})).promise;
-  job=await Job.findById(job._id).lean();assert.equal(job.state,'completed');assert.equal(job.breakdown.unresolvedConversations,1);assert.equal(job.fetched,0);
+  job=await Job.findById(job._id).lean();assert.equal(job.state,'partially_completed');assert.equal(job.breakdown.unresolvedConversations,1);assert.equal(job.fetched,0);
   assert.equal(await Event.countDocuments({'historyIssue.reason':'unresolved_contact'}),1,"unresolved conversation must be retained before advancing");
   await Job.updateOne({_id:job._id},{$unset:{conversation:1,breakdown:1},$set:{state:'failed',checkpoint:{listPage:1,index:0,messagePage:2,current:row,single:true},skipped:47}});
   const legacy=await history.conversationSyncStatus(user);assert.equal(legacy.job.conversation,String(thread._id));

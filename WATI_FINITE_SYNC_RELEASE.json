@@ -1,0 +1,222 @@
+{
+  "formatVersion": 1,
+  "preparedAt": "2027-01-01T12:07:30.604Z",
+  "featureComplete": false,
+  "status": "local-correction-tested-awaiting-owner-deployment-full-history-terminal-state-and-genuine-approved-contact-messages",
+  "backendOrigin": "https://my-sawari.onrender.com",
+  "frontendOrigin": "https://dashboard-my-sawari.vercel.app",
+  "backend": {
+    "baseCommit": "0bde9121548b82cf38e700efb39eb66f59c9e544",
+    "files": [
+      {
+        "path": "src/integrations/wati-conversation-sync.service.js",
+        "sha256Lf": "c003c24fbabd945bb3602a6a5371a495ae6426b866506c15c96d0e6c3e096118"
+      },
+      {
+        "path": "src/integrations/wati-history-store.js",
+        "sha256Lf": "aa94c015edc89f446afbcc1b35e05287666907b2e953c1428ddcfe39a7f5c855"
+      },
+      {
+        "path": "src/integrations/wati-history.client.js",
+        "sha256Lf": "83f8830947474de28d5cbb813ca5525d4d5be5fab174687466bb691c0c92853d"
+      },
+      {
+        "path": "src/models/leadSyncJob.model.js",
+        "sha256Lf": "2cf929d1cc5c87ecce45a56fffafaf473e254dd4b55fb97f4194f2a0ae2d9156"
+      },
+      {
+        "path": "src/services/leadConversation.service.js",
+        "sha256Lf": "a756e5bcafa836ee4ea983cabe44d1e7f371adc43263e7f6b6b2098e9aea6bba"
+      },
+      {
+        "path": "tests/wati-history-pages.test.mjs",
+        "sha256Lf": "ae48c00236ee805ab5251d36028be5d068d1aaa358973521a2384db247621b8d"
+      },
+      {
+        "path": "tests/wati-history.test.mjs",
+        "sha256Lf": "2a4c93b7c6e1b613237238506a19669df9090b4a8a742b3725f3ce40da6424c8"
+      },
+      {
+        "path": "WATI_HISTORY_FINITE_SYNC_FIX.md",
+        "sha256Lf": "dd475dc320b77e52414a316d5e01756c7e9b7724766c31f9badf640cfc0609ba"
+      },
+      {
+        "path": "src/integrations/wati-history-job.js",
+        "sha256Lf": "57dcb2c364f4a1c15d08667f615ae90f5f682e2b4835f7de9dc5b114c99205c4"
+      },
+      {
+        "path": "tests/wati-history-lifecycle-integration.test.mjs",
+        "sha256Lf": "4b3095d06be21c613df82fc2dab0d627cd08f0dcfa2ff6d50f4328e13ee736f0"
+      },
+      {
+        "path": "tests/wati-history-lifecycle.test.mjs",
+        "sha256Lf": "df0f625fa9b100bf37e4745a659ea854823e14eac248c25d60b567ee57b81620"
+      }
+    ],
+    "unchangedAnchors": [
+      {
+        "path": "src/models/lead.model.js",
+        "sha256Lf": "f6bfd046c55e3c445fd482d4ed0d1e373805d6bcca2676c6a4cab3f60f75f48d"
+      },
+      {
+        "path": "src/models/vercelLead.model.js",
+        "sha256Lf": "ca2b46a4e4af7597f43c7696d82c63cd41a1aa4ea386f5d879be18b37b62e92d"
+      },
+      {
+        "path": "src/services/wati.service.js",
+        "sha256Lf": "e4c06ae139e95fcc3b32cd86c801614e8887a632033556e8f5d83c1c3bd4e38a"
+      },
+      {
+        "path": "src/services/bookingNotification.service.js",
+        "sha256Lf": "4cc8de81b1ae0ce41bdc2543652cacdf863138b1c9cedaa927027ac875966098"
+      },
+      {
+        "path": "src/controllers/lead.controller.js",
+        "sha256Lf": "b9e5d43fce5c3518ed8ef107728f34801df7a9d3b83f302d392c51883448e88e"
+      },
+      {
+        "path": "src/controllers/handover.controller.js",
+        "sha256Lf": "1c9e303bdca0ca3d0268a66fa3403f97e069004bd4d55832d35ba8d8d6ded639"
+      },
+      {
+        "path": "package.json",
+        "sha256Lf": "674e42e15b8b8b3a2f68594ec509abb17913b76e0b09622f8792940a93a7e1d6"
+      },
+      {
+        "path": "package-lock.json",
+        "sha256Lf": "353c2986f10c76c40df6dd06282041d3e311ba0d69a0f77a55e298add7bca515"
+      },
+      {
+        "path": ".env.example",
+        "sha256Lf": "0603081a98b617b3f40ac665116001d93da658cad927ca0533c1a60428b3b784"
+      },
+      {
+        "path": "WATI_REALTIME_RELEASE.json",
+        "sha256Lf": "949765334a28f2f4d979e881709a93cbdad1aa905fbe645e7dfe1e24b9eb3984"
+      }
+    ]
+  },
+  "frontend": {
+    "baseCommit": "0655a83554ba2f32a949af208fc7db5834f41eec",
+    "files": [
+      {
+        "path": "app/lead-management/lead-conversation/_Thread.jsx",
+        "sha256Lf": "a450f20779514ab335dc1e380238a62bdc3ba8e9b4701d6cd648eeba481f3d4a"
+      },
+      {
+        "path": "app/lead-management/lead-conversation/_WatiHistoryTools.jsx",
+        "sha256Lf": "cb69c1cfaf188c70793949199d7fdff83e044e7936bc4c9529944be2446899ae"
+      },
+      {
+        "path": "app/lead-management/lead-conversation/conversation.css",
+        "sha256Lf": "d18ea993c1175555f83cdf998603d7c7b96079b9a2d1f9573ab88fcc4bb4b59a"
+      },
+      {
+        "path": "lib/leadConversations.mjs",
+        "sha256Lf": "d25e43fac44e13d2a36620d1c206541f9146d6e76a8abf7b71fc40e238747802"
+      },
+      {
+        "path": "lib/queries/leadConversations.mjs",
+        "sha256Lf": "25d72c29691ddb3bffea42d329ac93d1cd8d89c3ee2f3c57695a1f5408d7082c"
+      },
+      {
+        "path": "tests/lead-conversation.test.mjs",
+        "sha256Lf": "ccf7736305d551cd7f732bf639aed118dd5d5f310e7ae886266e6f9281967644"
+      }
+    ]
+  },
+  "verification": {
+    "syntaxFiles": 13,
+    "whitespace": "passed",
+    "changedFilesContainConfiguredSecrets": false,
+    "privateEnvironmentTracked": false,
+    "historyLifecycleUnit": {
+      "passed": 6,
+      "failed": 0
+    },
+    "bookingTemplateUnit": {
+      "passed": 19,
+      "failed": 0
+    },
+    "isolatedDatabaseHistoryAndBooking": {
+      "passed": 27,
+      "failed": 0,
+      "providerMocked": true,
+      "productionWrites": 0
+    },
+    "conversationComponents": {
+      "passed": 24,
+      "failed": 0
+    },
+    "realtimeClient": {
+      "passed": 7,
+      "failed": 0
+    },
+    "frontendProductionBuild": {
+      "exit": 0,
+      "staticPages": 42,
+      "changedRuntimeFiles": 5,
+      "sourceSnapshotMatches": true,
+      "privateEnvironmentCopied": false
+    },
+    "readOnlyBookingTemplate": {
+      "checkedAt": "2027-01-01T11:58:24.176Z",
+      "readOnly": true,
+      "outgoingMessagesSent": 0,
+      "bookingDataWritten": 0,
+      "verified": true,
+      "exactApprovedTemplate": true,
+      "approval": true,
+      "senderVerified": true,
+      "staticHeaderVerified": true
+    },
+    "genuineHistoryObservation": {
+      "fromUtc": "2027-01-01T12:01:38.247Z",
+      "toUtc": "2027-01-01T12:02:41.828Z",
+      "state": "running",
+      "page": 14,
+      "conversationIndex": [
+        25,
+        27
+      ],
+      "fetched": [
+        7606,
+        7732
+      ],
+      "imported": [
+        5632,
+        5758
+      ],
+      "updated": 5,
+      "skipped": 1969,
+      "failedPageAttempts": 0,
+      "unresolvedContacts": 87,
+      "finalCompletionVerified": false
+    },
+    "deployedHistoryEnabled": false,
+    "realSuccessfulCallbackObservedAt": "2027-01-01T11:51:34.529Z",
+    "approvedContactLiveAcceptance": "pending-manual-message-observation",
+    "assistantLiveMessagesSent": 0,
+    "automatedLiveSending": false,
+    "newReceiverRegistered": 1,
+    "priorSubscriptionsPreserved": true,
+    "currentSubscriptions": 2,
+    "unavailableScripts": [
+      "backend lint",
+      "backend typecheck",
+      "backend build",
+      "dashboard lint",
+      "dashboard standalone typecheck"
+    ]
+  },
+  "deployment": {
+    "newDependencies": false,
+    "newEnvironmentVariables": false,
+    "newMigrations": false,
+    "privateEnvironmentEdited": false,
+    "bookingLogicChanged": false,
+    "instructions": "WATI_HISTORY_FINITE_SYNC_FIX.md",
+    "existingJobAndMessagesMustBePreserved": true,
+    "doNotRegisterAnotherWebhook": true
+  }
+}

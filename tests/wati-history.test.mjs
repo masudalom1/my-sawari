@@ -148,7 +148,7 @@ test("historical jobs persist and resume safely without live-message side effect
   assert.equal((await history.startConversationSync(target.user, {}, { wait: async () => {} })).started, false, "concurrent sync requests join the running job");
   assert.equal((await history.stopConversationSync(target.user)).stopping, true);
   releaseChannel(); await cancel.promise; axios.get = providerGet;
-  assert.equal((await history.conversationSyncStatus(target.user)).job.state, "stopped");
+  assert.equal((await history.conversationSyncStatus(target.user)).job.state, "cancelled");
   const continued = await history.startConversationSync(target.user, { resume: true }, { wait: async () => {} }); await continued.promise;
   assert.equal((await history.conversationSyncStatus(target.user)).job.state, "completed");
   assert.equal(sendCalls, 0);
