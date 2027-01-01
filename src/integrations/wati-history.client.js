@@ -7,6 +7,7 @@ import { watiContent } from "./message-content.js";
 const value = (env, key) => typeof env[key] === "string" ? env[key].trim() : "";
 const placeholder = input => !input || /^(?:<.*>|YOUR[_ -].*|CHANGE[_ -]?ME|REPLACE[_ -].*)$/i.test(input);
 const discoveredChannels = new Map();
+const pageInteger = input => typeof input === "number" && Number.isSafeInteger(input) ? input : typeof input === "string" && /^[1-9]\d*$/.test(input) ? Number(input) : NaN;
 export function watiHistoryConfig(env = process.env) {
   const enabled = value(env, "WATI_HISTORY_SYNC_ENABLED").toLowerCase() === "true";
   const config = { enabled, issues: [], pageSize: 50 };
@@ -47,6 +48,8 @@ export const historyFailure = (code = "unavailable", retryAfter = null) => Objec
   not_found: "The WATI history endpoint or conversation is unavailable for this account.",
   channel_mismatch: "The configured WATI WhatsApp channel could not be verified for this account.",
   invalid_response: "WATI returned unsupported conversation history data.",
+  invalid_page: "WATI returned invalid history pagination or message data. Retry this page; saved history is kept.",
+  repeated_page: "WATI repeated an earlier history page. Retry after the provider has stabilized; the checkpoint has not advanced.",
   rate_limited: "WATI history is rate limited. Retry after the provider cooldown.",
 }[code] || "WATI history could not be fetched. Check the provider and retry."), { historyCode: code, retryAfter });
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -96,13 +99,18 @@ export async function fetchHistoryConversations(config, page, http, wait) {
   if (!Array.isArray(data.conversation_list) || data.conversation_list.length > config.pageSize || data.page_number !== page || data.page_size !== config.pageSize) throw historyFailure("invalid_response");
   // WATI omits nullable channel_id on this account's Default WhatsApp rows.
   // Only the phone-verified Default selection accepts that documented case.
-  return { rows: data.conversation_list.map(row => config.defaultChannel && row.channel_id === undefined ? { ...row, channel_id: null } : row), more: data.conversation_list.length === config.pageSize };
+  return { rows: data.conversation_list.map(row => config.defaultChannel && row && row.channel_id === undefined ? { ...row, channel_id: null } : row), more: data.conversation_list.length === config.pageSize };
 }
 export async function fetchHistoryMessages(config, conversation, page, http, wait) {
   const data = await historyGet(config, `conversations/${encodeURIComponent(conversation)}/messages`, { page_number: page, page_size: config.pageSize }, http, wait);
   const channelId = config.defaultChannel && data.channel_id === undefined ? null : data.channel_id;
-  if (!Array.isArray(data.message_list) || data.message_list.length > config.pageSize || data.page_number !== page || data.page_size !== config.pageSize || channelId !== config.channelId) throw historyFailure(channelId !== config.channelId ? "channel_mismatch" : "invalid_response");
-  return { rows: data.message_list, more: data.message_list.length === config.pageSize };
+  // Verified live: a requested 50-item page can contain 100 broadcast records,
+  // followed by 59 records, then an empty page. page_size describes the request,
+  // not a reliable upper bound on the combined provider event list. Retain a
+  // response-size/item safety bound and validate the actual page/channel.
+  if (!Array.isArray(data.message_list) || data.message_list.length > 1000 || pageInteger(data.page_number) !== page || pageInteger(data.page_size) !== config.pageSize || channelId !== config.channelId) throw historyFailure(channelId !== config.channelId ? "channel_mismatch" : "invalid_page");
+  const fingerprint = data.message_list.length ? createHash("sha256").update(JSON.stringify(data.message_list.map(item => typeof item?.id === "string" ? item.id : item).sort((a, b) => String(a).localeCompare(String(b))))).digest("hex") : null;
+  return { rows: data.message_list, more: data.message_list.length >= config.pageSize, fingerprint };
 }
 export function historyDate(input) {
   // The live V3 account returns Unix seconds (sometimes fractional) in
@@ -117,9 +125,12 @@ export function historyDate(input) {
 }
 export function historyMessage(item, conversationId) {
   const broadcast = item?.event_type === "broadcastMessage";
-  if (!item || !broadcast && item.event_type !== "message") return null;
-  const sentAt = historyDate(item.timestamp || item.created), id = providerText(item.id, 150);
-  if (!id || !sentAt || !broadcast && typeof item.owner !== "boolean" || item.conversation_id && item.conversation_id !== conversationId) return null;
+  if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+  const system = !broadcast && item.event_type !== "message";
+  const sentAt = historyDate(item.timestamp) || historyDate(item.created), id = typeof item.id === "string" && item.id.trim().length <= 150 ? providerText(item.id, 150) : null;
+  if (!id || !sentAt || !broadcast && !system && typeof item.owner !== "boolean" || item.conversation_id && item.conversation_id !== conversationId) return null;
+  if (system) return { type: "system", direction: "system", status: "received", providerRecordId: id, sentAt,
+    historyEventType: providerText(item.event_type, 100), text: providerText(item.detailed_event_description, 65536) || providerText(item.event_description, 65536) || providerText(item.text, 65536) };
   // Verified V3 broadcast records carry final_text/status_string/created and
   // omit owner/type. They are outgoing templates; no template name is guessed.
   const content = broadcast ? { type: "template", text: providerText(item.final_text, 65536), template: { name: null } } : watiContent(item);
@@ -130,7 +141,16 @@ export function historyMessage(item, conversationId) {
     // Some account versions enrich events with WhatsApp/reply IDs. They are
     // optional; a missing ID is never replaced by a contact or conversation ID.
     whatsappMessageId: providerText(item.whatsapp_message_id, 2048), replyTo: providerText(item.reply_context_id, 2048),
+    historyEventType: providerText(item.event_type, 100), historyMessageType: providerText(typeof item.type === "string" ? item.type : null, 100),
     status: !outgoing ? "received" : ["sent", "delivered", "read", "failed"].includes(status) ? status : "unconfirmed" };
+}
+
+export function historyRecordIssue(item, conversationId) {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return "invalid_record";
+  if (item.conversation_id && item.conversation_id !== conversationId) return "unrelated_conversation";
+  if (typeof item.id !== "string" || !item.id.trim() || item.id.trim().length > 150) return "invalid_identifier";
+  if (!historyDate(item.timestamp) && !historyDate(item.created)) return "invalid_timestamp";
+  return "invalid_direction";
 }
 
 export async function downloadHistoryMedia(message, conversation, http = axios) {

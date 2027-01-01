@@ -13,15 +13,17 @@ import { leadAccess, leadManagementScope, objectId, escapeRegex, phoneSearch, pe
 import { readFloor, markLeadRead } from "./leadNotifications.service.js";
 import { recordActivity, recordActivityOnce, actorName, providerName } from "./leadActivity.service.js";
 import { mediaStore, mediaKey, checkUpload, sniffFile, fileName } from "./conversationMedia.service.js";
-import { isChangeStreamActive } from "../realtime/changeFeed.js";
 import { announceThread, announceConversationRead } from "../realtime/leadEvents.js";
 import { CLOSED_LEAD_STATUSES } from "../../shared/leadManagement.mjs";
 import { downloadHistoryMedia } from "../integrations/wati-history.client.js";
+import { phoneForms } from "./leadContacts.service.js";
 
 export const WINDOW_MS = 24 * 3600000;
 const MAX_UNREAD = 100, PAGE = 30, HISTORY_PAGE = 40, STALE_SEND_MS = 3 * 60000, MAX_MEDIA_ATTEMPTS = 8;
 export const messageKey = id => typeof id === "string" && id ? createHash("sha256").update(id).digest("hex") : null;
-const tell = (businessName, conversation, message = null) => { if (!isChangeStreamActive()) announceThread(businessName, String(conversation), message && String(message)); };
+// Always announce committed local writes. The dispatcher deduplicates the
+// matching stream event; a stalled stream must never suppress live messages.
+const tell = (businessName, conversation, message = null) => announceThread(businessName, String(conversation), message && String(message));
 const problem = (status, code, message) => Object.assign(new ApiError(status, message), { responseBody: { success: false, code, message } });
 
 async function requireStore() {
@@ -55,7 +57,8 @@ export async function recordIncomingMessage({ event, phoneNumber, lead, user, se
       return null;
     }
   }
-  const at = new Date(Math.min(Date.parse(event.eventTimestamp), now.getTime())), content = event.content || { type: event.message ? "text" : "unsupported", text: event.message };
+  const at = new Date(event.eventTimestamp), content = event.content || { type: event.message ? "text" : "unsupported", text: event.message };
+  if (!Number.isFinite(+at) || at.getUTCFullYear() < 2000 || +at > +now + 300000) throw new ApiError(400, "A valid provider message timestamp is required.");
   let conversation = await Conversation.findOne(contact).session(session);
   if (!conversation) [conversation] = await Conversation.create([{ ...contact, company: user._id, provider: event.provider, lead: lead || null, customerName: event.customerName || null, lastMessageAt: at }], { session });
   const linked = lead || conversation.lead;
@@ -91,9 +94,9 @@ async function applyStatus(message, receipt) {
   const ids = { ...(!message.whatsappMessageId && receipt.whatsappMessageId ? { whatsappMessageId: receipt.whatsappMessageId, messageKey: messageKey(receipt.whatsappMessageId) } : {}),
     ...(!message.providerRecordId && receipt.providerRecordId && (!receipt.provider || message.provider === receipt.provider) ? { providerRecordId: receipt.providerRecordId } : {}),
     ...(receipt.provider === "wati" && message.provider !== "wati" && !message.watiRecordId && receipt.providerRecordId ? { watiRecordId: receipt.providerRecordId } : {}) };
-  if (Object.keys(ids).length) await Message.updateOne({ _id: message._id }, { $set: ids }).catch(error => { if (error.code !== 11000) throw error; });
+  if (Object.keys(ids).length) await Message.updateOne({ _id: message._id }, { $set: ids, $inc: { rev: 1 } }).catch(error => { if (error.code !== 11000) throw error; });
   const updated = await Message.findOneAndUpdate({ _id: message._id, status: { $in: FROM[receipt.status] } }, { $set: set, $inc: { rev: 1 }, ...(receipt.status === "failed" ? {} : { $unset: { failure: 1 } }) }, { returnDocument: "after" }).lean();
-  if (!updated) return false;
+  if (!updated) { if (Object.keys(ids).length) tell(message.businessName, message.conversation, message._id); return false; }
   await Conversation.updateOne({ _id: updated.conversation, "lastMessage.id": updated._id }, { $set: { "lastMessage.status": updated.status }, $inc: { rev: 1 } });
   if (receipt.failure?.code === "131050") await Conversation.updateOne({ _id: updated.conversation }, { $set: { optedOutAt: receipt.at } });
   tell(updated.businessName, updated.conversation, updated._id);
@@ -112,30 +115,44 @@ export async function reconcileMessageReceipts(message) {
   }
 }
 
-// Someone replied from Wati itself, or a Wati bot did. Only known threads take it.
-async function recordOutsideMessage(receipt, { provider, account, businessName }) {
+// Someone replied from WATI itself, or a WATI bot did. New threads use only the
+// verified business/account and conservative existing lead matching.
+async function recordOutsideMessage(receipt, { provider, account, businessName, user }) {
   const { phoneNumber, senderName, ...content } = receipt.sent;
-  const conversation = await Conversation.findOne({ businessName, account, phoneNumber }).lean();
+  const contact = { businessName, account, phoneNumber };
+  let conversation = await Conversation.findOne(contact).lean();
+  if (!conversation && user?.businessName === businessName) {
+    // An agent can write from WATI before opening this thread in My Sawari.
+    // Reuse one visible active enquiry; ambiguous/no matches stay unassigned.
+    const matches = await VercelLead.find({ ...await leadManagementScope(user), mobileNumber: { $in: phoneForms(phoneNumber) }, status: { $nin: CLOSED_LEAD_STATUSES } }).select("_id").limit(2).lean();
+    try {
+      conversation = await Conversation.findOneAndUpdate(contact, { $setOnInsert: { provider, company: user._id,
+        lead: matches.length === 1 ? matches[0]._id : null, lastMessageAt: receipt.at } }, { upsert: true, returnDocument: "after", writeConcern: { w: "majority" } }).lean();
+    } catch (error) { if (error.code !== 11000) throw error; conversation = await Conversation.findOne(contact).lean(); }
+  }
   if (!conversation) return null;
   if (content.type === "template") {
     // Wati returns a template's ID only in its answer, which this receipt can overtake.
     const ours = await Message.findOne({ conversation: conversation._id, direction: "outgoing", type: "template", "template.name": content.template.name, status: { $in: ["pending", "unconfirmed"] } }).sort({ createdAt: -1 }).lean();
     // A template name is not a message identity. Wait for a stable local,
     // provider or WhatsApp ID instead of attributing an unrelated send to it.
-    if (ours) return null;
+    if (ours) throw new ApiError(503, "Outgoing message identity is still being reconciled. Retry this webhook.");
   }
   const key = messageKey(receipt.whatsappMessageId);
   try {
-    const message = await Message.create({ ...content, conversation: conversation._id, businessName, lead: conversation.lead, provider, account, direction: "outgoing", senderName: senderName || providerName(provider), status: "sent",
-      sentAt: new Date(Math.min(receipt.at, Date.now())), whatsappMessageId: receipt.whatsappMessageId, ...(key ? { messageKey: key } : {}), ...(receipt.providerRecordId ? { providerRecordId: receipt.providerRecordId } : {}), ...(receipt.localMessageId ? { localIds: [receipt.localMessageId] } : {}) });
-    await showLatest(conversation._id, message);
+    let message;
+    await mongoose.connection.transaction(async session => {
+      [message] = await Message.create([{ ...content, conversation: conversation._id, businessName, lead: conversation.lead, provider, account, direction: "outgoing", senderName: senderName || providerName(provider), status: "sent",
+        sentAt: receipt.at, whatsappMessageId: receipt.whatsappMessageId, ...(key ? { messageKey: key } : {}), ...(receipt.providerRecordId ? { providerRecordId: receipt.providerRecordId } : {}), ...(receipt.localMessageId ? { localIds: [receipt.localMessageId] } : {}) }], { session });
+      await showLatest(conversation._id, message, {}, session);
+      if (conversation.lead) await recordActivity([{ businessName, lead: conversation.lead, conversation: conversation._id, category: "message", type: "message.sent", actorName: message.senderName, source: provider, at: message.sentAt, detail: preview(message), ref: `sent:${message._id}` }], { session });
+    }, { writeConcern: { w: "majority" } });
     announceIncoming(businessName, { conversation: conversation._id, message: message._id, media: message.attachment?.state === "pending" });
-    if (conversation.lead) await recordActivityOnce({ businessName, lead: conversation.lead, conversation: conversation._id, category: "message", type: "message.sent", actorName: message.senderName, source: provider, at: message.sentAt, detail: preview(message), ref: `sent:${message._id}` });
     return message.toObject();
   } catch (error) { if (error.code !== 11000) throw error; return null; }
 }
 
-export async function applyReceipts(receipts, { provider, account, businessName }) {
+export async function applyReceipts(receipts, { provider, account, businessName, user }) {
   if (!receipts.length || !account || !businessName || !await conversationStoreReady()) return 0;
   let applied = 0;
   for (const receipt of receipts) {
@@ -146,7 +163,7 @@ export async function applyReceipts(receipts, { provider, account, businessName 
     } catch (error) { if (error.code !== 11000) throw error; } // Seen before; applying it again changes nothing.
     const find = [receipt.whatsappMessageId && { messageKey: messageKey(receipt.whatsappMessageId) }, receipt.providerRecordId && { provider, providerRecordId: receipt.providerRecordId }, provider === "wati" && receipt.providerRecordId && { watiRecordId: receipt.providerRecordId }, receipt.localMessageId && { localIds: receipt.localMessageId }].filter(Boolean);
     if (!find.length) continue;
-    const message = await Message.findOne({ businessName, account, direction: "outgoing", $or: find }).lean() || receipt.sent && await recordOutsideMessage(receipt, { provider, account, businessName });
+    const message = await Message.findOne({ businessName, account, direction: "outgoing", $or: find }).lean() || receipt.sent && await recordOutsideMessage(receipt, { provider, account, businessName, user });
     if (!message) continue;
     if (await applyStatus(message, { ...receipt, provider })) applied++;
     // Receipts that came first can now be matched through the IDs this one added.

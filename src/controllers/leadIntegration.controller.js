@@ -260,7 +260,7 @@ async function processLeadWebhook(req, res) {
   if (receipts.length) {
     req.user = await ingestionUser(config.userId);
     const metadata = config.provider === "whatsapp-business" && payload.entry.flatMap(entry => entry.changes).find(change => change.value?.statuses)?.value.metadata;
-    counts.receipts = await applyReceipts(receipts, { provider: config.provider, account: metadata ? metaAccount(metadata) : config.number, businessName: req.user.businessName });
+    counts.receipts = await applyReceipts(receipts, { provider: config.provider, account: metadata ? metaAccount(metadata) : config.number, businessName: req.user.businessName, user: req.user });
   }
   if (events.length) {
     req.user = await ingestionUser(config.userId);
@@ -272,11 +272,11 @@ async function processLeadWebhook(req, res) {
         else if (result.created) counts.created++;
         else if (result.attached) counts.attached++;
       }
-      await recordIntegrationHealth(config, req.user, { lastWebhookConfigKey: webhookConfigKey(config), lastWebhookAt: new Date() });
     } finally {
       await announceLeads(req.user, counts);
     }
   }
+  if (events.length || receipts.length) await recordIntegrationHealth(config, req.user, { lastWebhookConfigKey: webhookConfigKey(config), lastWebhookAt: new Date() });
   // Acknowledge only after persistence. Retry after partial failure is safe
   // because completed events are protected by the existing unique index.
   return res.json({ success: true, ...counts });

@@ -31,6 +31,7 @@ import { Server } from "socket.io";
 import { getRedisReadCache } from "./redisReadCache.js";
 import { LEAD_EVENT_COLLECTION } from "../integrations/event-indexes.js";
 import { ACTIVITY_COLLECTION, CONVERSATION_COLLECTION, MESSAGE_COLLECTION } from "../integrations/conversation-indexes.js";
+import { trustedBrowserOrigin } from "../utils/requestLogging.js";
 import { announceActivity, announceLead, announceLeadChange, announceThread, announceTimeline, clearLeadAudience, notifyLeadReaders, startLeadEvents, stopLeadEvents } from "./leadEvents.js";
 import {
   DASHBOARD_ROOM,
@@ -174,6 +175,8 @@ let retryTimer = null;
 let wakeRetry = null;
 let beginWhenOpen = null;
 const sessionChecks = new Set();
+let healthTimer = null, lastStreamResponseAt = 0, resumeToken = null, reportedHealth = null;
+const STREAM_STALE_MS = 15000;
 
 // ---------- Public state ----------
 
@@ -183,7 +186,16 @@ export const getSequenceForCompany = (companyId) =>
   seqByCompany.get(String(companyId)) || 0;
 
 // Caching is only safe while every write (from every instance) is seen.
-export const isChangeStreamActive = () => mode === "changeStream";
+export const isChangeStreamActive = () => mode === "changeStream" && mongoose.connection.readyState === 1 &&
+  Boolean(stream && !stream.closed && Date.now() - lastStreamResponseAt < STREAM_STALE_MS);
+
+function reportStreamHealth() {
+  const reliable = isChangeStreamActive();
+  if (reportedHealth === reliable) return;
+  reportedHealth = reliable;
+  for (const socket of io?.sockets.sockets.values() || []) if (socket.data.companyId)
+    socket.emit("realtime:health", { reliable });
+}
 
 export const onInvalidate = (fn) => {
   invalidationListeners.add(fn);
@@ -459,7 +471,7 @@ export function trackWriteRequests(req, res, next) {
     // Expense ownership uses audited User relationships, not a document company
     // field, so its successful API writes signal the existing authenticated room
     // even while the stream watches other collections. No payout data is emitted.
-    if (mode === "changeStream" && !topics.includes("expenses"))
+    if (isChangeStreamActive() && !topics.includes("expenses"))
       invalidate(topics, commitMeta);
     else {
       markChanged(topics, companyIdForUser(req.user), commitMeta);
@@ -624,6 +636,8 @@ async function runChangeStream() {
     stream = db.watch(pipeline, {
       fullDocument: "updateLookup",
       fullDocumentBeforeChange: "whenAvailable",
+      maxAwaitTimeMS: 1000,
+      ...(resumeToken ? { resumeAfter: resumeToken } : {}),
     });
     first = await stream.tryNext();
   } catch (err) {
@@ -639,13 +653,15 @@ async function runChangeStream() {
     } catch {
       /* ignore */
     }
-    stream = db.watch(pipeline, { fullDocument: "updateLookup" });
+    stream = db.watch(pipeline, { fullDocument: "updateLookup", maxAwaitTimeMS: 1000, ...(resumeToken ? { resumeAfter: resumeToken } : {}) });
     first = await stream.tryNext();
   }
   if (stopped) return;
 
   const wasInactive = mode !== "changeStream";
   mode = "changeStream";
+  lastStreamResponseAt = Date.now();
+  reportStreamHealth();
   retryMs = RETRY_MIN_MS;
   console.log("[realtime] change stream active");
   // Anything written while the stream was down was not seen: refresh all.
@@ -659,11 +675,19 @@ async function runChangeStream() {
   }
   if (first) {
     await publishChange(first);
+    resumeToken = first._id;
   }
 
-  for await (const change of stream) {
+  // tryNext returns after an empty server batch too. An idle database is healthy;
+  // an unresponsive getMore is not. Never mix iterator and data-event consumers.
+  while (!stopped && !stream.closed) {
+    const change = await stream.tryNext();
     if (stopped) return;
-    await publishChange(change);
+    lastStreamResponseAt = Date.now();
+    if (change) await publishChange(change);
+    // Advance only after dispatch. Empty post-batch tokens also survive an idle
+    // database without replaying an arbitrarily old oplog position.
+    resumeToken = change?._id || stream.resumeToken || resumeToken;
   }
 }
 
@@ -761,14 +785,15 @@ async function superviseChangeStream() {
       if (stopped) return;
       const wasActive = mode === "changeStream";
       mode = "requests";
+      reportStreamHealth();
+      // Expired/invalid resume positions need a fresh stream and a REST resync.
+      // Other interruptions retain the last dispatched position for failover.
+      if ([136, 260, 280, 286].includes(err?.code) || ["ChangeStreamHistoryLost", "InvalidResumeToken", "ChangeStreamFatalError"].includes(err?.codeName)) resumeToken = null;
       invalidate(); // cache can no longer be trusted
       if (wasActive) {
-        console.warn(`[realtime] change stream lost: ${err.message}`);
+        console.warn("[realtime] change stream lost; recovering committed updates.");
       } else {
-        console.warn(
-          `[realtime] change stream unavailable (${err.message}); ` +
-            "using write-request notifications",
-        );
+        console.warn("[realtime] change stream unavailable; using write-request notifications.");
       }
       try {
         await stream?.close();
@@ -793,9 +818,11 @@ async function superviseChangeStream() {
 export function startRealtime(httpServer) {
   if (io) return io;
   io = new Server(httpServer, {
-    // Same origins as the REST API (app.js). Access is decided by the Bearer
-    // token checked below, not by the origin or cookies.
-    cors: { origin: true, credentials: true },
+    // Reuse REST's configured browser origins for polling and WebSocket
+    // upgrades. Native/server clients omit Origin. Every accepted transport
+    // must still pass the existing Bearer authentication and role checks.
+    cors: { origin: (origin, callback) => callback(null, trustedBrowserOrigin(origin)), credentials: true },
+    allowRequest: (request, callback) => callback(null, trustedBrowserOrigin(request.headers.origin)),
   });
 
   startLeadEvents(io, (companyId) => scheduleEmit(["leads"], companyId));
@@ -811,17 +838,38 @@ export function startRealtime(httpServer) {
     const subscribed = applyRooms(socket);
     scheduleTokenExpiry(socket);
     socket.on("disconnect", () => clearSocketTimers(socket));
-    // No client -> server events are handled: clients cannot pick rooms.
+    // Rooms remain server-assigned; clients cannot select their audience.
     // `seq` is the last event number; the client resyncs over REST anyway.
     socket.emit("realtime:ready", {
       subscribed,
       companyId: socket.data.companyId,
       seq: getSequenceForCompany(socket.data.companyId),
+      reliable: isChangeStreamActive(),
+      leadSeq: socket.data.leadSequence || 0,
+    });
+    // No room selection or customer data. This detects missed thread events on
+    // a backgrounded but still connected browser without fetching the inbox.
+    socket.on("realtime:check", acknowledge => {
+      if (typeof acknowledge !== "function" || !socket.data.companyId) return;
+      acknowledge({ companyId: socket.data.companyId, reliable: isChangeStreamActive(),
+        seq: getSequenceForCompany(socket.data.companyId), leadSeq: socket.data.leadSequence || 0 });
     });
   });
 
   mode = "requests";
   stopped = false;
+  reportedHealth = null;
+  healthTimer = setInterval(() => {
+    reportStreamHealth();
+    if (mode === "changeStream" && !isChangeStreamActive()) {
+      mode = "requests";
+      invalidate();
+      // Closing an interrupted cursor releases tryNext so the supervisor can
+      // reopen it. Same-process committed messages also have a direct notice.
+      void stream?.close().catch(() => {});
+    }
+  }, 2500);
+  healthTimer.unref();
 
   const begin = () => {
     if (stopped) return;
@@ -845,6 +893,8 @@ export function disconnectRealtimeSockets() {
 export async function stopRealtime() {
   stopped = true;
   mode = "off";
+  clearInterval(healthTimer); healthTimer = null;
+  lastStreamResponseAt = 0; resumeToken = null; reportedHealth = null;
   invalidate();
   stopLeadEvents();
   clearTimeout(debounceTimer);

@@ -43,8 +43,8 @@ test("V3 pages use verified channels and conversation IDs, not contact IDs, with
   assert.deepEqual(waits, [2000, 3000]);
   for (const status of [401, 403, 404, 429, 500]) await assert.rejects(historyGet(config, "channels", {}, { get: async () => { throw { message: config.token, response: { status, headers: { "retry-after": "30" } } }; } }, async () => {}), error => Boolean(error.historyCode) && !error.message.includes(config.token));
   await assert.rejects(fetchHistoryMessages(config, conversationId, 1, { get: async () => ({ data: { message_list: [], page_number: 1, page_size: 2, channel_id: "wrong" } }) }), { historyCode: "channel_mismatch" });
-  assert.equal(historyMessage(message(1, { timestamp: "invalid" }), conversationId), null);
-  assert.equal(historyMessage(message(1, { event_type: "ticket" }), conversationId), null);
+  assert.equal(historyMessage(message(1, { timestamp: "invalid", created: null }), conversationId), null);
+  assert.equal(historyMessage(message(1, { event_type: "ticket" }), conversationId).type, "system");
   assert.equal(historyMessage(message(1, { owner: undefined }), conversationId), null);
   assert.equal(historyMessage(message(2, { status: "DELIVERED" }), conversationId).status, "delivered");
   const broadcast = historyMessage({ id: "broadcast-fixture", event_type: "broadcastMessage", conversation_id: conversationId, created: at, final_text: "Verified provider template fixture", status_string: "READ" }, conversationId);

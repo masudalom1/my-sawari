@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { MESSAGE_COLLECTION, CONVERSATION_INDEXES } from "../integrations/conversation-indexes.js";
 
-export const MESSAGE_TYPES = Object.freeze(["text", "image", "video", "audio", "document", "sticker", "location", "contacts", "template", "interactive", "reaction", "unsupported"]);
+export const MESSAGE_TYPES = Object.freeze(["text", "image", "video", "audio", "document", "sticker", "location", "contacts", "template", "interactive", "reaction", "system", "unsupported"]);
 // "unconfirmed": the provider did not answer, so the message may have been sent.
 export const MESSAGE_STATUSES = Object.freeze(["received", "pending", "unconfirmed", "accepted", "sent", "delivered", "read", "failed"]);
 
@@ -11,7 +11,7 @@ const schema = new mongoose.Schema({
   lead: { type: mongoose.Schema.Types.ObjectId, ref: "VercelLead", default: null },
   provider: { type: String, enum: ["whatsapp-business", "wati"], required: true },
   account: { type: String, required: true },
-  direction: { type: String, enum: ["incoming", "outgoing"], required: true },
+  direction: { type: String, enum: ["incoming", "outgoing", "system"], required: true },
   type: { type: String, enum: MESSAGE_TYPES, required: true },
   text: { type: String, maxlength: 65536, default: null },
   template: { name: String, language: String, parameters: [{ _id: false, name: String, value: String }] },
@@ -38,6 +38,8 @@ const schema = new mongoose.Schema({
   deliveredAt: Date, readAt: Date,
   rev: { type: Number, default: 0 },
   historical: { type: Boolean, default: false },
+  historyEventType: { type: String, maxlength: 100 },
+  historyMessageType: { type: String, maxlength: 100 },
   notification: { identity: String, type: { type: String }, booking: mongoose.Schema.Types.ObjectId, handover: mongoose.Schema.Types.ObjectId },
 }, { timestamps: true, collection: MESSAGE_COLLECTION });
 for (const { key, ...options } of CONVERSATION_INDEXES[MESSAGE_COLLECTION]) schema.index(key, options);

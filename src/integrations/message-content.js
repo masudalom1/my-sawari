@@ -1,4 +1,5 @@
 import { providerPhone, providerText, providerMessage } from "./payload.js";
+import ApiError from "../utils/ApiError.js";
 
 const record = value => value && typeof value === "object" && !Array.isArray(value) ? value : {};
 const lines = (...values) => values.filter(value => typeof value === "string" && value.trim()).join("\n").slice(0, 4096) || null;
@@ -65,15 +66,24 @@ const WATI_STATUS = { sessionMessageSent: "sent", templateMessageSent: "sent", s
   sentMessageREPLIED: "read", templateMessageFailed: "failed", sessionMessageFailed: "failed" };
 // Wati names each receipt as its own event. The "_v2" forms carry every message ID.
 export function watiReceipts(body, config) {
-  const event = String(body.eventType).replace(/_v2$/, ""), status = WATI_STATUS[event];
+  const event = String(body.eventType).replace(/_bsuid$/, "").replace(/_v2$/, ""), status = WATI_STATUS[event];
   if (!Object.hasOwn(WATI_STATUS, event)) return [];
+  if (body.channelType && body.channelType !== "WhatsApp") return [];
   if (body.channelPhoneNumber && providerPhone(body.channelPhoneNumber) !== config.number) return [];
-  const receipt = { status, at: seconds(body.timestamp), whatsappMessageId: providerText(body.whatsappMessageId, 2048),
+  const timestamp = typeof body.timestamp === "string" && /^\d{1,12}(?:\.\d{1,7})?$/.test(body.timestamp) || typeof body.timestamp === "number" && Number.isFinite(body.timestamp)
+    ? new Date(Number(body.timestamp) * 1000) : null;
+  const created = typeof body.created === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,7})?(?:Z|[+-]\d\d:\d\d)$/.test(body.created) ? new Date(body.created) : null;
+  const usable = date => date && Number.isFinite(+date) && date.getUTCFullYear() >= 2000 && +date <= Date.now() + 300000;
+  // Template-sent callbacks use created (ISO), unlike session callbacks' Unix
+  // timestamp. Processing time is never substituted for missing provider time.
+  const at = usable(timestamp) ? timestamp : usable(created) ? created : null;
+  const receipt = { status, at, whatsappMessageId: providerText(body.whatsappMessageId, 2048),
     providerRecordId: providerText(body.id, 150), localMessageId: providerText(body.localMessageId, 150) };
   if (!receipt.whatsappMessageId && !receipt.providerRecordId && !receipt.localMessageId) return [];
+  if (!at) throw new ApiError(400, "A valid WATI event timestamp or creation time is required.");
   if (status === "failed") receipt.failure = { code: providerText(body.failedCode, 40), message: safeReason(body.failedDetail) };
   // A message a colleague or bot sent from Wati itself belongs in the thread too.
-  const phoneNumber = status === "sent" ? providerPhone(body.waId) : null;
+  const phoneNumber = status === "sent" && providerPhone(body.channelPhoneNumber) === config.number ? providerPhone(body.waId) : null;
   if (phoneNumber) receipt.sent = { phoneNumber, senderName: providerText(body.operatorName, 150),
     replyTo: providerText(body.replyContextId, 2048), ...(event === "templateMessageSent"
       ? { type: "template", text: providerText(body.text, 4096), template: { name: providerText(body.templateName, 200) } } : watiContent(body)) };

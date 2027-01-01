@@ -12,6 +12,8 @@ const schema = new mongoose.Schema({
   configKey: String,
   checkpoint: mongoose.Schema.Types.Mixed,
   updated: count(), skipped: count(),
+  breakdown: { unchanged: count(), duplicates: count(), unsupported: count(), invalid: count(), systemEvents: count(), identityConflicts: count(), unrelatedChannels: count(), unresolvedConversations: count(), unchangedConversations: count(), legacySkipped: count() },
+  conversation: { type: mongoose.Schema.Types.ObjectId, ref: "LeadConversation", default: null },
   from: String,
   to: String,
   state: { type: String, enum: ["running", "completed", "stopped", "failed"], required: true },

@@ -1,5 +1,9 @@
 # WATI backend deployment handoff
 
+**Current combined correction (1 January 2027):** use [WATI_REALTIME_FIX.md](WATI_REALTIME_FIX.md) and `WATI_REALTIME_RELEASE.json` for the tested history plus realtime source, exact public frontend/backend origins, CORS/authentication verification, additive receiver setup and remaining genuine-message acceptance checks. The earlier manifests and deployment observations below are historical snapshots; they do not include the current realtime changes. The currently inspected Render runtime still lacks the recovery protocol, and the existing WATI subscription was preserved.
+
+**1 January 2027 correction:** the oversized broadcast-page parser and compact conversation UI fixes supersede the earlier source snapshot. See [WATI_HISTORY_PAGINATION_FIX.md](WATI_HISTORY_PAGINATION_FIX.md) for the new files, current validation and deployment gates. The public history route now exists but reports `enabled: false`; the 31 December archive/manifest does not contain this correction. Do not use its old checksums to overwrite the newer source.
+
 Prepared 31 December 2026 for the existing Render service at **https://my-sawari.onrender.com**. **Awaiting owner deployment; live feature verification is incomplete.** No commit, push, Render deployment or WATI subscription change was made during this handoff. The real history import remains stopped at its durable checkpoint.
 
 This document is the current deployment procedure. [LEAD_CONVERSATION_RECOVERY.md](LEAD_CONVERSATION_RECOVERY.md) records the database recovery and actual test results; [WATI_HISTORY_SETUP.md](WATI_HISTORY_SETUP.md) explains the implementation and provider permissions.
@@ -177,3 +181,9 @@ If a history-only problem occurs, stop the job with the existing Stop action (`P
 Do not drop collections/indexes, erase checkpoints, replay customer notifications or restore the earlier empty conversation snapshot over imported messages. A source rollback must retain the additive Accepted-status/receipt compatibility and durable notification claims, or notification dispatch must be paused and in-flight outcomes reconciled first. Older code does not understand all new notification states. Preserve backups and the original WATI subscription throughout.
 
 After deploying the backend (and companion dashboard if needed), reply **deployed**. The remaining work is actual hosted API verification, checkpoint resume to completion, deployed inbox comparison and independent real callback verification. The feature remains incomplete until those checks succeed.
+# Realtime correction — 1 January 2027
+
+For the combined pagination and automatic conversation-update correction, follow
+[WATI_REALTIME_FIX.md](WATI_REALTIME_FIX.md). The pagination-only manifest and
+older deployment archive do not include this later correction. Preserve all
+existing WATI subscriptions and booking credentials.
