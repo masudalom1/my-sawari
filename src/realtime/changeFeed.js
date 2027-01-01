@@ -598,6 +598,7 @@ async function runChangeStream() {
         },
         activity: { $cond: [{ $eq: ["$ns.coll", LEAD_EVENT_COLLECTION] }, "$fullDocument", "$$REMOVE"] },
         "fullDocument.conversation": 1,
+        "fullDocument.historical": 1,
         "fullDocument.lead": 1,
         "fullDocument.company": 1,
         "fullDocument.createdBy": 1,
@@ -679,7 +680,9 @@ async function publishChange(change) {
   if ([CONVERSATION_COLLECTION, MESSAGE_COLLECTION, ACTIVITY_COLLECTION].includes(change?.ns?.coll)) {
     if (!businessName) return;
     if (change.ns.coll === ACTIVITY_COLLECTION) announceTimeline({ businessName, lead: about });
-    else if (change.ns.coll === MESSAGE_COLLECTION) announceThread(businessName, String(conversation), String(change.documentKey._id));
+    // Imported history refreshes its stored thread, without replaying old
+    // messages as fresh incoming socket events.
+    else if (change.ns.coll === MESSAGE_COLLECTION) announceThread(businessName, String(conversation), change.fullDocument.historical === true ? null : String(change.documentKey._id));
     else announceThread(businessName, String(change.documentKey._id));
     return;
   }

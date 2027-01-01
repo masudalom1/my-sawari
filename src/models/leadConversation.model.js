@@ -23,6 +23,10 @@ const schema = new mongoose.Schema({
   optedOutAt: { type: Date, default: null },
   archivedAt: { type: Date, default: null },
   rev: { type: Number, default: 0 },
+  watiHistory: {
+    workspace: String, channelId: String, conversationId: String, contactId: String,
+    lastSyncedAt: Date, providerUpdatedAt: Date, complete: Boolean,
+  },
 }, { timestamps: true, collection: CONVERSATION_COLLECTION });
 for (const { key, ...options } of CONVERSATION_INDEXES[CONVERSATION_COLLECTION]) schema.index(key, options);
 export default mongoose.model("LeadConversation", schema);

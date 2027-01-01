@@ -7,6 +7,7 @@ import { PERMISSIONS } from "../config/rbacPermissions.js";
 import ApiError from "../utils/ApiError.js";
 import { MAX_FILE_BYTES } from "../integrations/messaging.js";
 import { archiveConversation, getConversation, getConversations, getMessageFile, getMessages, getMessagingProviders, getTemplates, markConversation, resendMessage, sendFile, sendMessage, startConversation } from "../controllers/leadConversation.controller.js";
+import { getConversationSync, beginConversationSync, cancelConversationSync } from "../controllers/leadConversation.controller.js";
 
 const router = express.Router();
 router.use(protect, requirePermission(PERMISSIONS.leads.view));
@@ -19,6 +20,10 @@ const receiveFile = (req, res, next) => upload(req, res, error => next(error?.co
 router.get("/", getConversations);
 router.post("/", ...canSend, startConversation);
 router.get("/providers", getMessagingProviders);
+router.get("/sync/wati", getConversationSync);
+router.post("/sync/wati", perUser(8, "Too many history synchronization requests. Retry shortly."), beginConversationSync);
+router.post("/sync/wati/stop", perUser(8, "Too many history synchronization requests. Retry shortly."), cancelConversationSync);
+router.post("/:id/sync/wati", perUser(12, "Too many history synchronization requests. Retry shortly."), beginConversationSync);
 router.get("/messages/:messageId/file", getMessageFile);
 router.post("/messages/:messageId/retry", ...canSend, resendMessage);
 router.get("/:id", getConversation);

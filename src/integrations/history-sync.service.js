@@ -117,7 +117,7 @@ export async function stopHistorySync(businessName) {
 
 // Continues an import whose server restarted; saved calls are recognised by ID.
 export async function resumeHistorySync(options = {}) {
-  const lost = { state: "running", stopRequested: false, heartbeatAt: abandoned(), attempts: { $lt: MAX_ATTEMPTS } };
+  const lost = { kind: { $ne: "wati-conversations" }, state: "running", stopRequested: false, heartbeatAt: abandoned(), attempts: { $lt: MAX_ATTEMPTS } };
   const job = shuttingDown ? null : await LeadSyncJob.findOne(lost).lean();
   if (!job) return null;
   const target = await leadSyncTarget(job.provider);

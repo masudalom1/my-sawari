@@ -1,3 +1,4 @@
+import { watiHistoryConfig } from "../integrations/wati-history.client.js";
 // Startup check for environment variables. Only names are ever printed, never values.
 
 const REQUIRED = ["MONGO_URI", "JWT_ACCESS_SECRET"];
@@ -27,4 +28,6 @@ export const validateEnv = () => {
       console.warn(`${feature} is not fully configured (missing: ${absent.join(", ")}).`);
     }
   }
+  const history = watiHistoryConfig();
+  if (history.enabled && history.issues.length) console.warn(`WATI history is unavailable (check: ${[...new Set(history.issues.map(issue => issue.variable))].join(", ")}). Booking and contact import remain independent.`);
 };

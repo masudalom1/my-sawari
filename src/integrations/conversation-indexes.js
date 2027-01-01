@@ -16,6 +16,7 @@ export const CONVERSATION_INDEXES = Object.freeze({
   [MESSAGE_COLLECTION]: [
     { key: { businessName: 1, account: 1, messageKey: 1 }, name: "unique_message_whatsapp_id", unique: true, partialFilterExpression: text("messageKey") },
     { key: { businessName: 1, account: 1, provider: 1, providerRecordId: 1 }, name: "unique_message_provider_record", unique: true, partialFilterExpression: text("providerRecordId") },
+    { key: { businessName: 1, account: 1, watiRecordId: 1 }, name: "unique_message_wati_alias", unique: true, partialFilterExpression: text("watiRecordId") },
     { key: { conversation: 1, clientKey: 1 }, name: "unique_message_client_key", unique: true, partialFilterExpression: text("clientKey") },
     { key: { conversation: 1, sentAt: -1, _id: -1 }, name: "message_history" },
     { key: { conversation: 1, createdAt: -1 }, name: "message_unread", partialFilterExpression: { direction: "incoming" } },

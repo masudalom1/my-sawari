@@ -1,8 +1,19 @@
 import axios from "axios";
+import { claimBookingNotification, finishBookingNotification } from "./bookingNotification.service.js";
 
 const API_URL = process.env.WATI_API_URL?.trim().replace(/\/+$/, "");
 const TENANT_ID = process.env.WATI_TENANT_ID;
-const API_TOKEN = process.env.WATI_API_TOKEN;
+const API_TOKEN = process.env.WATI_API_TOKEN?.trim().replace(/^(?:Bearer\s+)+/i, "");
+// Accept the existing origin + tenant convention and an explicitly account-
+// scoped URL without ever appending a tenant twice.
+const ACCOUNT_URL = (() => {
+  try {
+    const url = new URL(API_URL);
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || !TENANT_ID || !/^[\w-]+$/.test(TENANT_ID)) return null;
+    if (url.pathname === "/") return `${url.origin}/${TENANT_ID}`;
+    return url.pathname.replace(/\/$/, "") === `/${TENANT_ID}` ? `${url.origin}/${TENANT_ID}` : null;
+  } catch { return null; }
+})();
 
 // Callers await these before responding, so a slow WATI must not hang the request.
 const WATI_TIMEOUT_MS = 15000;
@@ -10,7 +21,7 @@ const bookingConfirmationTemplate =
   process.env.WATI_BOOKING_CONFIRMATION_TEMPLATE_NAME?.trim() ||
   "booking_confirmation_message_v1";
 
-const isConfigured = () => Boolean(API_URL && TENANT_ID && API_TOKEN);
+const isConfigured = () => Boolean(ACCOUNT_URL && API_TOKEN);
 
 // Logs only the last 4 digits of the customer's number.
 const maskPhone = (mobile) => `******${String(mobile).slice(-4)}`;
@@ -86,7 +97,7 @@ export const sendDriverAssignedMessage = async (task) => {
   };
   try {
     const response = await axios.post(
-      `${API_URL}/${TENANT_ID}/api/v2/sendTemplateMessage?whatsappNumber=${mobile}`,
+      `${ACCOUNT_URL}/api/v2/sendTemplateMessage?whatsappNumber=${mobile}`,
       {
         template_name: "driver_task_assigned",
         broadcast_name: `driver_task_${Date.now()}`,
@@ -115,8 +126,8 @@ export const sendDriverAssignedMessage = async (task) => {
 
 // Booking creation and handover use the same approved, parameter-free template.
 // Keep one verified payload path so template metadata, media and sender stay aligned.
-export const sendBookingConfirmation = async ({ customer }) =>
-  sendBookingCreatedMessage(customer?.mobileNumber);
+export const sendBookingConfirmation = async ({ customer, notificationContext }) =>
+  sendBookingCreatedMessage(customer?.mobileNumber, notificationContext);
 
 const templateConfigurationError = (reason) => {
   const error = `WATI template configuration error: ${bookingConfirmationTemplate} ${reason}`;
@@ -126,7 +137,7 @@ const templateConfigurationError = (reason) => {
 
 // Use the account's existing template metadata; never substitute another
 // template, language, namespace or guessed media-parameter name.
-export const verifyBookingCreatedTemplate = async () => {
+const fetchBookingCreatedTemplate = async () => {
   if (!isConfigured())
     return templateConfigurationError(
       "cannot be verified because WATI is not configured.",
@@ -140,7 +151,7 @@ export const verifyBookingCreatedTemplate = async () => {
           "approval lookup timed out; sending skipped.",
         );
       const response = await axios.get(
-        `${API_URL}/${TENANT_ID}/api/v1/getMessageTemplates`,
+        `${ACCOUNT_URL}/api/v1/getMessageTemplates`,
         {
           headers: {
             Authorization: `Bearer ${API_TOKEN}`,
@@ -215,7 +226,7 @@ export const verifyBookingCreatedTemplate = async () => {
             "sender lookup timed out; sending skipped.",
           );
         const channelResponse = await axios.get(
-          `${API_URL}/${TENANT_ID}/api/v2/whatsapp/phoneNumbers`,
+          `${ACCOUNT_URL}/api/v2/whatsapp/phoneNumbers`,
           {
             headers: {
               Authorization: `Bearer ${API_TOKEN}`,
@@ -280,7 +291,22 @@ export const verifyBookingCreatedTemplate = async () => {
   }
 };
 
-export const sendBookingCreatedMessage = async (mobileNumber) => {
+let metadataFlight = null, metadataCache = null;
+export const invalidateBookingMetadata = () => { metadataCache = null; };
+// Explicit verification always rechecks the account. Concurrent reads share one
+// request; only successful transactional metadata is cached, for 30 seconds.
+export const verifyBookingCreatedTemplate = () => {
+  if (!metadataFlight) metadataFlight = fetchBookingCreatedTemplate().finally(() => { metadataFlight = null; });
+  return metadataFlight;
+};
+const bookingMetadata = async context => {
+  if (context && metadataCache?.expires > Date.now()) return metadataCache.value;
+  const value = await verifyBookingCreatedTemplate();
+  if (context && value.success) metadataCache = { value, expires: Date.now() + 30000 };
+  return value;
+};
+export const sendBookingCreatedMessage = async (mobileNumber, notificationContext = null) => {
+  let claim;
   try {
     if (!isConfigured()) {
       console.warn("WATI is not configured; booking created message not sent.");
@@ -291,8 +317,10 @@ export const sendBookingCreatedMessage = async (mobileNumber) => {
     if (!mobile)
       return { success: false, error: "Invalid customer mobile number" };
 
-    const verification = await verifyBookingCreatedTemplate();
+    const verification = await bookingMetadata(notificationContext);
     if (!verification.success) return verification;
+    claim = await claimBookingNotification(notificationContext, mobile, verification);
+    if (claim?.replayed) return claim.result;
 
     const payload = {
       template_name: bookingConfirmationTemplate,
@@ -302,7 +330,7 @@ export const sendBookingCreatedMessage = async (mobileNumber) => {
     };
 
     const response = await axios.post(
-      `${API_URL}/${TENANT_ID}/api/v2/sendTemplateMessage?whatsappNumber=${mobile}`,
+      `${ACCOUNT_URL}/api/v2/sendTemplateMessage?whatsappNumber=${mobile}`,
       payload,
       {
         headers: {
@@ -323,12 +351,15 @@ export const sendBookingCreatedMessage = async (mobileNumber) => {
       (response.data?.error ? "WATI rejected the message" : null) ||
       (recipientRejected ? "WATI rejected the recipient" : null);
     if (rejection) {
+      invalidateBookingMetadata();
       console.warn("WATI booking confirmation rejected.", {
         template: bookingConfirmationTemplate,
         recipient: maskPhone(mobile),
         stage: "provider_response",
       });
-      return { success: false, error: rejection };
+      const result = { success: false, error: rejection };
+      await finishBookingNotification(claim, result, { unconfirmed: response.data?.result !== false && !recipientRejected && !response.data?.error });
+      return result;
     }
 
     const localMessageId = receivers?.[0]?.localMessageId || null;
@@ -342,13 +373,19 @@ export const sendBookingCreatedMessage = async (mobileNumber) => {
       deliveryStatus: "accepted",
     });
 
-    return {
+    const result = {
       success: true,
       data: response.data,
       localMessageId,
       deliveryStatus: "accepted",
     };
+    await finishBookingNotification(claim, result);
+    return result;
   } catch (error) {
+    invalidateBookingMetadata();
+    // Keep an attempted send pending/unconfirmed on storage failures or unknown
+    // network outcomes. No worker blindly resends a transactional notification.
+    await finishBookingNotification(claim, { success: false }, { unconfirmed: !error.response || error.response.status >= 500 || error.response.status === 408 }).catch(() => {});
     // Provider responses and Axios messages may contain the full recipient URL.
     console.warn("WATI booking confirmation failed.", {
       status: error?.response?.status,

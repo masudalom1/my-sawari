@@ -8,6 +8,10 @@ const schema = new mongoose.Schema({
   runId: { type: String, required: true },
   provider: { type: String, required: true },
   source: String,
+  kind: String,
+  configKey: String,
+  checkpoint: mongoose.Schema.Types.Mixed,
+  updated: count(), skipped: count(),
   from: String,
   to: String,
   state: { type: String, enum: ["running", "completed", "stopped", "failed"], required: true },
@@ -21,6 +25,7 @@ const schema = new mongoose.Schema({
   startedAt: Date,
   heartbeatAt: Date,
   finishedAt: { type: Date, default: null },
+  lastSuccessfulAt: { type: Date, default: null },
 }, { collection: "vercelLeadSyncJobs", versionKey: false });
 
 export default mongoose.model("LeadSyncJob", schema);

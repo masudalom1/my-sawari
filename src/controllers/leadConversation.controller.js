@@ -11,6 +11,7 @@ import { conversationTemplates, cursorOf, decodeCursor, describeConversation, li
   sendConversationMessage, setConversationArchived, setConversationRead } from "../services/leadConversation.service.js";
 import { announceRead } from "../realtime/leadEvents.js";
 import { normalizeLeadChoice } from "../../shared/leadValidation.mjs";
+import { conversationSyncStatus, startConversationSync, stopConversationSync } from "../integrations/wati-conversation-sync.service.js";
 
 const PROVIDERS = ["whatsapp-business", "wati"].filter(provider => Object.hasOwn(LEAD_PROVIDERS, provider));
 function only(input, allowed, label) {
@@ -20,6 +21,22 @@ function only(input, allowed, label) {
 }
 const search = value => { const q = value?.trim() || null; if (q && q.length > 100) throw new ApiError(400, "Search text is too long."); return q; };
 const flag = (body, key) => { only(body, [key], "request"); if (typeof body[key] !== "boolean") throw new ApiError(400, `${key} must be true or false.`); return body[key]; };
+
+export const getConversationSync = asyncHandler(async (req, res) => {
+  only(req.query, [], "query");
+  res.json({ success: true, data: await conversationSyncStatus(req.user) });
+});
+export const beginConversationSync = asyncHandler(async (req, res) => {
+  only(req.query, [], "query");
+  const body = only(req.body, ["resume"], "request");
+  if (body.resume !== undefined && typeof body.resume !== "boolean") throw new ApiError(400, "resume must be true or false.");
+  const { job, started } = await startConversationSync(req.user, { conversation: req.params.id || null, resume: body.resume === true });
+  res.status(202).json({ success: true, started, data: job });
+});
+export const cancelConversationSync = asyncHandler(async (req, res) => {
+  only(req.body, [], "request"); only(req.query, [], "query");
+  res.json({ success: true, data: await stopConversationSync(req.user) });
+});
 
 export const getConversations = asyncHandler(async (req, res) => {
   const { q, archived, read, provider, status, priority, leadOwner, lead, cursor } = only(req.query, ["q", "archived", "read", "provider", "status", "priority", "leadOwner", "lead", "cursor"], "query");

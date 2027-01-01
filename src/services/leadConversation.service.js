@@ -6,6 +6,7 @@ import Conversation from "../models/leadConversation.model.js";
 import Message from "../models/leadMessage.model.js";
 import MessageEvent from "../models/leadMessageEvent.model.js";
 import ApiError from "../utils/ApiError.js";
+import { resolveUserPermissions } from "./permissionResolver.js";
 import { conversationStoreReady } from "../integrations/conversation-store.js";
 import { messagingConfig, sendMessage, listTemplates, renderTemplate, downloadMedia, providerReason, MessagingError } from "../integrations/messaging.js";
 import { leadAccess, leadManagementScope, objectId, escapeRegex, phoneSearch, personNames } from "./leadManagement.service.js";
@@ -15,6 +16,7 @@ import { mediaStore, mediaKey, checkUpload, sniffFile, fileName } from "./conver
 import { isChangeStreamActive } from "../realtime/changeFeed.js";
 import { announceThread, announceConversationRead } from "../realtime/leadEvents.js";
 import { CLOSED_LEAD_STATUSES } from "../../shared/leadManagement.mjs";
+import { downloadHistoryMedia } from "../integrations/wati-history.client.js";
 
 export const WINDOW_MS = 24 * 3600000;
 const MAX_UNREAD = 100, PAGE = 30, HISTORY_PAGE = 40, STALE_SEND_MS = 3 * 60000, MAX_MEDIA_ATTEMPTS = 8;
@@ -40,8 +42,19 @@ const showLatest = (conversation, message, extra = {}, session = null) => Conver
 export async function recordIncomingMessage({ event, phoneNumber, lead, user, session }) {
   if (!event.account) return null;
   const key = messageKey(event.whatsappMessageId), now = new Date(), contact = { businessName: user.businessName, account: event.account, phoneNumber };
-  const identities = [...(key ? [{ messageKey: key }] : []), ...(event.providerRecordId ? [{ provider: event.provider, providerRecordId: event.providerRecordId }] : [])];
-  if (identities.length && await Message.exists({ businessName: user.businessName, account: event.account, $or: identities }).session(session)) return null;
+  const identities = [...(key ? [{ messageKey: key }] : []), ...(event.providerRecordId ? [{ provider: event.provider, providerRecordId: event.providerRecordId }, ...(event.provider === "wati" ? [{ watiRecordId: event.providerRecordId }] : [])] : [])];
+  if (identities.length) {
+    const prior = await Message.findOne({ businessName: user.businessName, account: event.account, $or: identities }).session(session);
+    if (prior) {
+      // History may know only Wati's record ID. Enrich it when a verified live
+      // event supplies the WhatsApp ID, so a later Meta delivery joins it too.
+      const ids = { ...(!prior.messageKey && key ? { messageKey: key, whatsappMessageId: event.whatsappMessageId } : {}),
+        ...(!prior.providerRecordId && event.providerRecordId && prior.provider === event.provider ? { providerRecordId: event.providerRecordId } : {}),
+        ...(event.provider === "wati" && prior.provider !== "wati" && !prior.watiRecordId && event.providerRecordId ? { watiRecordId: event.providerRecordId } : {}) };
+      if (Object.keys(ids).length) await Message.updateOne({ _id: prior._id }, { $set: ids, $inc: { rev: 1 } }, { session });
+      return null;
+    }
+  }
   const at = new Date(Math.min(Date.parse(event.eventTimestamp), now.getTime())), content = event.content || { type: event.message ? "text" : "unsupported", text: event.message };
   let conversation = await Conversation.findOne(contact).session(session);
   if (!conversation) [conversation] = await Conversation.create([{ ...contact, company: user._id, provider: event.provider, lead: lead || null, customerName: event.customerName || null, lastMessageAt: at }], { session });
@@ -67,7 +80,7 @@ export async function linkReviewedMessage(event, lead, session) {
 }
 
 // ---------- Delivery receipts ----------
-const FROM = { sent: ["pending", "unconfirmed"], delivered: ["pending", "unconfirmed", "sent", "failed"], read: ["pending", "unconfirmed", "sent", "failed", "delivered"], failed: ["pending", "unconfirmed", "sent"] };
+const FROM = { sent: ["pending", "unconfirmed", "accepted"], delivered: ["pending", "unconfirmed", "accepted", "sent", "failed"], read: ["pending", "unconfirmed", "accepted", "sent", "failed", "delivered"], failed: ["pending", "unconfirmed", "accepted", "sent"] };
 const refsOf = item => [item.whatsappMessageId && `w:${messageKey(item.whatsappMessageId)}`, item.providerRecordId && `r:${item.providerRecordId}`, item.localMessageId && `l:${item.localMessageId}`].filter(Boolean);
 const failureOf = failure => ({ code: failure?.code || "provider_failed", message: providerReason(Number(failure?.code), failure?.message) });
 
@@ -76,7 +89,8 @@ async function applyStatus(message, receipt) {
   if (receipt.status === "failed" && receipt.localMessageId && message.localIds?.length && message.localIds.at(-1) !== receipt.localMessageId) return false;
   const set = { status: receipt.status, ...(receipt.status === "failed" ? { failure: failureOf(receipt.failure) } : receipt.status === "sent" ? {} : { [`${receipt.status}At`]: receipt.at }) };
   const ids = { ...(!message.whatsappMessageId && receipt.whatsappMessageId ? { whatsappMessageId: receipt.whatsappMessageId, messageKey: messageKey(receipt.whatsappMessageId) } : {}),
-    ...(!message.providerRecordId && receipt.providerRecordId ? { providerRecordId: receipt.providerRecordId } : {}) };
+    ...(!message.providerRecordId && receipt.providerRecordId && (!receipt.provider || message.provider === receipt.provider) ? { providerRecordId: receipt.providerRecordId } : {}),
+    ...(receipt.provider === "wati" && message.provider !== "wati" && !message.watiRecordId && receipt.providerRecordId ? { watiRecordId: receipt.providerRecordId } : {}) };
   if (Object.keys(ids).length) await Message.updateOne({ _id: message._id }, { $set: ids }).catch(error => { if (error.code !== 11000) throw error; });
   const updated = await Message.findOneAndUpdate({ _id: message._id, status: { $in: FROM[receipt.status] } }, { $set: set, $inc: { rev: 1 }, ...(receipt.status === "failed" ? {} : { $unset: { failure: 1 } }) }, { returnDocument: "after" }).lean();
   if (!updated) return false;
@@ -88,7 +102,15 @@ async function applyStatus(message, receipt) {
   return true;
 }
 const storedReceipt = event => ({ status: event.status, at: event.at, failure: event.failure?.message || event.failure?.code ? event.failure : undefined, whatsappMessageId: event.whatsappMessageId, providerRecordId: event.providerRecordId,
-  localMessageId: event.refs.find(ref => ref.startsWith("l:"))?.slice(2) });
+  provider: event.provider, localMessageId: event.refs.find(ref => ref.startsWith("l:"))?.slice(2) });
+
+export async function reconcileMessageReceipts(message) {
+  const refs = [...refsOf(message), ...(message.localIds || []).map(id => `l:${id}`), ...(message.watiRecordId ? [`r:${message.watiRecordId}`] : [])];
+  if (!refs.length) return;
+  for (const event of await MessageEvent.find({ businessName: message.businessName, account: message.account, refs: { $in: refs } }).limit(100).lean()) {
+    await applyStatus(await Message.findById(message._id).lean(), storedReceipt(event));
+  }
+}
 
 // Someone replied from Wati itself, or a Wati bot did. Only known threads take it.
 async function recordOutsideMessage(receipt, { provider, account, businessName }) {
@@ -98,7 +120,9 @@ async function recordOutsideMessage(receipt, { provider, account, businessName }
   if (content.type === "template") {
     // Wati returns a template's ID only in its answer, which this receipt can overtake.
     const ours = await Message.findOne({ conversation: conversation._id, direction: "outgoing", type: "template", "template.name": content.template.name, status: { $in: ["pending", "unconfirmed"] } }).sort({ createdAt: -1 }).lean();
-    if (ours) return ours.status === "unconfirmed" ? ours : null;
+    // A template name is not a message identity. Wait for a stable local,
+    // provider or WhatsApp ID instead of attributing an unrelated send to it.
+    if (ours) return null;
   }
   const key = messageKey(receipt.whatsappMessageId);
   try {
@@ -112,7 +136,7 @@ async function recordOutsideMessage(receipt, { provider, account, businessName }
 }
 
 export async function applyReceipts(receipts, { provider, account, businessName }) {
-  if (!receipts.length || !await conversationStoreReady()) return 0;
+  if (!receipts.length || !account || !businessName || !await conversationStoreReady()) return 0;
   let applied = 0;
   for (const receipt of receipts) {
     const refs = refsOf(receipt);
@@ -120,12 +144,13 @@ export async function applyReceipts(receipts, { provider, account, businessName 
       await MessageEvent.create({ businessName, key: `${provider}:${refs[0]}:${receipt.status}`, refs, provider, account, status: receipt.status, failure: receipt.failure, at: receipt.at,
         whatsappMessageId: receipt.whatsappMessageId || undefined, providerRecordId: receipt.providerRecordId || undefined });
     } catch (error) { if (error.code !== 11000) throw error; } // Seen before; applying it again changes nothing.
-    const find = [receipt.whatsappMessageId && { messageKey: messageKey(receipt.whatsappMessageId) }, receipt.providerRecordId && { provider, providerRecordId: receipt.providerRecordId }, receipt.localMessageId && { localIds: receipt.localMessageId }].filter(Boolean);
-    const message = await Message.findOne({ businessName, direction: "outgoing", $or: find }).lean() || receipt.sent && account && await recordOutsideMessage(receipt, { provider, account, businessName });
+    const find = [receipt.whatsappMessageId && { messageKey: messageKey(receipt.whatsappMessageId) }, receipt.providerRecordId && { provider, providerRecordId: receipt.providerRecordId }, provider === "wati" && receipt.providerRecordId && { watiRecordId: receipt.providerRecordId }, receipt.localMessageId && { localIds: receipt.localMessageId }].filter(Boolean);
+    if (!find.length) continue;
+    const message = await Message.findOne({ businessName, account, direction: "outgoing", $or: find }).lean() || receipt.sent && await recordOutsideMessage(receipt, { provider, account, businessName });
     if (!message) continue;
-    if (await applyStatus(message, receipt)) applied++;
+    if (await applyStatus(message, { ...receipt, provider })) applied++;
     // Receipts that came first can now be matched through the IDs this one added.
-    for (const event of await MessageEvent.find({ businessName, refs: { $in: refs }, status: { $ne: receipt.status } }).lean()) await applyStatus(await Message.findById(message._id).lean(), storedReceipt(event));
+    for (const event of await MessageEvent.find({ businessName, account, refs: { $in: refs }, status: { $ne: receipt.status } }).lean()) await applyStatus(await Message.findById(message._id).lean(), storedReceipt(event));
   }
   return applied;
 }
@@ -141,13 +166,14 @@ export function sendingState(conversation, now = Date.now()) {
 }
 const conversationRow = (conversation, lead, people, unread) => ({ id: String(conversation._id), provider: conversation.provider, account: conversation.account, phoneNumber: conversation.phoneNumber,
   customerName: lead?.customerName || conversation.customerName || null, lastMessageAt: conversation.lastMessageAt, lastMessage: conversation.lastMessage?.id ? { ...conversation.lastMessage, id: String(conversation.lastMessage.id) } : null,
-  archived: Boolean(conversation.archivedAt), rev: conversation.rev, unread, messaging: sendingState(conversation), lead: leadRow(lead, people) });
+  archived: Boolean(conversation.archivedAt), rev: conversation.rev, unread, messaging: sendingState(conversation), lead: leadRow(lead, people),
+  history: conversation.watiHistory?.conversationId ? { available: true, lastSyncedAt: conversation.watiHistory.lastSyncedAt || null, complete: conversation.watiHistory.complete === true } : null });
 
 export async function conversationRows(rows, unreadOf) {
   const people = await personNames(rows[0]?.businessName, rows.map(row => row.lead?.leadOwner));
   return rows.map(({ lead, ...conversation }) => conversationRow(conversation, lead, people, unreadOf(conversation)));
 }
-export async function messageRows(messages) {
+export async function messageRows(messages, { bookingReferences = false } = {}) {
   const keys = messages.filter(message => message.replyTo).map(message => messageKey(message.replyTo));
   const [people, replies] = await Promise.all([personNames(messages[0]?.businessName, messages.map(message => message.sentBy)),
     keys.length ? Message.find({ businessName: messages[0].businessName, messageKey: { $in: keys }, conversation: { $in: messages.map(message => message.conversation) } }).select("messageKey text type direction attachment.name").lean() : []]);
@@ -158,6 +184,7 @@ export async function messageRows(messages) {
       attachment: message.attachment?.state ? { state: message.attachment.state, name: message.attachment.name || null, mimeType: message.attachment.mimeType || null, size: message.attachment.size || null } : null,
       reply: message.replyTo ? { id: reply ? String(reply._id) : null, direction: reply?.direction || null, preview: reply ? preview(reply) : "Earlier message" } : null,
       provider: message.provider, status: message.status, failure: ["failed", "unconfirmed"].includes(message.status) ? message.failure || null : null,
+      notification: message.notification?.type ? { type: message.notification.type, ...(bookingReferences ? { bookingReference: message.notification.booking ? String(message.notification.booking) : null, handoverReference: message.notification.handover ? String(message.notification.handover) : null } : {}) } : null,
       sentBy: message.direction === "outgoing" ? { id: message.sentBy ? String(message.sentBy) : null, name: people.get(String(message.sentBy)) || message.senderName || null } : null,
       canReply: Boolean(message.whatsappMessageId), clientKey: message.clientKey || null, sentAt: message.sentAt, savedAt: message.createdAt, deliveredAt: message.deliveredAt || null, readAt: message.readAt || null, rev: message.rev };
   });
@@ -171,7 +198,7 @@ export async function unreadFor(userIds, conversations, floor = null) {
   if (!ids.length || !userIds.length) return counts;
   const floors = new Map(await Promise.all(userIds.map(async id => [id, floor || await readFloor({ _id: id })])));
   const [reads, messages] = await Promise.all([LeadRead.find({ _id: { $in: userIds.flatMap(user => ids.map(id => readId(user, id))) } }).lean(),
-    Message.find({ conversation: { $in: ids }, direction: "incoming", createdAt: { $gt: new Date(Math.min(...floors.values())) } }).select("conversation createdAt").sort({ createdAt: -1 }).limit(5000).lean()]);
+    Message.find({ conversation: { $in: ids }, direction: "incoming", historical: { $ne: true }, createdAt: { $gt: new Date(Math.min(...floors.values())) } }).select("conversation createdAt").sort({ createdAt: -1 }).limit(5000).lean()]);
   const read = new Map(reads.map(row => [row._id, row]));
   for (const user of userIds) for (const id of ids) {
     const state = read.get(readId(user, id)), since = Math.max(floors.get(user), state?.at || 0);
@@ -253,7 +280,8 @@ export async function listMessages(user, id, { cursor, q }) {
   await findConversation(user, id);
   const rows = await reading;
   const page = rows.slice(0, limit), last = page.at(-1);
-  return { data: await messageRows(page), nextCursor: rows.length > limit ? cursorOf(last.sentAt, last._id) : null };
+  const { effectivePermissions } = await resolveUserPermissions(user);
+  return { data: await messageRows(page, { bookingReferences: effectivePermissions["page.bookings.view"] === true }), nextCursor: rows.length > limit ? cursorOf(last.sentAt, last._id) : null };
 }
 export async function setConversationRead(user, id, read) {
   const reading = alongside(() => readFloor(user));
@@ -421,7 +449,8 @@ export async function storeIncomingMedia(id = null) {
   if (!message) return null;
   const finish = async values => { const saved = await Message.findOneAndUpdate({ _id: message._id }, { $set: Object.fromEntries(Object.entries(values).map(([key, item]) => [`attachment.${key}`, item])), $inc: { rev: 1 } }, { returnDocument: "after" }).lean(); tell(message.businessName, message.conversation, message._id); return saved; };
   try {
-    const bytes = await downloadMedia(message.provider, message.attachment.providerRef), found = sniffFile(bytes, message.attachment.name);
+    const bytes = message.historical && message.provider === "wati" ? await downloadHistoryMedia(message, await Conversation.findById(message.conversation).lean()) : await downloadMedia(message.provider, message.attachment.providerRef);
+    const found = sniffFile(bytes, message.attachment.name);
     // Unknown content is kept, but only ever offered as a download.
     const [mimeType, extension] = found || ["application/octet-stream", "bin"], key = mediaKey(message.conversation, extension);
     await mediaStore.put(key, bytes);

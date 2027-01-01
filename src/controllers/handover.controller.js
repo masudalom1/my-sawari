@@ -719,6 +719,7 @@ export const completeDraftHandover = async (req, res) => {
 
     try {
       const result = await sendBookingConfirmation({
+        notificationContext: { user: req.user, event: "handover.completed", eventId: handover._id },
         customer: handover.customer,
         vehicle: handover.vehicle,
         trip: handover.trip,
@@ -1432,6 +1433,7 @@ export const createHandover = async (req, res, next) => {
     // ==========================
     try {
       const result = await sendBookingConfirmation({
+        notificationContext: { user: req.user, event: "handover.created", eventId: handover._id },
         customer: handover.customer,
         vehicle: handover.vehicle,
         trip: handover.trip,

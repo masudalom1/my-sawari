@@ -16,6 +16,9 @@ import { currentSyncJob, startHistorySync, stopHistorySync } from "../integratio
 import { ingestionUser, leadSyncTarget } from "../integrations/sync-target.service.js";
 import { isChangeStreamActive, markLeadsChanged } from "../realtime/changeFeed.js";
 import { adminIntegrationStatus, leadConnectionConfig, verifyLeadConnection, recordIntegrationHealth, webhookConfigKey, integrationFailure } from "../integrations/lead-status.service.js";
+import { watiOperationStatus, bookingCheckKey } from "../integrations/wati-operation-status.js";
+import { watiHistoryConfig, verifyHistoryChannel, fetchHistoryConversations, fetchHistoryMessages } from "../integrations/wati-history.client.js";
+import { verifyBookingCreatedTemplate } from "../services/wati.service.js";
 
 const adapters = { knowlarity: knowlarityLeads, "knowlarity-new": knowlarityLeads,
   "whatsapp-business": whatsappBusinessLeads, wati: watiLeads };
@@ -70,7 +73,38 @@ export async function leadIntegrationAdminStatus(req, res) {
     catch (error) { if (error.statusCode !== 503) throw error; }
     if (targetUser) indexReady = await leadEventIndexesReady();
   }
-  res.json({ success: true, data: await adminIntegrationStatus(req.user, targetUser, { targetReady: Boolean(targetUser), indexReady }) });
+  const data = await adminIntegrationStatus(req.user, targetUser, { targetReady: Boolean(targetUser), indexReady });
+  const wati = data.find(item => item.provider === "wati");
+  if (wati) wati.operations = await watiOperationStatus(req.user, targetUser);
+  res.json({ success: true, data });
+}
+
+export async function testWatiOperation(req, res) {
+  if (Object.keys(req.query).length || !req.body || typeof req.body !== "object" || Array.isArray(req.body) || Object.keys(req.body).length || !["history", "booking", "contacts"].includes(req.params.operation)) throw new ApiError(400, "Invalid WATI connection test.");
+  const user = await ingestionUser(process.env.LEAD_INTEGRATION_USER_ID, req.user.businessName);
+  let key, verified = false, code = null, limited = false;
+  if (req.params.operation === "history") {
+    const config = watiHistoryConfig(); key = config.key;
+    if (!config.enabled || config.issues.length) throw new ApiError(503, "Dedicated WATI history credentials are not configured.");
+    try {
+      await verifyHistoryChannel(config);
+      const page = await fetchHistoryConversations(config, 1);
+      const row = page.rows.find(item => item.channel_id === config.channelId && item.channel_type?.toLowerCase() === "whatsapp");
+      if (row) await fetchHistoryMessages(config, row.id, 1); else limited = true;
+      verified = true;
+    } catch (error) { code = error.historyCode || "unavailable"; }
+  } else if (req.params.operation === "booking") {
+    key = bookingCheckKey(); verified = (await verifyBookingCreatedTemplate()).success;
+    if (!verified) code = "template_or_sender_unverified";
+  } else {
+    const check = leadConnectionConfig("wati", { ...process.env, WATI_CONNECTION_CHECK_ENABLED: "true" });
+    if (check.issues.length || !check.baseUrl || !check.apiToken) throw new ApiError(503, "Dedicated WATI contacts credentials are not configured.");
+    key = check.key;
+    const result = await verifyLeadConnection("wati", check); verified = result.verified; code = result.code || null;
+  }
+  const provider = req.params.operation === "contacts" ? "wati" : `wati-${req.params.operation}`;
+  await recordIntegrationHealth({ provider }, user, { apiConfigKey: key, apiVerified: verified, apiCheckedAt: new Date(), ...(!verified ? { lastError: { operation: "verification", code, at: new Date() } } : {}) });
+  res.json({ success: true, data: { verified, code, limitedToConversationList: limited, operation: req.params.operation } });
 }
 
 export async function testLeadIntegrationConnection(req, res) {

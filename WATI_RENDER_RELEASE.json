@@ -1,0 +1,458 @@
+{
+  "formatVersion": 1,
+  "preparedAt": "2026-12-31T12:02:34.905Z",
+  "status": "awaiting-owner-deployment",
+  "backendOrigin": "https://my-sawari.onrender.com",
+  "baseCommit": "a4bdb58589436ba0e3d88a06ed099f76993ccb8b",
+  "packageType": "backend-overlay-requires-existing-repository",
+  "sourceFiles": [
+    {
+      "path": ".env.example",
+      "bytes": 6401,
+      "sha256": "aad84b84ad7cb20cee59a25856d509749e987aacb2a3dc0001fb36dc1635be85",
+      "sha256Lf": "aad84b84ad7cb20cee59a25856d509749e987aacb2a3dc0001fb36dc1635be85",
+      "gitStatus": "M"
+    },
+    {
+      "path": "LEAD_CONVERSATION_RECOVERY.md",
+      "bytes": 16728,
+      "sha256": "7dcf24ac7fa8ad907550841be850af9c1c7d6e133eaa70f41282800e456c62fc",
+      "sha256Lf": "7dcf24ac7fa8ad907550841be850af9c1c7d6e133eaa70f41282800e456c62fc",
+      "gitStatus": "??"
+    },
+    {
+      "path": "RENDER_WATI_DEPLOYMENT.md",
+      "bytes": 17654,
+      "sha256": "aa7a85ed7bdb6468b66710fd97f4054bc176931f40ad0a0140c95f5ecaec9c2f",
+      "sha256Lf": "aa7a85ed7bdb6468b66710fd97f4054bc176931f40ad0a0140c95f5ecaec9c2f",
+      "gitStatus": "??"
+    },
+    {
+      "path": "WATI_HISTORY_SETUP.md",
+      "bytes": 25007,
+      "sha256": "3fa924880c609d2d2270703be3810d617a4473d5e45eb7cf6384e9a4deb5a021",
+      "sha256Lf": "3fa924880c609d2d2270703be3810d617a4473d5e45eb7cf6384e9a4deb5a021",
+      "gitStatus": "??"
+    },
+    {
+      "path": "WATI_HISTORY_VERIFICATION.md",
+      "bytes": 17341,
+      "sha256": "b52245a5663aabe3ecbaa61beb3a1d19ab92518d1887d4390bcf8ebbaf27547c",
+      "sha256Lf": "b52245a5663aabe3ecbaa61beb3a1d19ab92518d1887d4390bcf8ebbaf27547c",
+      "gitStatus": "??"
+    },
+    {
+      "path": "package.json",
+      "bytes": 2884,
+      "sha256": "32dcf7b20a16dc71fb5dfa813af49c046d8ed316255a8a1e4164e5bf5ced20db",
+      "sha256Lf": "674e42e15b8b8b3a2f68594ec509abb17913b76e0b09622f8792940a93a7e1d6",
+      "gitStatus": "M"
+    },
+    {
+      "path": "scripts/check-lead-conversations.mjs",
+      "bytes": 917,
+      "sha256": "9b1fbbc0331355acbd848f16e362607d7b3da88392defcfef035b5db4e42b011",
+      "sha256Lf": "9b1fbbc0331355acbd848f16e362607d7b3da88392defcfef035b5db4e42b011",
+      "gitStatus": "??"
+    },
+    {
+      "path": "scripts/migrate-lead-conversations.mjs",
+      "bytes": 9902,
+      "sha256": "9add83aeee23cd3e24415afc8b98151558f4a2eb0fa231a019e304dfcc461c12",
+      "sha256Lf": "9add83aeee23cd3e24415afc8b98151558f4a2eb0fa231a019e304dfcc461c12",
+      "gitStatus": "M"
+    },
+    {
+      "path": "src/config/env.js",
+      "bytes": 1393,
+      "sha256": "f9ff42547a09879795314d13d548e90b0859bbb05712768f263837410c884f13",
+      "sha256Lf": "e9b4e5d328cf53bfa9863b3ce4be465dbd774c387463522bb963eb116d8ce561",
+      "gitStatus": "M"
+    },
+    {
+      "path": "src/controllers/handover.controller.js",
+      "bytes": 152677,
+      "sha256": "a95bac7da3d77ca765e114ee1c6be920409fbfdefdf3ff803b0c1d6f99570fe8",
+      "sha256Lf": "1c9e303bdca0ca3d0268a66fa3403f97e069004bd4d55832d35ba8d8d6ded639",
+      "gitStatus": "M"
+    },
+    {
+      "path": "src/controllers/lead.controller.js",
+      "bytes": 151214,
+      "sha256": "321b0f60fe140fa92f7d1524a623ab1d46ba3f677573621473fc8e9c1c672029",
+      "sha256Lf": "b9e5d43fce5c3518ed8ef107728f34801df7a9d3b83f302d392c51883448e88e",
+      "gitStatus": "M"
+    },
+    {
+      "path": "src/controllers/leadConversation.controller.js",
+      "bytes": 8188,
+      "sha256": "7227cca69a2fd4553110346abbb0a22bc8e2f19692e0706cf4333d76a0b7db60",
+      "sha256Lf": "7227cca69a2fd4553110346abbb0a22bc8e2f19692e0706cf4333d76a0b7db60",
+      "gitStatus": "M"
+    },
+    {
+      "path": "src/controllers/leadIntegration.controller.js",
+      "bytes": 20670,
+      "sha256": "2f760e38f9fac29e1eaa88b43db4920e058bb5ccaaa3e2bbe69bf956f8db803f",
+      "sha256Lf": "2f760e38f9fac29e1eaa88b43db4920e058bb5ccaaa3e2bbe69bf956f8db803f",
+      "gitStatus": "M"
+    },
+    {
+      "path": "src/integrations/conversation-indexes.js",
+      "bytes": 2847,
+      "sha256": "08c7ba4da39e8021c889fbae503776d53842520f14f4b8f5d8873bd8a8173d28",
+      "sha256Lf": "08c7ba4da39e8021c889fbae503776d53842520f14f4b8f5d8873bd8a8173d28",
+      "gitStatus": "M"
+    },
+    {
+      "path": "src/integrations/conversation-store.js",
+      "bytes": 3178,
+      "sha256": "7ce44f1fbdf327705a575e2ba475e1cd467ccab8fd9a48518c3d963a747d23df",
+      "sha256Lf": "7ce44f1fbdf327705a575e2ba475e1cd467ccab8fd9a48518c3d963a747d23df",
+      "gitStatus": "M"
+    },
+    {
+      "path": "src/integrations/history-sync.service.js",
+      "bytes": 8185,
+      "sha256": "a1c375e55d7a4150e6a7c9b7c99e83ecbdf903095b738923119f11c9bec87904",
+      "sha256Lf": "a1c375e55d7a4150e6a7c9b7c99e83ecbdf903095b738923119f11c9bec87904",
+      "gitStatus": "M"
+    },
+    {
+      "path": "src/integrations/lead-sync-scheduler.js",
+      "bytes": 2378,
+      "sha256": "a12c4fc4fcc1f0a6f8780d81302191b7b1cf2a1dc547b5c1b6f1b1c4ab2624ba",
+      "sha256Lf": "a12c4fc4fcc1f0a6f8780d81302191b7b1cf2a1dc547b5c1b6f1b1c4ab2624ba",
+      "gitStatus": "M"
+    },
+    {
+      "path": "src/integrations/wati-conversation-sync.service.js",
+      "bytes": 14074,
+      "sha256": "975f663119cc5cec7effa47a7044fd1b7573cad1a7fffbcb8090fcee58e72e57",
+      "sha256Lf": "975f663119cc5cec7effa47a7044fd1b7573cad1a7fffbcb8090fcee58e72e57",
+      "gitStatus": "??"
+    },
+    {
+      "path": "src/integrations/wati-history-store.js",
+      "bytes": 9044,
+      "sha256": "2e43e97e66d91cb82e4c1182bfaf59063e2e39de619f1c2780267c3a3603024d",
+      "sha256Lf": "2e43e97e66d91cb82e4c1182bfaf59063e2e39de619f1c2780267c3a3603024d",
+      "gitStatus": "??"
+    },
+    {
+      "path": "src/integrations/wati-history.client.js",
+      "bytes": 12558,
+      "sha256": "8ffc52221778af8fa05850a688c65b0649ca3f50c7f3495aa911bced32347cb0",
+      "sha256Lf": "8ffc52221778af8fa05850a688c65b0649ca3f50c7f3495aa911bced32347cb0",
+      "gitStatus": "??"
+    },
+    {
+      "path": "src/integrations/wati-operation-status.js",
+      "bytes": 2095,
+      "sha256": "61eba36e717badeabce4546aabf5c30635ab9dcad08307e0bfff5f4d290f000b",
+      "sha256Lf": "61eba36e717badeabce4546aabf5c30635ab9dcad08307e0bfff5f4d290f000b",
+      "gitStatus": "??"
+    },
+    {
+      "path": "src/models/leadConversation.model.js",
+      "bytes": 1781,
+      "sha256": "b473a36c5dd5b286ad7573bb05d5af2c1df25c602fcace158df8f15a1c1b33cc",
+      "sha256Lf": "b473a36c5dd5b286ad7573bb05d5af2c1df25c602fcace158df8f15a1c1b33cc",
+      "gitStatus": "M"
+    },
+    {
+      "path": "src/models/leadMessage.model.js",
+      "bytes": 2949,
+      "sha256": "e857a1ba8cd56d4e79d70f58e38981f1fdeca78dd86a5b8d8cca6457cafc3530",
+      "sha256Lf": "e857a1ba8cd56d4e79d70f58e38981f1fdeca78dd86a5b8d8cca6457cafc3530",
+      "gitStatus": "M"
+    },
+    {
+      "path": "src/models/leadSyncJob.model.js",
+      "bytes": 1285,
+      "sha256": "ca4ff1bbf533736689e0376a95eac6d24995a7ef7693e4207d23923ad9e704ff",
+      "sha256Lf": "ca4ff1bbf533736689e0376a95eac6d24995a7ef7693e4207d23923ad9e704ff",
+      "gitStatus": "M"
+    },
+    {
+      "path": "src/realtime/changeFeed.js",
+      "bytes": 31894,
+      "sha256": "0d160deb857336305d27e70040636d982ae1f8adfc05006cf70ef1308b4d5d0b",
+      "sha256Lf": "87d4dfa532cc9840db935b92ce9bc6aea6c4eb1e65041bbd390c75901ff9e350",
+      "gitStatus": "M"
+    },
+    {
+      "path": "src/routes/leadConversation.routes.js",
+      "bytes": 2830,
+      "sha256": "5e7d7f383a2cad4b090ccd91a5ecdcf45b759350d0b2576e5e02223fdeb23e08",
+      "sha256Lf": "5e7d7f383a2cad4b090ccd91a5ecdcf45b759350d0b2576e5e02223fdeb23e08",
+      "gitStatus": "M"
+    },
+    {
+      "path": "src/routes/leadIntegration.routes.js",
+      "bytes": 6956,
+      "sha256": "67e81ea2845cbda944d9169e465cbc97319e369ca50df82a0ceb3941689ad761",
+      "sha256Lf": "67e81ea2845cbda944d9169e465cbc97319e369ca50df82a0ceb3941689ad761",
+      "gitStatus": "M"
+    },
+    {
+      "path": "src/services/bookingNotification.service.js",
+      "bytes": 5183,
+      "sha256": "4cc8de81b1ae0ce41bdc2543652cacdf863138b1c9cedaa927027ac875966098",
+      "sha256Lf": "4cc8de81b1ae0ce41bdc2543652cacdf863138b1c9cedaa927027ac875966098",
+      "gitStatus": "??"
+    },
+    {
+      "path": "src/services/leadConversation.service.js",
+      "bytes": 44813,
+      "sha256": "06430e5a235f50850fcadaa9f4dedce71345ebeb09fb524f6c62d593895f78dd",
+      "sha256Lf": "06430e5a235f50850fcadaa9f4dedce71345ebeb09fb524f6c62d593895f78dd",
+      "gitStatus": "M"
+    },
+    {
+      "path": "src/services/wati.service.js",
+      "bytes": 16165,
+      "sha256": "b1442f85e4bad01701f7b65a40461737597c906066aec1344f3eb07f71b3f907",
+      "sha256Lf": "e4c06ae139e95fcc3b32cd86c801614e8887a632033556e8f5d83c1c3bd4e38a",
+      "gitStatus": "M"
+    },
+    {
+      "path": "tests/helpers/harness.mjs",
+      "bytes": 7958,
+      "sha256": "db4521866a4076ce810f4afa9c89946e95b2208964a276c3aaf37c0090b414a3",
+      "sha256Lf": "3ab07315ee22f5bbcbe74f13fa53b025a2382835abdadbdb8d44c1f7e8be07c4",
+      "gitStatus": "M"
+    },
+    {
+      "path": "tests/lead-conversation-storage.test.mjs",
+      "bytes": 6318,
+      "sha256": "3783663d34f445380efb78b34efaad7340288d210c167b86b1cd4a45b70d755d",
+      "sha256Lf": "3783663d34f445380efb78b34efaad7340288d210c167b86b1cd4a45b70d755d",
+      "gitStatus": "??"
+    },
+    {
+      "path": "tests/lead-conversations.test.mjs",
+      "bytes": 24728,
+      "sha256": "5bbbf5f6f3761f3857d1bc38cee324fa9b12aa5c8807d90146eb425f14a4bce2",
+      "sha256Lf": "5bbbf5f6f3761f3857d1bc38cee324fa9b12aa5c8807d90146eb425f14a4bce2",
+      "gitStatus": "M"
+    },
+    {
+      "path": "tests/lead-sync-scheduler.test.mjs",
+      "bytes": 4247,
+      "sha256": "e036753f7be8485969844faa8a0e80c7ea6380ba5343ce5da1450ff0a9dccd04",
+      "sha256Lf": "e036753f7be8485969844faa8a0e80c7ea6380ba5343ce5da1450ff0a9dccd04",
+      "gitStatus": "??"
+    },
+    {
+      "path": "tests/wati-booking-notification.test.mjs",
+      "bytes": 6975,
+      "sha256": "cebfb060d174d39c6f89fe64703f0964289abc26caa2a9004f23bfea016cff46",
+      "sha256Lf": "cebfb060d174d39c6f89fe64703f0964289abc26caa2a9004f23bfea016cff46",
+      "gitStatus": "??"
+    },
+    {
+      "path": "tests/wati-history.test.mjs",
+      "bytes": 22197,
+      "sha256": "d94e4f5469d0e4e58d0ba293352b71bc851cef1f0622a426759079d6ea9331bc",
+      "sha256Lf": "d94e4f5469d0e4e58d0ba293352b71bc851cef1f0622a426759079d6ea9331bc",
+      "gitStatus": "??"
+    }
+  ],
+  "unchangedBaseFiles": [
+    {
+      "path": "package-lock.json",
+      "bytes": 160768,
+      "sha256": "6ea632e7c345a1dbed80d283307bef2a268ddd129b08149ee08664f6beb2ba18",
+      "sha256Lf": "353c2986f10c76c40df6dd06282041d3e311ba0d69a0f77a55e298add7bca515"
+    },
+    {
+      "path": "src/app.js",
+      "bytes": 12048,
+      "sha256": "91b44ef33ca08dcd9dcc6a034703d9ef9df6d0fb26d2ab1bbd2d57601d775d44",
+      "sha256Lf": "fcab8c2c49baad8e426252a2d6df8d38ad664923fab91f57bdb88c4fb76e4bc3"
+    },
+    {
+      "path": "src/server.js",
+      "bytes": 4961,
+      "sha256": "93286e58c65368da71d7affc00e1ac7c507ae16f1ba2f987f47db23103c7547a",
+      "sha256Lf": "93286e58c65368da71d7affc00e1ac7c507ae16f1ba2f987f47db23103c7547a"
+    },
+    {
+      "path": "src/models/lead.model.js",
+      "bytes": 10113,
+      "sha256": "341b0b235c75735292acca521e6b2aafa81599038ad0c5eca9c327d053ba51ab",
+      "sha256Lf": "f6bfd046c55e3c445fd482d4ed0d1e373805d6bcca2676c6a4cab3f60f75f48d"
+    },
+    {
+      "path": "src/models/vercelLead.model.js",
+      "bytes": 5567,
+      "sha256": "ca2b46a4e4af7597f43c7696d82c63cd41a1aa4ea386f5d879be18b37b62e92d",
+      "sha256Lf": "ca2b46a4e4af7597f43c7696d82c63cd41a1aa4ea386f5d879be18b37b62e92d"
+    }
+  ],
+  "companionDashboard": {
+    "includedInBackendArchive": false,
+    "baseCommit": "934179dd92c8ec487cbd7c43ddf1e630c4aef128",
+    "sourceFiles": [
+      {
+        "path": "app/lead-management/_LeadIntegrationTools.jsx",
+        "bytes": 18387,
+        "sha256": "8a0bc1ca92643f6b8e8870ec26ede0dc41ca3fb650451bd51ab6043c91a7cd76",
+        "sha256Lf": "8a0bc1ca92643f6b8e8870ec26ede0dc41ca3fb650451bd51ab6043c91a7cd76"
+      },
+      {
+        "path": "app/lead-management/lead-conversation/_ConversationUi.jsx",
+        "bytes": 6427,
+        "sha256": "68d44ddfa78e9430a2b1cebb8ab3c801d6a559e58f4192197ad196e6ca624b8c",
+        "sha256Lf": "68d44ddfa78e9430a2b1cebb8ab3c801d6a559e58f4192197ad196e6ca624b8c"
+      },
+      {
+        "path": "app/lead-management/lead-conversation/_ConversationsClient.jsx",
+        "bytes": 18791,
+        "sha256": "a8fb9c29257632e44967dc1bba0b0c788e9205d110fdcc037b8650f4fe4ba42f",
+        "sha256Lf": "a8fb9c29257632e44967dc1bba0b0c788e9205d110fdcc037b8650f4fe4ba42f"
+      },
+      {
+        "path": "app/lead-management/lead-conversation/_Inbox.jsx",
+        "bytes": 7055,
+        "sha256": "e179a134c92a669bb76e9dfe3a0e697dad638b7133ecaa2ff90f3ed1c700ab0a",
+        "sha256Lf": "e179a134c92a669bb76e9dfe3a0e697dad638b7133ecaa2ff90f3ed1c700ab0a"
+      },
+      {
+        "path": "app/lead-management/lead-conversation/_Thread.jsx",
+        "bytes": 14096,
+        "sha256": "b0387ffb7b1eff79dfd7fa12918c3cc8970602fc32e1c756203fcd34c52e25d2",
+        "sha256Lf": "b0387ffb7b1eff79dfd7fa12918c3cc8970602fc32e1c756203fcd34c52e25d2"
+      },
+      {
+        "path": "app/lead-management/lead-conversation/_WatiHistoryTools.jsx",
+        "bytes": 4065,
+        "sha256": "5992293c31f86b4d6c90952a151e6ff51ed8d5fd73fbba1e7450a9dd9324c9a3",
+        "sha256Lf": "5992293c31f86b4d6c90952a151e6ff51ed8d5fd73fbba1e7450a9dd9324c9a3"
+      },
+      {
+        "path": "app/lead-management/lead-conversation/conversation.css",
+        "bytes": 18752,
+        "sha256": "2c48df32c0a82f91cd594e05c41dfb2ceb534aed417f0185757acc0d6d7cae0f",
+        "sha256Lf": "2c48df32c0a82f91cd594e05c41dfb2ceb534aed417f0185757acc0d6d7cae0f"
+      },
+      {
+        "path": "app/settings/_LeadIntegrationStatus.jsx",
+        "bytes": 10819,
+        "sha256": "b723cb11684983955a62e28d75303020ca29a4d56f44947732d7021426dfc732",
+        "sha256Lf": "b723cb11684983955a62e28d75303020ca29a4d56f44947732d7021426dfc732"
+      },
+      {
+        "path": "components/fleetNavigation.mjs",
+        "bytes": 9523,
+        "sha256": "d68b9e2312021f07410dede547d0320750261aa69d5f6c719e3ab818431953e2",
+        "sha256Lf": "2ecfc3cec4e31e0741c3fd81c0d387196a96546edb0fabd9150655bc8b081c89"
+      },
+      {
+        "path": "lib/queries/leadConversations.mjs",
+        "bytes": 3541,
+        "sha256": "4593b41a276fdeb9fa27c4b341ab5023154348689fe313fef7ef959b9c5ae5f0",
+        "sha256Lf": "4593b41a276fdeb9fa27c4b341ab5023154348689fe313fef7ef959b9c5ae5f0"
+      },
+      {
+        "path": "lib/useLiveConversations.mjs",
+        "bytes": 3171,
+        "sha256": "e675041693436ac50b4dc8d1fa5dba80182e1d249f9366aa1692ea41476ff14d",
+        "sha256Lf": "e675041693436ac50b4dc8d1fa5dba80182e1d249f9366aa1692ea41476ff14d"
+      },
+      {
+        "path": "services/leadConversations.js",
+        "bytes": 2641,
+        "sha256": "49ab8414b98014b65fe7e8db37ba824a5aa97d8dcded79c47c0c106f3b3c1621",
+        "sha256Lf": "49ab8414b98014b65fe7e8db37ba824a5aa97d8dcded79c47c0c106f3b3c1621"
+      },
+      {
+        "path": "services/leads.js",
+        "bytes": 2919,
+        "sha256": "d1986af19a1d4316d60f79da0acc050bcf7a676c4492465b5ea99659a11d2ad1",
+        "sha256Lf": "d1986af19a1d4316d60f79da0acc050bcf7a676c4492465b5ea99659a11d2ad1"
+      },
+      {
+        "path": "tests/helpers/jsx-loader.mjs",
+        "bytes": 2830,
+        "sha256": "5bcd7d21f21302e5eadebb2f9ef14b49e3a478c8ede9fa5d5597c7d04aad0ec2",
+        "sha256Lf": "b9ed3b87d55e34fcc95f7e82147cd139b68921b71db2ab630c27bd1862aa792a"
+      },
+      {
+        "path": "tests/lead-conversation.test.mjs",
+        "bytes": 25957,
+        "sha256": "10f54b41ba632e783556188592f21fd2e1095b729b63b82f527379779ba34aeb",
+        "sha256Lf": "10f54b41ba632e783556188592f21fd2e1095b729b63b82f527379779ba34aeb"
+      },
+      {
+        "path": "tests/lead-management.test.mjs",
+        "bytes": 82385,
+        "sha256": "9f2ff7057f079dc671ff5d006f674e1e61fdd517e4263567d4199a65cc2d8705",
+        "sha256Lf": "9f2ff7057f079dc671ff5d006f674e1e61fdd517e4263567d4199a65cc2d8705"
+      },
+      {
+        "path": "tests/lead-request-control.test.mjs",
+        "bytes": 18425,
+        "sha256": "646a61a43ad00beb4984411b15f1a812a46eb4fe8a97442afbe0c4c89947fc7f",
+        "sha256Lf": "646a61a43ad00beb4984411b15f1a812a46eb4fe8a97442afbe0c4c89947fc7f"
+      }
+    ]
+  },
+  "verification": {
+    "runDate": "2026-12-31",
+    "backend": {
+      "passed": 76,
+      "failed": 0,
+      "command": "node --test --test-concurrency=1 tests/lead-conversation-storage.test.mjs tests/lead-conversations.test.mjs tests/lead-webhook-events.test.mjs tests/wati-bulk-sync.test.mjs tests/wati-fetch-config.test.mjs tests/wati-template.test.mjs tests/booking-whatsapp.test.mjs tests/wati-history.test.mjs tests/wati-booking-notification.test.mjs tests/lead-sync-scheduler.test.mjs tests/lead-auto-sync.test.mjs",
+      "logSha256": "d456652376705b3b63f91cc1dd9dd111f7a308a68b57796c596757c616204b3b"
+    },
+    "dashboard": {
+      "passed": 172,
+      "failed": 0,
+      "suites": [
+        "lead-conversation",
+        "lead-management",
+        "lead-request-control",
+        "lead-integration-status",
+        "new-booking-modal"
+      ],
+      "logSha256": "5bbec5027f8d05fea82d2e55a2cc2d8295290df2dc8d92da1d56c61fca92e82b"
+    },
+    "dashboardProductionBuild": {
+      "command": "npm run build -- --webpack",
+      "exitCode": 0,
+      "isolatedSourceSnapshot": true,
+      "logSha256": "22a30fd53ac25289e070e6248847a7ce8f49eba54b35b9a15855191cee5159d1"
+    },
+    "backendSyntaxFiles": 30,
+    "lintScriptDefined": false,
+    "standaloneTypecheckScriptDefined": false,
+    "backendBuildScriptDefined": false,
+    "fullUnrelatedSuitesRerun": false,
+    "hostedLatestApiVerified": false,
+    "fullHistoryImportCompleted": false,
+    "newLiveCallbackVerified": false
+  },
+  "preserved": {
+    "historyJobState": "stopped",
+    "importedMessages": 1011,
+    "conversations": 66,
+    "checkpoint": {
+      "page": 2,
+      "messagePage": 8
+    },
+    "existingWatiSubscriptionsChanged": 0,
+    "existingBookingCredentialsChanged": false
+  },
+  "exclusions": [
+    ".env and other private environment files",
+    "database backups and documents",
+    "logs",
+    "node_modules",
+    ".git",
+    "uploads",
+    "frontend source (listed separately)"
+  ],
+  "fileHashNotes": "sha256 hashes exact archive bytes. sha256Lf hashes UTF-8 text after CRLF-to-LF normalization for Git checkouts. The manifest excludes itself from sourceFiles."
+}

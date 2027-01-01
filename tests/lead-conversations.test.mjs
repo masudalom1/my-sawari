@@ -63,7 +63,7 @@ test("lead conversations", { timeout: 240000 }, async t => {
     assert.deepEqual(await backfillConversations(db, backfillAccounts()), { copied: 0, present: 1, skipped: 0 });
     assert.deepEqual(await Lead.findOne({ mobileNumber: asha }).lean(), before);
     const [row] = (await api("GET", root)).json.data;
-    assert.equal(row.lastMessage.preview, "Saved before the inbox existed"); assert.equal(row.unread, 1); assert.equal(row.lead.source, "wati");
+    assert.equal(row.lastMessage.preview, "Saved before the inbox existed"); assert.equal(row.unread, 0, "backfilled history is not a new unread message"); assert.equal(row.lead.source, "wati");
     thread = row.id; lead = row.lead.id;
   });
 
@@ -186,6 +186,10 @@ test("lead conversations", { timeout: 240000 }, async t => {
     assert.equal((await api("GET", `${root}?bogus=1`)).status, 400); assert.equal((await api("GET", `${root}?cursor=bad`)).status, 400);
     await api("POST", `${root}/${thread}/archive`, { archived: true });
     assert.equal((await api("GET", root)).json.data.some(row => row.id === thread), false); assert.equal((await api("GET", `${root}?archived=true`)).json.data[0].id, thread);
+    // WATI timestamps have second precision; a later arrival can otherwise tie
+    // a different thread's newer millisecond-precision outgoing message.
+    const latest = await Conversation.findOne({ businessName: owner.user.businessName }).sort({ lastMessageAt: -1 }).lean();
+    await until(() => Math.floor(Date.now() / 1000) * 1000 > +latest.lastMessageAt, "next provider timestamp");
     await post("wati", wati("back", asha, { text: "I am back" })); // A new message reopens it.
     assert.equal((await api("GET", root)).json.data[0].id, thread);
     const conversation = await Conversation.findById(thread).lean();
@@ -219,6 +223,14 @@ test("lead conversations", { timeout: 240000 }, async t => {
     await until(() => mine.find(({ name, data }) => name === "LEAD_CONVERSATION" && data.conversation.lastMessage.preview === "Live message" && data.conversation.unread > 0), "inbox row");
     const sentNow = (await api("POST", `${root}/${thread}/messages`, { clientKey: "client-key-0012", text: "Seen by colleagues" })).json.data;
     await until(() => theirs.find(({ name, data }) => name === "LEAD_MESSAGE" && data.message.id === sentNow.id && data.message.status === "sent"), "colleague update");
+    const beforeHistory = await service.unreadFor([owner.user.id], [await Conversation.findById(thread).lean()]);
+    const historical = await Message.create({ conversation: thread, businessName: owner.user.businessName, lead, provider: "wati", account: env.WATI_PHONE_NUMBER,
+      direction: "incoming", type: "text", text: "Historical socket fixture", status: "received", sentAt: new Date(Date.now() - 7 * 86400000), historical: true, providerRecordId: "historical-socket-fixture" });
+    const syncedAt = new Date();
+    await Conversation.updateOne({ _id: thread }, { $set: { "watiHistory.conversationId": "socket-history-fixture", "watiHistory.lastSyncedAt": syncedAt, "watiHistory.complete": true }, $inc: { rev: 1 } });
+    await until(() => mine.some(({ name, data }) => name === "LEAD_CONVERSATION" && data.conversation.history?.lastSyncedAt === syncedAt.toISOString()), "history refresh");
+    assert.equal(mine.some(({ name, data }) => name === "LEAD_MESSAGE" && data.message.id === String(historical._id)), false, "history is not replayed as a new incoming socket message");
+    assert.deepEqual(await service.unreadFor([owner.user.id], [await Conversation.findById(thread).lean()]), beforeHistory);
     const version = (await api("GET", `/leads/manage/${lead}`)).json.data.version;
     assert.equal((await api("PUT", `/leads/manage/${lead}`, { version, leadOwner: colleague.user.id })).status, 200);
     await until(() => theirs.find(({ name, data }) => name === "LEAD_CONVERSATION_REMOVED" && data.conversation === thread), "removal");

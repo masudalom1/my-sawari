@@ -2982,7 +2982,7 @@ export const createLeadBooking = async (req, res, next) => {
     ]);
 
     try {
-      const whatsappResult = await sendBookingCreatedMessage(booking.mobileNumber);
+      const whatsappResult = await sendBookingCreatedMessage(booking.mobileNumber, { user: req.user, event: "booking.created", eventId: booking._id });
       if (whatsappResult.success) console.log("Booking WhatsApp confirmation accepted.");
       else console.warn("Booking WhatsApp confirmation was not accepted.");
     } catch (whatsappError) {
@@ -4107,6 +4107,7 @@ export const createBookings = async (req, res, next) => {
       if (confirmedBooking) {
         const whatsappResult = await sendBookingCreatedMessage(
           confirmedBooking.mobileNumber,
+          { user: req.user, event: "booking.created", eventId: booking._id },
         );
 
         if (whatsappResult.success) console.log("Booking WhatsApp confirmation accepted.");
