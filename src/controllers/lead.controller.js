@@ -30,6 +30,7 @@ import { resolveRequestPermissions } from "../services/permissionResolver.js";
 import { PERMISSIONS } from "../config/rbacPermissions.js";
 import CustomerActivity from "../models/customerActivity.model.js";
 import { normalizeMobileNumber, findCustomerByMobile } from "../services/membershipLookup.js";
+import { resolveBookingCustomerSelection } from "../services/bookingCustomerLookup.service.js";
 import { getCurrentRefundableBalance } from "../services/refundBalance.js";
 
 const dashboardCache = new Map();
@@ -3716,6 +3717,11 @@ export const createBookings = async (req, res, next) => {
       });
     }
 
+    const selectedCustomer = req.body.customerId == null ? null : await resolveBookingCustomerSelection(
+      req.user, req.body.customerId, mobileNumber, { session,
+        includeSharedCustomers: (await resolveRequestPermissions(req)).effectivePermissions[PERMISSIONS.appUsers.view] === true },
+    );
+
     // Reprice from the actual customer membership inside the booking transaction.
     // Customer-app rules discount rent + pickup/drop, excluding FASTag/deposit
     // and advances. The existing manual discount is applied separately.
@@ -3762,6 +3768,7 @@ export const createBookings = async (req, res, next) => {
     const rentalFromDay = indiaLeadDay(finalFromDate), rentalToDay = indiaLeadDay(finalToDate);
     const candidates = await Lead.find({
       ...enquiryScope,
+      ...(selectedCustomer ? { customerId: selectedCustomer._id } : {}),
       mobileNumber: mobileNumber.trim(),
       status: { $nin: CLOSED_LEAD_STATUSES },
       isBookingCreated: { $ne: true },
@@ -3850,7 +3857,7 @@ export const createBookings = async (req, res, next) => {
     // existing customer. Keep membership history ID-linked even if contact
     // snapshots change later; never replace an existing customer reference.
     if (!lead.customerId) {
-      const { customer } = await findCustomerByMobile(mobileNumber, { session });
+      const customer = selectedCustomer || (await findCustomerByMobile(mobileNumber, { session })).customer;
       if (customer) lead.customerId = customer._id;
     }
 

@@ -3,6 +3,7 @@
 // existing validators and controller flow.
 export function validateNewBookingFields(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return "Invalid booking payload.";
+  if (body.customerId != null && (typeof body.customerId !== "string" || !/^[a-f\d]{24}$/i.test(body.customerId))) return "Invalid selected customer ID.";
   for (const field of ["customerName", "mobileNumber", "alternateMobileNumber", "occupation", "aadhaarNumber", "drivingLicenseNumber", "destination", "pickupDropNotes", "upiLast4"]) {
     if (body[field] != null && typeof body[field] !== "string") return `Invalid ${field}: expected text.`;
   }

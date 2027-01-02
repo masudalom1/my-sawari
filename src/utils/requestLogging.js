@@ -33,6 +33,9 @@ export function isHandoverTrackingRequest(req) {
 
 export function safeRequestLogPath(req) {
   const path = requestPath(req);
+  if (/^\/api\/v1\/bookings\/customers(?:\/|$)/i.test(path)) {
+    return /\/customers\/search\/?$/i.test(path) ? "/api/v1/bookings/customers/search" : "/api/v1/bookings/customers/:source/:id";
+  }
   if (/^\/api\/v1\/leads\/integrations\/webhooks(?:\/|$)/i.test(path)) return "/api/v1/leads/integrations/webhooks/:provider";
   if (isLeadManagementRequest(req)) {
     const suffix = path.replace(/^\/api\/v1\/leads\/manage\/?/i, "").replace(/\/$/, "").toLowerCase();
